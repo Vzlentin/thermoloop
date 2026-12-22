@@ -3,14 +3,12 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
-import { Value } from "typebox/value";
 import { request } from "./client/client.ts";
 import { cliCaller, HARNESS_HOST, PI_MODEL, PI_PROVIDER, PI_REASONING_LEVEL } from "./protocol/env.ts";
 import { addHost, checkHost, hostDir, MAIN_HOST, readHosts } from "./protocol/hosts.ts";
 import { errorMessage, isThinkingLevel } from "./protocol/requests.ts";
-import { type ListTarget, parseHandle, type TargetRef } from "./protocol/target.ts";
-import { Todo, TodoState } from "./protocol/todo.ts";
-import { runQuery, runStop, runTodoTool, runTool, type TodoToolArgs, type ToolArgs, type ToolScope } from "./tool.ts";
+import { parseHandle, type TargetRef } from "./protocol/target.ts";
+import { runQuery, runStop, runTool, type ToolArgs, type ToolScope } from "./tool.ts";
 
 function fail(message: string): never {
 	throw new Error(message);
@@ -137,95 +135,6 @@ function listArgs(args: string[]): ToolArgs {
 	if (args.length !== 0) usage();
 
 	return { action: "list" };
-}
-
-/** A call of the todo tool from the arguments of `todo`, with the list of its target option. */
-type TodoCall = { readonly args: TodoToolArgs; readonly target: ListTarget };
-
-function todoArgs(args: string[]): TodoCall {
-	const words: string[] = [];
-	let target: ListTarget | undefined;
-	let text: string | undefined;
-
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i] ?? "";
-
-		switch (arg) {
-			case "--handle":
-				target = onlyTarget(target, { handle: valueAfter(args, i, arg) });
-				i++;
-				break;
-			case "--conversation":
-				target = onlyTarget(target, { conversation: valueAfter(args, i, arg) });
-				i++;
-				break;
-			case "--text":
-				if (text !== undefined) usage();
-				text = valueAfter(args, i, arg);
-				i++;
-				break;
-			default:
-				if (arg.startsWith("--")) fail(`Unknown todo argument: ${arg}`);
-				words.push(arg);
-		}
-	}
-
-	const [action = "list", ...rest] = words;
-	let call: TodoCall["args"];
-
-	switch (action) {
-		case "list":
-			if (rest.length !== 0 || text !== undefined) usage();
-			call = { action };
-			break;
-		case "add":
-			if (rest.length === 0 || text !== undefined) usage();
-			call = { action, text: rest.join(" ") };
-			break;
-		case "set": {
-			const [id, state] = rest;
-
-			if (rest.length !== 2 || id === undefined || state === undefined) usage();
-			call = { action, id: todoId(id), state: todoState(state) };
-
-			if (text !== undefined) call.text = text;
-			break;
-		}
-
-		default:
-			usage();
-	}
-
-	return { args: call, target: target ?? {} };
-}
-
-/** `next`, the target of a todo option, when no option gave a target before. Otherwise it prints the usage. */
-function onlyTarget(current: ListTarget | undefined, next: ListTarget): ListTarget {
-	if (current !== undefined) usage();
-
-	return next;
-}
-
-function todoId(value: string): number {
-	const id = Number(value);
-
-	if (!Value.Check(Todo.properties.id, id)) fail(`Invalid todo id: ${value}`);
-
-	return id;
-}
-
-function todoState(value: string): TodoState {
-	if (!Value.Check(TodoState, value)) fail(`Invalid todo state: ${value}`);
-
-	return value;
-}
-
-/** Runs `todo` as a call of the todo tool, and prints its output. */
-async function todoCommand(args: string[], host: string | undefined): Promise<void> {
-	const call = todoArgs(args);
-	const { text } = await runTodoTool(call.args, cliScope(host), call.target);
-
-	process.stdout.write(text);
 }
 
 /** Adds the host `name` with the real path of `dir` to `hosts.json`. */
@@ -387,13 +296,6 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map(
 		query: {
 			usage: ["  harness query (<handle> | --conversation <id> | --file <path>) <question>"],
 			run: queryCommand,
-		},
-		todo: {
-			usage: [
-				"  harness todo [list | add <text> | set <id> <state> [--text <text>]]",
-				"    [--handle <handle> | --conversation <id>]",
-			],
-			run: todoCommand,
 		},
 		host: { usage: [], run: (args, host) => hostCommand(args, checkHost(host ?? MAIN_HOST)) },
 		create: { usage: ["  harness create <name> --cwd <dir>"], run: createCommand },

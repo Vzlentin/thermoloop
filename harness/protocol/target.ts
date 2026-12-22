@@ -1,7 +1,7 @@
 import { type Static, type TProperties, Type } from "typebox";
 
 /**
- * The target of `watch`, `input`, `abort`, `stop`, `query` and `todo`: a child by handle, or a conversation that the
+ * The target of `watch`, `input`, `abort`, `stop` and `query`: a child by handle, or a conversation that the
  * children library opened, such as a child of a task.
  */
 export type Target =
@@ -63,28 +63,10 @@ export function withTarget<F extends TProperties>(fields: F) {
 	return branches;
 }
 
-/**
- * The three objects with `fields` and the target of a list on the wire: the two of `withTarget`, and one with no
- * target. A line that matches no branch gets the error of the branch with the fewest errors, the first one on a tie, so
- * this order sets the error text.
- */
-export function withListTarget<F extends TProperties>(fields: F) {
-	const absent = Type.Optional(Type.Never());
-	const none = Type.Object({ ...fields, handle: absent, conversation: absent });
-	const branches: [...ReturnType<typeof withTarget<F>>, typeof none] = [...withTarget(fields), none];
-
-	return branches;
-}
-
 /** A target on the wire: a handle, or a conversation ID. */
 export const TargetRef = Type.Union(withTarget({}));
 
 export type TargetRef = Static<typeof TargetRef>;
-
-/** The target of a list on the wire: a target, or none (`{}`) for the list of the caller. */
-export const ListTarget = Type.Union(withListTarget({}));
-
-export type ListTarget = Static<typeof ListTarget>;
 
 /** The target of a wire reference. */
 export function parseTarget(ref: TargetRef): Target {

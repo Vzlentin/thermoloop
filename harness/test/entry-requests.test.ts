@@ -249,10 +249,10 @@ describe("entry load errors", () => {
 
 	it("refuses an entry that serves a request type of the host", async () => {
 		const first = await servingEntry("first-core", []);
-		const core = await servingEntry("core-type", ["todo"]);
+		const core = await servingEntry("core-type", ["status"]);
 
 		expect(await startError("core-type", { first, core })).toBe(
-			`The entry ${core} serves the request type todo, which the host owns`,
+			`The entry ${core} serves the request type status, which the host owns`,
 		);
 		expect(existsSync(`${first}.closed`)).toBe(true);
 	});

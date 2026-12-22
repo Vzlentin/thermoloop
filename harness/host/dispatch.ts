@@ -44,11 +44,9 @@ import {
 	stoppedEntry,
 	type TargetHost,
 	target,
-	targetConversation,
 	turnRunning,
 } from "./targets.ts";
 import { abortTask, startTask, type TaskHost, taskInfo, waitTask } from "./tasks.ts";
-import { addTodo, readTodos, setTodo, type TodoOwner } from "./todo.ts";
 import { serveWatch } from "./watch.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -84,10 +82,7 @@ export type Handler = Base &
 		readonly connection?: Connection;
 	};
 
-/**
- * Handles `request`. Each target is parsed once with `parseTarget`: here, or in `todoOwner` for the list target of
- * `todo`, which can also be none.
- */
+/** Handles `request`. Each target is parsed once, here. */
 export function handleRequest<T extends Request["type"]>(
 	request: Extract<Request, { type: T }>,
 	handler: Handler,
@@ -126,8 +121,6 @@ export async function handleRequest(request: Request, handler: Handler): Promise
 			return waitTask(handler, request.key);
 		case "abort-task":
 			return abortTask(handler.harness, request.key);
-		case "todo":
-			return todo(request, handler);
 		case "ask":
 			return serveAsk(request, handler.harness, context);
 		case "list":
@@ -235,34 +228,6 @@ function watch(ref: Target, handler: Handler): Promise<Replies["watch"]> {
 	if (handler.connection === undefined) throw new Error("A watch needs a connection");
 
 	return serveWatch(handler, ref, handler.connection);
-}
-
-/** Adds, sets or lists the todos of the list that `request` targets. */
-async function todo(request: Extract<Request, { type: "todo" }>, handler: Handler): Promise<Replies["todo"]> {
-	const owner = await todoOwner(request, handler);
-
-	switch (request.action) {
-		case "add":
-			return handler.harness.commit((tx) => addTodo(tx, owner, request.text), context);
-		case "set":
-			return handler.harness.commit((tx) => setTodo(tx, owner, request), context);
-		case "list":
-			return readTodos(handler.harness, owner, context);
-	}
-}
-
-/**
- * The owner of the list that `request` targets: a child by handle, a library conversation, or the caller. A caller that
- * is a conversation of the host has the list of its conversation. A child by handle needs no check of its caller.
- */
-async function todoOwner(request: Extract<Request, { type: "todo" }>, handler: Handler): Promise<TodoOwner> {
-	if (request.handle !== undefined || request.conversation !== undefined) {
-		return { kind: "conversation", id: await targetConversation(handler, parseTarget(request)) };
-	}
-
-	const own = await callerConversation(handler, request.caller);
-
-	return own === undefined ? { kind: "caller", caller: request.caller } : { kind: "conversation", id: own };
 }
 
 async function list(request: Extract<Request, { type: "list" }>, handler: Handler): Promise<Replies["list"]> {

@@ -5,8 +5,7 @@ import { CUT_LINE, MAX_ANSWER } from "./protocol/answer-cut.ts";
 import { childLine, isValidRunName, runDisplayName } from "./protocol/labels.ts";
 import { MAX_QUERY, QUERY_CUT_LINE } from "./protocol/query.ts";
 import { CHILD_STATES, type Replies, type Request, THINKING_LEVELS } from "./protocol/requests.ts";
-import { type ListTarget, parseHandle, type TargetRef } from "./protocol/target.ts";
-import { TODO_MARKS, TODO_STATES, Todo, type TodoList, todoLine } from "./protocol/todo.ts";
+import { parseHandle, type TargetRef } from "./protocol/target.ts";
 
 /** The signal of a call that its adapter cannot abort. */
 const NO_ABORT: AbortSignal = new AbortController().signal;
@@ -55,9 +54,7 @@ export const ToolArgs = Type.Object({
 		}),
 	),
 	cwd: text("spawn: the child's working directory; default yours"),
-	tools: texts(
-		"spawn: the only tools the child gets; default read, write, edit, bash, todo, codemode and the package tools",
-	),
+	tools: texts("spawn: the only tools the child gets; default read, write, edit, bash, codemode and the package tools"),
 	prompts: texts("spawn: the task, in parts"),
 	files: texts("spawn: files whose text goes before the task"),
 	handle: text(
@@ -335,109 +332,4 @@ function checkSendHandle(handle: string): string {
 	if (parseHandle(handle) === undefined) throw new Error(`Invalid subagent handle: ${handle}`);
 
 	return handle;
-}
-
-export const TODO_TOOL_DESCRIPTION = `Keep a list of todos: lines of intent, each with an ID and a state.
-Use it for each task of 3 steps or more: add one todo for each step before you start, set a todo to doing when you start its step, and to done when the step is finished.
-- add: add a todo with \`text\`. It starts open, with the next ID of the list.
-- set: set the \`state\` of the todo \`id\`, and its \`text\` when you give one.
-- list: the todos, in ID order.
-Each call prints the whole list. Each todo prints as \`<mark> <id> <text>\`: ${TODO_STATES.map((state) => `${TODO_MARKS[state]} ${state}`).join(", ")}.`;
-
-/** The parameters of the `todo` tool. */
-export const TodoToolArgs = Type.Object({
-	action: Type.Union([Type.Literal("add"), Type.Literal("set"), Type.Literal("list")], { description: "What to do" }),
-	text: Type.Optional(Type.String({ description: "add: the text of the todo; set: its new text" })),
-	id: Type.Optional(Type.Integer({ minimum: 1, description: "set: the ID of the todo" })),
-	state: Type.Optional(Type.Enum(TODO_STATES, { description: `set: ${oneOf(TODO_STATES)}` })),
-});
-
-/** The structured output of the `todo` tool. */
-export const TodoToolOutput = Type.Union([
-	Type.Object({ action: Type.Union([Type.Literal("add"), Type.Literal("set")]), value: Todo }),
-	Type.Object({ action: Type.Literal("list"), value: Type.Object({ todos: Type.Array(Todo) }) }),
-]);
-
-export type TodoToolArgs = Static<typeof TodoToolArgs>;
-
-/** The result of a call of the todo tool: the text that the caller shows, and the host's reply. */
-type TodoToolResult = { readonly text: string; readonly data: Static<typeof TodoToolOutput> };
-
-/**
- * Runs one call of the todo tool on the list of `target`: `{}` is the caller's own list. Its text is the output of
- * `harness todo`: one line after an `add` or a `set`, and the whole list after a `list`.
- */
-export async function runTodoTool(
-	args: TodoToolArgs,
-	scope: Pick<ToolScope, "caller" | "send" | "signal">,
-	target: ListTarget,
-): Promise<TodoToolResult> {
-	const { action } = args;
-	const signal = scope.signal ?? NO_ABORT;
-	const list = { type: "todo", caller: scope.caller, ...target } as const;
-
-	switch (action) {
-		case "add": {
-			const todo = replyTodo(await scope.send({ ...list, action, text: required(args.text, "text", action) }, signal));
-
-			return { text: `${todoLine(todo)}\n`, data: { action, value: todo } };
-		}
-
-		case "set": {
-			const change = {
-				...list,
-				action,
-				id: required(args.id, "id", action),
-				state: required(args.state, "state", action),
-			};
-
-			const request = args.text === undefined ? change : { ...change, text: args.text };
-			const todo = replyTodo(await scope.send(request, signal));
-
-			return { text: `${todoLine(todo)}\n`, data: { action, value: todo } };
-		}
-
-		case "list": {
-			const todos = replyList(await scope.send({ ...list, action }, signal));
-
-			return { text: listText(todos.todos, todoLine, "No todos"), data: { action, value: todos } };
-		}
-
-		default:
-			throw new Error(`Unknown action: ${String(action)}`);
-	}
-}
-
-/**
- * Runs one call of the todo tool of an agent on its own list. Its text is the whole list after each call, also after an
- * `add` or a `set`.
- */
-export async function runAgentTodoTool(
-	args: TodoToolArgs,
-	scope: Pick<ToolScope, "caller" | "send" | "signal">,
-): Promise<TodoToolResult> {
-	const result = await runTodoTool(args, scope, {});
-
-	if (result.data.action === "list") return result;
-	const { text } = await runTodoTool({ action: "list" }, scope, {});
-
-	return { text, data: result.data };
-}
-
-/** One line for each item of `items`, or the line `empty` when there are none. */
-function listText<T>(items: readonly T[], line: (item: T) => string, empty: string): string {
-	return items.length === 0 ? `${empty}\n` : items.map((item) => `${line(item)}\n`).join("");
-}
-
-function replyTodo(reply: Replies["todo"]): Todo {
-	if ("todos" in reply) throw new Error("The host replied with a list, not a todo");
-
-	return reply;
-}
-
-/** The list of the host's reply to a `todo` request with the action `list`. It throws when the reply is a todo. */
-function replyList(reply: Replies["todo"]): TodoList {
-	if (!("todos" in reply)) throw new Error("The host replied with a todo, not a list");
-
-	return reply;
 }

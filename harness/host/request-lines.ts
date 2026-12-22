@@ -24,7 +24,6 @@ const CORE_PASSIVE = {
 	status: passive,
 	answers: passive,
 	busy: passive,
-	todo: listOrRead,
 	ask: listOrRead,
 	spawn: active,
 	send: active,

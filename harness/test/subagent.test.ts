@@ -361,7 +361,7 @@ describe("subagent", () => {
 		expect(seen?.system).toContain("Use the read tool to load a skill's file");
 		expect(seen?.system).not.toContain("<name>local</name>");
 		expect(seen?.system).toContain(`<cwd>\n${project}\n</cwd>`);
-		expect(seen?.tools).toEqual(["read", "write", "edit", "bash", "subagent", "todo", "codemode"]);
+		expect(seen?.tools).toEqual(["read", "write", "edit", "bash", "subagent", "codemode"]);
 
 		// Once `/trust` saves the decision, the next request loads the project skill.
 		new ProjectTrustStore(join(root, "agent")).set(project, true);
@@ -633,7 +633,7 @@ describe("subagent", () => {
 				`^${handle} finished\n\nTool said: [a-z0-9]+ finished\n\nTool said: <harness>\n\\[error\\] Tool subagent is not available\n`,
 			),
 		);
-		expect(requests.get("Task:\nNest tool")?.tools).toEqual(["read", "write", "edit", "bash", "todo", "codemode"]);
+		expect(requests.get("Task:\nNest tool")?.tools).toEqual(["read", "write", "edit", "bash", "codemode"]);
 		expect(called("Task:\nNest tool")).toBe(2);
 	});
 

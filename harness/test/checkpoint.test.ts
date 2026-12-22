@@ -15,7 +15,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { createAnswers } from "../children/respond.ts";
 import { addAsks, Asks } from "../host/asks.ts";
 import { ChildRecords } from "../host/records.ts";
-import { addTodo, CallerTodos, ConversationTodos } from "../host/todo.ts";
 import { queueAnswers, readUserAnswers, USER_ANSWERS_KIND } from "../host/user-answers.ts";
 import { boundedReplay } from "../protocol/checkpoint.ts";
 import { models, root, setUp, tearDown } from "./helpers.ts";
@@ -48,8 +47,6 @@ function addresses(conversationId: ConversationId) {
 
 	return {
 		asks: { kind: Asks.definition.kind, scope: session },
-		conversationTodos: { kind: ConversationTodos.definition.kind, scope: { kind: "conversation", conversationId } },
-		callerTodos: { kind: CallerTodos.definition.kind, scope: session, key: "cli" },
 		childRecords: { kind: ChildRecords.definition.kind, scope: session },
 		userAnswers: { kind: USER_ANSWERS_KIND, scope: session },
 		answerSchema: { kind: AnswerSchema.definition.kind, scope: { kind: "conversation", conversationId } },
@@ -60,8 +57,6 @@ function addresses(conversationId: ConversationId) {
 async function writeRound(harness: Harness, conversationId: ConversationId, round: number): Promise<void> {
 	await harness.commit(async (tx) => {
 		await addAsks(tx, [{ title: `ask ${round}` }], "cli");
-		await addTodo(tx, { kind: "conversation", id: conversationId }, `todo ${round}`);
-		await addTodo(tx, { kind: "caller", caller: "cli" }, `todo ${round}`);
 		(await tx.doc(ChildRecords)).requests[`r${round}`] = "h";
 		await queueAnswers(tx, [{ asker: "cli", delivery: { source: "ask", ask: round, text: "x" } }]);
 		await answers.prepare(tx, conversationId, `r${round}`);
@@ -88,11 +83,9 @@ function each(found: Record<string, DocumentAddress>, value: number): Record<str
 }
 
 /** The number of items of each list document in `tx`. */
-async function lengths(tx: Tx, conversationId: ConversationId): Promise<Record<string, number>> {
+async function lengths(tx: Tx): Promise<Record<string, number>> {
 	return {
 		asks: (await tx.doc(Asks)).asks.length,
-		conversationTodos: (await tx.doc(ConversationTodos, conversationId)).todos.length,
-		callerTodos: (await tx.doc(CallerTodos, "cli", null)).todos.length,
 		childRecords: Object.keys((await tx.doc(ChildRecords)).requests).length,
 	};
 }
@@ -123,10 +116,8 @@ describe("the checkpoint rule of the documents of the harness store", () => {
 		const reopened = (await openStore(path)).harness;
 
 		try {
-			expect(await reopened.commit((tx) => lengths(tx, conversationId), context)).toEqual({
+			expect(await reopened.commit((tx) => lengths(tx), context)).toEqual({
 				asks: ROUNDS,
-				conversationTodos: ROUNDS,
-				callerTodos: ROUNDS,
 				childRecords: ROUNDS,
 			});
 			expect(await reopened.commit(async (tx) => (await tx.doc(AnswerSchema, conversationId)).requestId, context)).toBe(

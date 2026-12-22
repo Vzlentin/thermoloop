@@ -41,7 +41,6 @@ import { type Ask, AskList } from "../protocol/asks.ts";
 import { MAIN_HOST, hostDir } from "../protocol/hosts.ts";
 import type { ChildInfo, Delivery, Replies, Request, WatchLine } from "../protocol/requests.ts";
 import type { Target } from "../protocol/target.ts";
-import { TODO_LIST_KIND } from "../protocol/todo.ts";
 import type { Send } from "../tool.ts";
 
 export const CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "cli.ts");
@@ -539,16 +538,6 @@ export async function openWatch(target: Target): Promise<{
 	})();
 
 	return { client, view: watched.view, child: watched.child, lines, ended };
-}
-
-/** The lists of todos that the list events of `lines` gave, in order. */
-export function listsOf(lines: readonly WatchLine[]): unknown[] {
-	return lines.flatMap((line) => {
-		if ("view" in line.change) return [];
-		const list = line.change.docs?.[TODO_LIST_KIND];
-
-		return list === undefined ? [] : [list];
-	});
 }
 
 /**

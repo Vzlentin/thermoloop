@@ -34,7 +34,7 @@ import { type Connection, Push } from "./push.ts";
 import { CORE_TYPES, isPassive, parseLine } from "./request-lines.ts";
 import { SESSION_END_MS, Sessions } from "./sessions.ts";
 import { library } from "./targets.ts";
-import { subagentTool, todoTool } from "./tools.ts";
+import { subagentTool } from "./tools.ts";
 
 /** The host exits after this long with no connection, no work, no sleep that ends, no busy entry and no request. */
 const IDLE_EXIT_MS = 5 * 60_000;
@@ -153,7 +153,6 @@ export async function runHost(options: {
 	const selected = [
 		childContext(),
 		subagentTool(send),
-		todoTool(send),
 		bashTimeoutExtension(bashTimeoutSeconds),
 		...mcp.extensions,
 		...entries.extensions,
