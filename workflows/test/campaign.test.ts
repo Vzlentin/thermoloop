@@ -1,0 +1,139 @@
+import { join } from "node:path";
+import { describe, expect } from "vite-plus/test";
+import type { BareHost } from "./bare-host.ts";
+import type { FakeAnswer, FakeTurn } from "./conformance.ts";
+import { git, onHost, repository, until, write } from "./support.ts";
+
+const PASS = Array.from({ length: 7 }, () => "PASS");
+
+/** Agents that plan with `plans`, write one file for each piece of work, ship each review, and judge with `verdicts`. */
+function agents(host: BareHost, key: string, plans: object[], verdicts: ("PASS" | "FAIL")[]) {
+	const seen: string[] = [];
+
+	host.turns(async ({ prompt }: FakeTurn): Promise<FakeAnswer> => {
+		if (prompt.startsWith("Plan this goal") || prompt.startsWith("The answer:")) {
+			seen.push("plan");
+
+			return { result: plans.shift() };
+		}
+
+		if (prompt.includes("text is your report")) {
+			seen.push(/Write only these tests|Judge says|Build the \w+/.exec(prompt)?.[0] ?? "implement");
+			await write(join((await host.show(key)).run.cwd, `file-${seen.length}`), "x\n");
+
+			return { result: { text: "done", subject: `feat: step ${seen.length}`, body: "", notes: [] } };
+		}
+
+		if (prompt.startsWith("You are deciding whether to merge")) {
+			seen.push("judge");
+			const verdict = verdicts.shift() ?? "PASS";
+
+			return {
+				result: {
+					answers: [verdict, ...PASS.slice(1)],
+					findings: verdict === "PASS" ? [] : ["1 FAIL Judge says no"],
+					divergence: "none",
+				},
+			};
+		}
+
+		seen.push("review");
+
+		return { result: "SHIP" };
+	});
+
+	return seen;
+}
+
+const part = (name: string, shared = false) => ({
+	title: name,
+	text: `Build the ${name}`,
+	reason: "it is needed",
+	shared,
+});
+
+const plan = (fields: object) => ({
+	subject: "feat: the goal",
+	questions: [],
+	tests: "",
+	parts: [part("whole")],
+	...fields,
+});
+
+describe("the campaign of the kit", () => {
+	onHost(
+		"asks once before any code, writes the tests first, and reviews only the part that others build on",
+		async (host) => {
+			const base = await repository(host.cwd);
+			const parts = [part("schema", true), part("page")];
+
+			const seen = agents(
+				host,
+				"goal",
+				[plan({ questions: ["May it edit CI?"] }), plan({ tests: "the page shows", parts })],
+				["PASS"],
+			);
+
+			await host.start({ key: "goal", workflow: "campaign", args: { goal: "Show it" }, cwd: host.cwd });
+			const { run: asked } = await until(host, "goal", ({ run: { state } }) => state === "waiting");
+
+			expect(asked.question?.text).toContain("1. May it edit CI?");
+			expect(asked.question?.text).toContain("1. whole: it is needed");
+			expect(seen).toEqual(["plan"]);
+			expect(git(asked.cwd, "rev-parse", "HEAD")).toBe(base);
+			await host.answer("goal", asked.question?.id ?? 0, "yes");
+			const { run, log } = await until(host, "goal", ({ run: { state } }) => state !== "running");
+
+			expect(run).toMatchObject({ state: "completed", exit: 0, result: { status: "done", score: 1 } });
+			expect(seen).toEqual([
+				"plan",
+				"plan",
+				"Write only these tests",
+				"Build the schema",
+				"review",
+				"Build the page",
+				"review",
+				"judge",
+			]);
+			expect(log.join("\n")).toContain("1. schema (reviewed on its own): it is needed");
+			expect(run.result).toMatchObject({ change: { branch: "feat/the-goal" } });
+			expect(git(host.cwd, "status", "--porcelain")).toBe("");
+		},
+	);
+
+	onHost("goes on with no question, and fixes once what the judge rejects", async (host) => {
+		await repository(host.cwd);
+		const seen = agents(host, "again", [plan({})], ["FAIL", "FAIL"]);
+
+		await host.start({ key: "again", workflow: "campaign", args: { goal: "Show it" }, cwd: host.cwd });
+		const { run } = await until(host, "again", ({ run: { state } }) => state !== "running");
+
+		expect(run).toMatchObject({ exit: 1, result: { status: "rejected", findings: "1 FAIL Judge says no" } });
+		expect(seen).toEqual(["plan", "Build the whole", "review", "judge", "Judge says", "review", "judge"]);
+	});
+
+	onHost("stops before any code when the answer is stop", async (host) => {
+		await repository(host.cwd);
+		const seen = agents(host, "no", [plan({ questions: ["Sure?"] })], []);
+
+		await host.start({ key: "no", workflow: "campaign", args: { goal: "Show it" }, cwd: host.cwd });
+		const { run } = await until(host, "no", ({ run: { state } }) => state === "waiting");
+
+		await host.answer("no", run.question?.id ?? 0, " Stop ");
+		expect((await until(host, "no", ({ run: { state } }) => state !== "running")).run.result).toMatchObject({
+			status: "stopped",
+		});
+		expect(seen).toEqual(["plan"]);
+	});
+
+	onHost("ships one piece of work with no plan", async (host) => {
+		await repository(host.cwd);
+		const seen = agents(host, "one", [], ["PASS"]);
+
+		await host.start({ key: "one", workflow: "ship", args: { item: "Build the thing" }, cwd: host.cwd });
+		const { run } = await until(host, "one", ({ run: { state } }) => state !== "running");
+
+		expect(run).toMatchObject({ exit: 0, result: { status: "done", change: { branch: "feat/step-1" } } });
+		expect(seen).toEqual(["Build the thing", "review", "judge"]);
+	});
+});
