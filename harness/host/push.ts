@@ -47,18 +47,19 @@ type Listener = {
 type Waiting = {
 	readonly key: string;
 	readonly caller: string;
-	readonly steers: boolean;
 	readonly take: (reply: boolean) => Promise<Pending | undefined>;
 };
 
 /**
- * A delivery that a sweep took. `requestId` is its part of the request ID of an input. `stays(tx)` says whether it is
- * still as the sweep took it, and reads documents only. `settle(tx)` makes it read, or takes it from its queue.
+ * A delivery that a sweep took. `requestId` is its part of the request ID of an input. One that `steers` goes to a Pi
+ * session while it works, too. `stays(tx)` says whether it is still as the sweep took it, and reads documents only.
+ * `settle(tx)` makes it read, or takes it from its queue.
  */
 type Pending = {
 	readonly key: string;
 	readonly requestId: string;
 	readonly delivery: Delivery;
+	readonly steers: boolean;
 	readonly stays: (tx: Tx) => Promise<boolean>;
 	readonly settle: (tx: Tx) => Promise<void>;
 };
@@ -68,6 +69,7 @@ type Entry = readonly [handle: string, record: ChildRecord];
 /** A conversation of the host that a push sends input to. `admit` runs before the first table write of its commit. */
 type HostedInput = {
 	readonly conversation: Conversation;
+	readonly endedIn: (tx: Tx) => Promise<boolean>;
 	readonly admit: (tx: Tx, input: Input) => Promise<void>;
 };
 
@@ -98,8 +100,8 @@ export class Push {
 	readonly #active = new Map<string, number>();
 	/** The deliveries in a reply that its client did not ack yet, by key, each with the end of its settle. */
 	readonly #unacked = new Map<string, Promise<void>>();
-	/** Whether a reply takes its second look, before `#unacked` holds its deliveries. */
-	#replying = false;
+	/** The callers that the last sweep took something for, until a sweep finds nothing to give them. */
+	readonly #undelivered = new Set<string>();
 	/** The ack of the reply that waits for the next line on each socket. */
 	readonly #acks = new Map<Socket, () => void>();
 	/** The open `answers` request of each Pi session. */
@@ -233,9 +235,12 @@ export class Push {
 		}
 	}
 
-	/** Whether a reply is in its second look, waits for its ack, or settles its deliveries. */
+	/**
+	 * Whether a caller with an open `answers` request has a delivery that it did not get yet, such as a Pi session that
+	 * works, or a reply waits for its ack or settles its deliveries.
+	 */
 	delivering(): boolean {
-		return this.#replying || this.#unacked.size > 0;
+		return this.#unacked.size > 0 || [...this.#undelivered].some((caller) => this.#listeners.has(caller));
 	}
 
 	/** Whether `socket` has an open `answers` request. */
@@ -299,7 +304,7 @@ export class Push {
 
 		const waiting: Waiting[] = entries
 			.filter(([, record]) => unreadNotify(record))
-			.map(([key, { caller }]) => ({ key, caller, steers: false, take: (reply) => this.#take(key, reply) }));
+			.map(([key, { caller }]) => ({ key, caller, take: (reply) => this.#take(key, reply) }));
 
 		for (const queued of await readDeliveries(this.#host.harness, context)) waiting.push(waitingDelivery(queued));
 		const keys = new Set(waiting.map(({ key }) => key));
@@ -314,12 +319,12 @@ export class Push {
 			const { key, caller } = one;
 
 			if ((this.#failures.get(key)?.retryAt ?? 0) > now) blocked.add(caller);
-			const record = recordOf(state, key);
-			const held = record !== undefined && isHeld(state, record.conversationId);
 
-			if (blocked.has(caller) || held || this.#active.has(key) || this.#unacked.has(key)) continue;
+			if (blocked.has(caller) || this.#active.has(key) || this.#unacked.has(key)) continue;
 			ready.set(caller, [...(ready.get(caller) ?? []), one]);
 		}
+
+		for (const caller of this.#undelivered) if (!ready.has(caller)) this.#undelivered.delete(caller);
 
 		for (const [caller, own] of ready) await this.#give(caller, own, entries);
 	}
@@ -346,7 +351,7 @@ export class Push {
 
 		const pending: Pending[] = [];
 
-		for (const one of listens && this.#busy.has(caller) ? waiting.filter(({ steers }) => steers) : waiting) {
+		for (const one of waiting) {
 			try {
 				const taken = await one.take(listens);
 
@@ -359,10 +364,18 @@ export class Push {
 			}
 		}
 
-		if (pending.length === 0) return;
+		if (pending.length === 0) {
+			this.#undelivered.delete(caller);
 
-		if (found === undefined) await this.#reply(caller, pending);
-		else await this.#push(found, pending);
+			return;
+		}
+
+		this.#undelivered.add(caller);
+
+		if (found !== undefined) return this.#push(found, pending);
+		const now = this.#busy.has(caller) ? pending.filter(({ steers }) => steers) : pending;
+
+		if (now.length > 0) await this.#reply(caller, now);
 	}
 
 	/** The conversation of `caller` with its input: a child, or another conversation of the children library. */
@@ -372,20 +385,27 @@ export class Push {
 		if (parent !== undefined) {
 			const child = await childOf(this.#host, parent[1]);
 
-			return { conversation: child.conversation, admit: (tx, input) => child.sendIn(tx, input) };
+			return {
+				conversation: child.conversation,
+				endedIn: child.endedIn,
+				admit: (tx, input) => child.sendIn(tx, input),
+			};
 		}
 
 		const inspected = await library.inspect(this.#host.place, caller, context);
 
 		if (inspected === undefined) return undefined;
 
-		return { conversation: inspected.conversation, admit: (tx, input) => inspected.inputIn(tx, input) };
+		const { conversation, endedIn } = inspected;
+
+		return { conversation, endedIn, admit: (tx, input) => inspected.inputIn(tx, input) };
 	}
 
 	/**
 	 * Gives `pending` to the conversation `found` as one input, in the commit that settles them, so both are stored or
 	 * none. It admits nothing while a turn of `found` runs: the sweep at its end pushes again. The input steers a turn
-	 * that starts before the admission, and stays queued when that turn is aborted.
+	 * that starts before the admission, and stays queued when that turn is aborted. An input resumes an ended
+	 * conversation: a delivery of an entry may do that, and the answers of children stay unread until something does.
 	 */
 	async #push(found: HostedInput, pending: readonly Pending[]): Promise<void> {
 		const keys = pending.map(({ key }) => key);
@@ -393,7 +413,9 @@ export class Push {
 		try {
 			const held = await this.#host.harness.commit(async (tx) => {
 				if (await turnRunningIn(tx, found.conversation.id)) return true;
-				const staying = await stayingIn(tx, pending);
+				const ended = await found.endedIn(tx);
+				const open = ended ? pending.filter(({ delivery }) => delivery.source === "entry") : pending;
+				const staying = await stayingIn(tx, open);
 
 				if (staying.length === 0) return false;
 
@@ -422,7 +444,6 @@ export class Push {
 	 */
 	async #reply(caller: string, pending: readonly Pending[]): Promise<void> {
 		let staying: Pending[];
-		this.#replying = true;
 
 		// The code after the commit is synchronous until `#unacked` holds the keys that go.
 		try {
@@ -434,8 +455,6 @@ export class Push {
 			);
 
 			return;
-		} finally {
-			this.#replying = false;
 		}
 
 		// A `wait` or a `send` that started after the commit reads the same answers: leave them to it.
@@ -487,18 +506,20 @@ export class Push {
 	}
 
 	/**
-	 * The unread answers of `handle` once its turn ended, as `wait` gives them; nothing when no answer is new. An `input`
-	 * of the user sends nothing up: its turn is not the main request, the caller's last request is. The answers of an
-	 * ended child go only in a `reply`, to a Pi session whose end ended it: as input, they would resume an ended parent.
+	 * The unread answers of `handle` once it is done, as `wait` gives them; nothing when no answer is new. An `input` of
+	 * the user sends nothing up: its turn is not the main request, the caller's last request is. The answers of an ended
+	 * child go only in a `reply`, to a Pi session whose end ended it, also while its own children hold it: a `stop` marks
+	 * the other ones read, after it aborts their turns.
 	 */
 	async #take(handle: string, reply: boolean): Promise<Pending | undefined> {
-		const record = recordOf(await this.#host.harness.snapshot(ChildRecords, context), handle);
+		const records = await this.#host.harness.snapshot(ChildRecords, context);
+		const record = recordOf(records, handle);
 
 		if (record === undefined) return undefined;
 		const child = await childOf(this.#host, record);
 		const state = await child.state(context);
 
-		if (state === "busy" || (state === "ended" && !reply)) return undefined;
+		if (state === "ended" ? !reply : state === "busy" || isHeld(records, child.id)) return undefined;
 		const last = await child.lastRequest(context);
 		const ids = record.requests.map((request) => request.id);
 
@@ -516,6 +537,7 @@ export class Push {
 			key: handle,
 			requestId: pushRequest(handle, read),
 			delivery: { source: "child", ...named, text, failed },
+			steers: false,
 			stays: async (tx) => {
 				if (this.#active.has(handle)) return false;
 				const now = recordOf(await tx.doc(ChildRecords), handle);
@@ -546,11 +568,12 @@ function waitingDelivery({ key, to, text, steers }: QueuedDelivery): Waiting {
 		key: `${requestId} to ${to}`,
 		requestId,
 		delivery: { source: "entry", key, text },
+		steers: steers === true,
 		stays: (tx) => waitsDelivery(tx, key, to),
 		settle: (tx) => removeDelivery(tx, key, to),
 	};
 
-	return { key: pending.key, caller: to, steers: steers === true, take: () => Promise.resolve(pending) };
+	return { key: pending.key, caller: to, take: () => Promise.resolve(pending) };
 }
 
 /** `promise`, or a rejection with the reason of `signal` when it aborts first. */

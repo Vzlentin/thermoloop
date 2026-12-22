@@ -1,14 +1,34 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect } from "vite-plus/test";
-import { root } from "../../harness/test/helpers.ts";
+import { describe, expect, vi } from "vite-plus/test";
+import { entriesPath, readEntries, setEntry } from "../../harness/protocol/entries.ts";
+import { root, startHostProcess } from "../../harness/test/helpers.ts";
 import type { FakeAnswer } from "../../workflows/test/conformance.ts";
 import { git, repository, write } from "../../workflows/test/support.ts";
-import { onHarness, type Turn } from "./harness-host.ts";
+import { FAKE_MODEL, type HarnessHost, onHarness, type Turn } from "./harness-host.ts";
 
 const BIN = fileURLToPath(new URL("../bin.ts", import.meta.url));
+
+const PIPED = `export const meta = { args: { item: { type: "text" } } };
+return args.item.length;`;
+
+const HELD = `phase("held");
+while (!(await ok("test -e go"))) await sleep(200);
+return "done";`;
+
+/** Follows a run that goes on until the file `go` exists, and gives what the command ends with. */
+async function heldRun(host: HarnessHost): Promise<{ readonly followed: ReturnType<typeof command> }> {
+	await write(join(host.cwd, ".workflows/scripts/held.js"), HELD);
+	const followed = command(host.cwd, "held");
+
+	await vi.waitFor(async () => expect((await host.list())[0]?.phase).toBe("held"), { timeout: 30_000 });
+
+	return { followed };
+}
 
 /** Runs the `workflows` command in `cwd`, with an empty stdin. */
 function command(cwd: string, ...args: string[]): Promise<{ code: unknown; stdout: string; stderr: string }> {
@@ -43,6 +63,58 @@ describe("the workflows command", () => {
 			code: 4,
 			stdout: "",
 			stderr: "workflows: no run none\n",
+		});
+	});
+
+	onHarness("starts no run after Ctrl+C in the read of stdin", async (host) => {
+		await write(join(host.cwd, ".workflows/scripts/piped.js"), PIPED);
+		const child = spawn(process.execPath, [BIN, "piped"], { cwd: host.cwd, stdio: ["pipe", "ignore", "inherit"] });
+		const exited = once(child, "exit");
+
+		// More than a pipe holds, so the command reads it when the write ends.
+		await new Promise((resolve) => child.stdin.write("part ".repeat(100_000), resolve));
+		// Ctrl+C also ends the program that writes to the pipe, so the command can see both at once.
+		child.kill("SIGSTOP");
+		child.kill("SIGINT");
+		child.stdin.end();
+		child.kill("SIGCONT");
+		expect(await exited).toEqual([130, null]);
+		expect(await host.list()).toEqual([]);
+	});
+
+	onHarness("starts the host again when it runs without the entry of the workflows", async (host) => {
+		const { workflows, ...others } = readEntries();
+
+		await writeFile(entriesPath(), JSON.stringify(others));
+		// The host that runs still has the entry, and closes first.
+		await vi.waitFor(async () => (await startHostProcess()).close(), { timeout: 30_000 });
+		expect(await command(host.cwd, "list")).toEqual({ code: 0, stdout: "", stderr: "" });
+		expect(readEntries()).toEqual({ ...others, workflows });
+	});
+
+	onHarness("follows a run through a kill and a close of the host", async (host) => {
+		const { followed } = await heldRun(host);
+
+		await host.restart();
+		setEntry("again", FAKE_MODEL);
+		await host.list();
+		await write(join(host.cwd, "go"), "");
+		expect(await followed).toMatchObject({
+			code: 0,
+			stdout: expect.stringMatching(/^run \w+\ndone\n$/),
+			stderr: "held\n",
+		});
+	});
+
+	onHarness("gives up on a run when no host starts", async (host) => {
+		const { followed } = await heldRun(host);
+		const broken = join(root, "broken.mjs");
+
+		await write(broken, "throw new Error('broken');");
+		setEntry("broken", broken);
+		expect(await followed).toMatchObject({
+			code: 1,
+			stderr: expect.stringMatching(/^(held\n)?workflows: The harness host exited with code 1; see .*host\.log\n$/),
 		});
 	});
 });

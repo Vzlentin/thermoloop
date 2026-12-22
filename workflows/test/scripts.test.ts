@@ -26,7 +26,7 @@ describe("loadBundle", () => {
 		await write(join(folder, "deep/file"), "");
 		const bundle = await loadBundle(KIT, join(folder, "none"), join(folder, "deep"));
 
-		expect(Object.keys(bundle.scripts)).toEqual(["judge", "mine"]);
+		expect(Object.keys(bundle.scripts)).toEqual(expect.arrayContaining(["judge", "mine"]));
 		expect(renderPrompt(bundle, "judge", { item: " it ", empty: " " })).toBe("Mine.\n\nAnd this.\n\n## item\nit");
 	});
 

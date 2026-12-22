@@ -4,9 +4,11 @@
  */
 import type { Context } from "@earendil-works/chord/context";
 import { copyJson, type JsonValue } from "@earendil-works/chord/json";
-import { type AssistantMessage, type Message, validateToolArguments } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import * as durable from "@earendil-works/pi-durable";
 import type { ConversationId, HookApi, JsonObject, SubmissionId, Tx } from "@earendil-works/pi-durable";
+import { compile } from "@earendil-works/pi-schema";
+import { formats } from "@earendil-works/pi-schema/formats";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { errorMessage, Json } from "../protocol/requests.ts";
@@ -70,7 +72,7 @@ const respond = durable.defineTool({
 			if (!Value.Check(Json, args.answer)) return { error: "The answer must be a JSON value." };
 
 			try {
-				doc.answers[requestId] = checkedAnswer(schema, args.answer, api.callId);
+				doc.answers[requestId] = checkedAnswer(schema, args.answer);
 			} catch (error) {
 				return { error: errorMessage(error) };
 			}
@@ -207,33 +209,32 @@ function remindersAtEnd(messages: readonly Message[]): number {
 }
 
 /**
- * `answer` checked against `schema`, as `validateToolArguments` returns it. A string answer that does not match is
- * parsed as JSON, and an object or array is checked again, because a model can send it as its JSON text. Any other
- * string throws the first error.
+ * `answer` checked against `schema`, with no conversion of its values. A string answer that does not match and is the
+ * JSON text of an object or an array counts as that value, because a model can send it as its JSON text.
  */
-function checkedAnswer(schema: JsonObject, answer: JsonValue, id: string): JsonValue {
-	const parameters = Type.Object({ answer: Type.Unsafe<JsonValue>(schema) });
+function checkedAnswer(schema: JsonObject, answer: JsonValue): JsonValue {
+	const validator = compile(schema, { formats, unresolvedRefs: "reject" });
 
-	const check = (value: JsonValue): JsonValue =>
-		validateToolArguments(
-			{ name: "respond", description: "", parameters },
-			{ type: "toolCall", id, name: "respond", arguments: { answer: value } },
-		).answer;
+	if (validator.check(answer)) return answer;
+	const value = containerIn(answer) ?? answer;
+	const errors = validator.errors(value);
+
+	if (errors.length === 0) return value;
+
+	throw new Error(
+		`The answer does not match the schema:\n${errors.map(({ path, message }) => `  - ${path || "root"}: ${message}`).join("\n")}`,
+	);
+}
+
+/** The object or the array whose JSON text `answer` is, if any. */
+function containerIn(answer: JsonValue): JsonValue | undefined {
+	if (typeof answer !== "string") return undefined;
 
 	try {
-		return check(answer);
-	} catch (error) {
-		if (!Value.Check(Type.String(), answer)) throw error;
-		let parsed: JsonValue;
+		const value: JsonValue = JSON.parse(answer);
 
-		try {
-			parsed = JSON.parse(answer);
-		} catch {
-			throw error;
-		}
-
-		if (!(parsed instanceof Object)) throw error;
-
-		return check(parsed);
+		return value instanceof Object ? value : undefined;
+	} catch {
+		return undefined;
 	}
 }

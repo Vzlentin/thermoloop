@@ -30,7 +30,6 @@ const agent = (prompt, { schema, settle, ...options } = {}) => session(options).
 const parallel = (thunks) => Promise.all(thunks.map((thunk) => thunk()));
 const pipeline = (items, ...stages) =>
 	Promise.all(items.map((item) => stages.reduce(async (value, stage) => stage(await value), item)));
-const memory = __unavailable("memory");
 const pastRuns = __unavailable("pastRuns");
 const harness = __unavailable("harness");
 const todo = Object.freeze({

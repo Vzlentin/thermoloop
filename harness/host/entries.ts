@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve as resolvePath, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { DefaultPackageManager, type EventBus, type SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { Extension, Harness, Tx } from "@earendil-works/pi-durable";
@@ -15,7 +16,7 @@ import { type Static, type TSchema, Type } from "typebox";
 import type { TLocalizedValidationError } from "typebox/error";
 import { Value } from "typebox/value";
 import type { Children, Place } from "../children/library.ts";
-import { type EntryOptions, readEntries, readEntryOptions } from "../protocol/entries.ts";
+import { entriesPath, type EntryOptions, readEntries, readEntryOptions } from "../protocol/entries.ts";
 import { Json } from "../protocol/requests.ts";
 import type { WatchOptions } from "./connection.ts";
 import type { EntryDelivery } from "./deliveries.ts";
@@ -84,8 +85,10 @@ export type LoadedEntries = {
 	open(harness: Harness): Promise<void>;
 	/** Whether an entry is busy. */
 	busy(): boolean;
-	/** The `package.json` of each Pi package that gives an entry, and each loaded module of `entries.json`. */
+	/** `entries.json`, each module that it names, and the `package.json` of each Pi package that gives an entry. */
 	readonly files: readonly string[];
+	/** Whether `entries.json` now names other entries than the loaded ones. */
+	stale(): boolean;
 	close(): Promise<void>;
 };
 
@@ -137,7 +140,8 @@ export async function loadEntries(
 	const options = readEntryOptions();
 	/** The options of each module. */
 	const modules = new Map<string, EntryOptions | undefined>();
-	const files = new Set<string>();
+	const files = new Set([entriesPath()]);
+	const named = readEntries();
 
 	const roots = new DefaultPackageManager({ cwd, agentDir, settingsManager: settings })
 		.listConfiguredPackages()
@@ -163,7 +167,7 @@ export async function loadEntries(
 		}
 	}
 
-	for (const [name, module] of Object.entries(readEntries())) {
+	for (const [name, module] of Object.entries(named)) {
 		if (!existsSync(module)) {
 			warn(`The entry ${name} has no module at ${module}; the host skips it`);
 			continue;
@@ -218,6 +222,7 @@ export async function loadEntries(
 		},
 		busy: () => entries.some((entry) => entry.busy?.() === true),
 		files: [...files],
+		stale: () => !isDeepStrictEqual(readEntries(), named),
 		close,
 	};
 }

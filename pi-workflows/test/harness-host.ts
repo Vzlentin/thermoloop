@@ -13,7 +13,8 @@ import type { FakeAnswer, FakeTurn, HostUnderTest } from "../../workflows/test/c
 import { MODELS, PROVIDER } from "../../workflows/test/protocol.ts";
 import { harnessDoor } from "../door.ts";
 
-const FAKE_MODEL = fileURLToPath(new URL("fixtures/fake-model.ts", import.meta.url));
+/** The entry that serves the fake model. */
+export const FAKE_MODEL = fileURLToPath(new URL("fixtures/fake-model.ts", import.meta.url));
 
 /** What the fake model got: `users` counts the user messages of the conversation. */
 export type Turn = FakeTurn & {

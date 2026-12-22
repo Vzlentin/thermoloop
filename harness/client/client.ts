@@ -23,7 +23,8 @@ import {
 const HOST_CLOSED = "The harness host closed the connection";
 
 /**
- * The error of a request that no host answered: no host could start, or the connection closed or the host was closing.
+ * The error of a request that no host answered. It has a cause when no host could start, and none when the connection
+ * closed or the host was closing, so another try can start a host.
  */
 export class HostUnreachableError extends Error {}
 
@@ -169,7 +170,8 @@ export async function connect(options: ConnectOptions): Promise<Client | undefin
 	try {
 		return await connectTo(host, options);
 	} catch (error) {
-		throw options.signal?.aborted ? error : new HostUnreachableError(errorMessage(error), { cause: error });
+		if (options.signal?.aborted || error instanceof HostUnreachableError) throw error;
+		throw new HostUnreachableError(errorMessage(error), { cause: error });
 	}
 }
 

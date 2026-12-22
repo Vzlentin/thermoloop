@@ -117,14 +117,13 @@ return [await answer, said];`,
 			host,
 			"missing",
 			`const errors = [];
-for (const call of [() => memory(), () => todo.add("x"), () => pastRuns(null), () => harness({}), () => Date.now(), () => Math.random()]) {
+for (const call of [() => todo.add("x"), () => pastRuns(null), () => harness({}), () => Date.now(), () => Math.random()]) {
 	try { await call(); } catch (error) { errors.push(error.message); }
 }
 return [Math.max(1, 2), ...errors];`,
 		);
 		expect((await host.show("missing", WAIT)).run.result).toEqual([
 			2,
-			"memory is not available",
 			"todo is not available",
 			"pastRuns is not available",
 			"harness is not available",

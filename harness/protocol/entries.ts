@@ -34,7 +34,7 @@ export function readEntries(): Record<string, string> {
 
 /**
  * Sets the module of the entry `name` to the absolute path `module`. It is true when it changed the file: a host that
- * runs already loads the new module only after it starts again.
+ * runs then closes, and the next one loads the new module.
  */
 export function setEntry(name: string, module: string): boolean {
 	if (!isAbsolute(module)) throw new Error(`An entry module must be an absolute path: ${module}`);

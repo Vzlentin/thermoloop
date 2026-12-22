@@ -31,9 +31,11 @@ import { CORE_TYPES, isPassive, type Line, parseLine } from "./request-lines.ts"
 import { SESSION_END_MS, Sessions } from "./sessions.ts";
 import { subagentTool } from "./tools.ts";
 
-/** The host exits after this long with no connection, no work, no sleep that ends, no busy entry and no request. */
+/**
+ * The host exits after this long with no connection, no work, no sleep that ends, no busy entry, no delivery that waits
+ * for a connected Pi session and no request.
+ */
 const IDLE_EXIT_MS = 5 * 60_000;
-const IDLE_CHECK_MS = 60_000;
 
 /** The time after which a bash call that sets no timeout stops. */
 const BASH_TIMEOUT_SECONDS = 300;
@@ -199,6 +201,7 @@ export async function runHost(options: {
 	const inFlight = new Set<Promise<unknown>>();
 	/** The reply writes in flight, which the close awaits for at most `REPLY_WRITE_MS`. */
 	const writes = new Set<Promise<unknown>>();
+	/** The time of the last request, or of the last idle check that found the host busy. */
 	let lastActivity = Date.now();
 	let closing: Promise<void> | undefined;
 
@@ -211,6 +214,9 @@ export async function runHost(options: {
 	/** The reply to `line`. A line that comes while the host closes runs no handler. */
 	const answer = async (text: string, connection: Connection): Promise<Reply> => {
 		try {
+			// A client can set an entry and send its request before the watch sees the file.
+			if (closing === undefined && opened.entries.stale()) void close();
+
 			if (closing !== undefined) throw new Error(HOST_CLOSING);
 			const line = parseLine(text, opened.entries.requests);
 
@@ -289,8 +295,9 @@ export async function runHost(options: {
 
 	const timer = setInterval(
 		() => {
-			// A connection with an open `answers` request alone does not keep the host running, and neither does a task that
-			// waits for a signal, such as the answer of a person: the request that brings the signal starts a host.
+			// A connection with an open `answers` request keeps the host running only while a delivery waits for its caller. A
+			// task that waits for a signal, such as the answer of a person, does not: the request that brings the signal starts
+			// a host.
 			const { active, at } = base.harness.wake();
 
 			const busy =
@@ -300,9 +307,11 @@ export async function runHost(options: {
 				base.push.delivering() ||
 				opened.entries.busy();
 
-			if (!busy && Date.now() - lastActivity >= idleExitMs) close().catch(warn);
+			if (busy) lastActivity = Date.now();
+			else if (Date.now() - lastActivity >= idleExitMs) close().catch(warn);
 		},
-		Math.min(IDLE_CHECK_MS, idleExitMs),
+		// Often enough that the host closes soon after its idle time: each minute by default.
+		idleExitMs / 5,
 	);
 
 	timer.unref();
