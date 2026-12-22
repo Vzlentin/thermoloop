@@ -32,6 +32,10 @@ costs model calls.
 | a larger goal, in parts, on one new branch                                       | `campaign`   |
 | a review of a change that exists, then fixes of what the review finds, in rounds | `thermoloop` |
 | a score of a change that exists, with no edit                                    | `judge`      |
+| a finished branch brought into main, with its push, CI and cleanup               | `land`       |
+
+Start `land` only when the user says to land in his message. The start is his permission to push. A finished run, a
+good judge score or a goal file is not.
 
 A project can have more. Give only the args that the workflow needs or that the user asks for.
 

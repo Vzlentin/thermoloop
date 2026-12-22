@@ -219,6 +219,7 @@ class Execution {
 			runId: this.#key,
 			runDir: this.#runDir,
 			cwd,
+			config: this.#bundle.config,
 			Date: Vm.fn(unavailable("Date"), { constructible: true, properties: { now: Vm.fn(unavailable("Date.now")) } }),
 			prompts: Object.fromEntries(
 				Object.entries(bundle.prompts).map(([name, instructions]) => [name, promptOf(bundle, name, instructions)]),

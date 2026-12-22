@@ -71,6 +71,17 @@ declare const runDir: string;
 declare const cwd: string;
 
 /**
+ * The settings of the run: `config.json` of the project over the global one, key by key, as the run saved them when it
+ * started. A child run gets those of its root run.
+ */
+declare const config: Readonly<{
+	roles?: Record<string, { model?: string; thinking?: string }>;
+	protected?: string[];
+	rounds?: number;
+	land?: { end?: "merge" | "ready"; merge?: "merge" | "squash" | "rebase" };
+}>;
+
+/**
  * `prompts.<name>(inputs)`: the instructions of `prompts/<name>.md`, then the text of `prompts/<name>.after.md`, then
  * each non-empty input as a `## <name>` section. `prompts.<name>.instructions` is the instructions alone, without the
  * added text.

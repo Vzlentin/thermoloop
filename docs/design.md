@@ -189,15 +189,24 @@ flowchart LR
 
 **land**, step by step:
 
-1. Fetch, then rebase onto the latest `main`. Stop on a conflict.
-2. Run the repository's checks on the rebased code.
-3. Push. Open or use a pull request when the repository requires one, or when its CI only runs on pull requests. When a push to `main` is refused, take the pull request route.
-4. Wait for the CI of that exact commit. When CI is expected and none starts, stop and ask. With no CI in the repository, step 2 is enough.
-5. Merge that exact commit. When `main` moved, go back to step 1.
-6. Wait for the CI of `main`. When it is red, say so and revert nothing.
-7. Remove the branch and the worktree.
+1. Fetch, then rebase onto the latest `main`, in the worktree of the branch, or in a temporary detached worktree when the branch has none. Stop when that worktree has changes, or when a rebase of the branch is in progress. On a conflict, abort the rebase and stop.
+2. Run the repository's checks on the rebased code. Stop at the first red one, and when they leave the checkout dirty.
+3. Push the branch, with a lease on the head that the fetch saw. The push replaces that head only when this repository had it on this branch before: the head is in the history of the branch, or in its reflog, as after a rebase by hand. Else step 1 stops: somebody else pushed it. On GitHub, use a pull request into `main` when one of these is true, else push `main` directly:
+   - (a) the end is `ready`;
+   - (b) `gh api repos/{owner}/{repo}/rules/branches/main` has a rule of type `pull_request`, or `gh api repos/{owner}/{repo}/branches/main` says `protected: true`;
+   - (c) no CI run starts for the pushed commit within a short limit, and a file of `.github/workflows` on that commit contains the word `pull_request`.
 
-A project setting ends it at **merge** or at **ready**, after step 4, for a colleague to merge. Another gives the merge method. calibre is on "ready".
+   Both reads need no admin rights. One function of the script holds (a) to (c). A pull request of the branch into another branch does not count.
+4. Wait for the CI of that exact commit, durably, up to a limit. When no CI starts, look for the word of the event in the files of `.github/workflows` on that commit: `push` on the direct route, `pull_request` on the pull request route. With no such file, step 2 is enough. With one, ask the person whether to land without CI: "yes" goes on, any other answer stops. The script does not read the triggers of a workflow file, since only GitHub knows what they do.
+5. Merge that exact commit: `gh pr merge --match-head-commit` on the pull request route, else a plain push of the commit to `main`, which is a fast-forward. When `main` moved, go back to step 1. A push to `main` that a rule refuses takes the pull request route. When `main` does not have the result after this step, stop and keep the branch. Then the local `main` moves to the result when that is a fast-forward, in the worktree that has `main` checked out. When that worktree has changes, stop before the merge.
+6. Wait for the CI of `main`. When it is red, say so and revert nothing.
+7. Delete the branch on the remote, remove its worktree and delete the local branch. Keep each one that moved past the landed commit, and say so. The worktree can be the folder of the run itself, so its removal and that of the local branch are one command, the last one of the run. The land is one run, not a child run, because only a root run can ask.
+
+An agent reads `AGENTS.md` of the rebased checkout, and what it points to, and gives the commands that check the code and edit nothing. The script runs them. With no command, the land goes on. Every Git and GitHub step is a plain command of the script, and each one first reads what is true, so a second start goes on where the repository is. Each stop gives one sentence that says what to do next.
+
+A remote that is not on GitHub lands by a direct push of `main`, with no CI wait. A repository with no remote lands on its local `main`.
+
+`land` in `config.json` gives the end and the merge method. The end is **merge** by default, or **ready**: after step 4, for a colleague to merge, with the URL of the pull request in the report. The method, `merge` by default, `squash` or `rebase`, applies to the pull request route. The direct routes fast-forward. calibre is on "ready".
 
 ## 8. The board
 
