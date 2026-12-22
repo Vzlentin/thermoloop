@@ -2,7 +2,18 @@
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { type Host, runHost } from "../host/run.ts";
 import { hostDir, MAIN_HOST } from "../protocol/hosts.ts";
-import { listenAnswers, models, setUp, spawnAs, tearDown, until, untilState } from "./helpers.ts";
+import {
+	called,
+	gates,
+	listenAnswers,
+	models,
+	setUp,
+	spawnAs,
+	stateOf,
+	tearDown,
+	until,
+	untilState,
+} from "./helpers.ts";
 
 let host: Host | undefined;
 
@@ -48,5 +59,22 @@ describe("idle exit", () => {
 		} finally {
 			answers.listener.close();
 		}
+	});
+
+	it("comes a full idle time after the end of a long turn", async () => {
+		const idleExitMs = 2000;
+		const { closedAt } = await startIdleHost(idleExitMs);
+		const prompt = "Task:\nIdle long turn";
+		gates.set(prompt, Promise.withResolvers());
+		const { handle } = await spawnAs("cli", prompt, { notify: false });
+		await until(() => called(prompt) === 1);
+		// The turn is longer than the idle time, and ends just before a multiple of it.
+		await sleep(idleExitMs * 1.7);
+		expect(await stateOf(handle)).toBe("busy");
+		await sleep(idleExitMs * 1.1);
+		const endedAt = Date.now();
+		gates.get(prompt)?.resolve();
+		await until(() => closedAt() !== undefined);
+		expect((closedAt() ?? 0) - endedAt).toBeGreaterThan(idleExitMs * 0.6);
 	});
 });
