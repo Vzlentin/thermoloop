@@ -3,6 +3,9 @@
 	"keywords": [
 		"pi-package"
 	],
+	"bin": {
+		"harness": "./cli.ts"
+	},
 	"type": "module",
 	"pi": {
 		"extensions": [

@@ -18,7 +18,7 @@ type Command = {
 	run(args: string[], host: string | undefined): Promise<void> | void;
 };
 
-function usage(): never {
+export function usage(): never {
 	const lines = [...COMMANDS.values()].flatMap((command) => command.usage);
 
 	fail(`Usage:
@@ -233,8 +233,8 @@ function toolCommand(lines: readonly string[], parse: (args: string[]) => ToolAr
 	};
 }
 
-/** The commands of the CLI, in the order of the usage. */
-const COMMANDS: ReadonlyMap<string, Command> = new Map(
+/** The commands of the CLI, in the order of the usage. A package that ships the CLI can add its own. */
+export const COMMANDS: Map<string, Command> = new Map(
 	Object.entries({
 		spawn: toolCommand(
 			[
@@ -257,7 +257,7 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map(
 );
 
 /** Runs a command of the table. Any other word gives the usage. */
-async function main(): Promise<void> {
+async function runCommand(): Promise<void> {
 	const all = process.argv.slice(2);
 	// Only before the command, so a message or a prompt can contain the word.
 	let host: string | undefined;
@@ -274,7 +274,12 @@ async function main(): Promise<void> {
 	await known.run(args, host);
 }
 
-main().catch((cause: unknown) => {
-	process.stderr.write(`${errorMessage(cause)}\n`);
-	process.exitCode = 1;
-});
+/** Runs the command of the process, and prints its error. */
+export async function main(): Promise<void> {
+	await runCommand().catch((cause: unknown) => {
+		process.stderr.write(`${errorMessage(cause)}\n`);
+		process.exitCode = 1;
+	});
+}
+
+if (import.meta.main) await main();

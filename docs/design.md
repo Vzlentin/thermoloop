@@ -57,7 +57,7 @@ Each host has its own store. pi-agents and pi-workflows never use the store of P
 | **It gets a home** | The harness host of the project | A new session in the project |
 | **The engine runs the script** | The same | The same |
 | **A step needs an agent** | The host starts a conversation | The plugin starts a subagent |
-| **You watch** | `/subagent` or `workflows attach` opens the TUI | The session, on any device |
+| **You watch** | `/subagent` or `harness attach` opens the TUI | The session, on any device |
 | **It asks you something** | The chat that started it, or the CLI | The Inbox, also on the phone |
 | **It waits** | No process | No process |
 | **It ends** | The result comes back to the chat that started it | The same |
@@ -106,6 +106,7 @@ The functions that a script can call (`agent`, `session`, `sh`, `ok`, `input`, `
 | What `ship` or `land` does | kit | anywhere else |
 | How an agent runs on a machine with Pi | harness, for `/subagent` and for the workflows | workflows |
 | How a conversation looks in a terminal | tui | pi-agents, pi-workflows |
+| The words of the `harness` command | harness, and `attach` in pi-agents, which joins it with the tui | pi-workflows |
 | The board | the Pi Roam plugin | everything else |
 
 Two things exist twice on purpose: starting an agent and asking a person. That is the difference between the two hosts. A lint rule checks the arrows of section 1, so a shared package cannot import a host.
@@ -218,7 +219,7 @@ thermoloop/
 ├── kit/            # scripts and prompts
 ├── harness/        # agents, their store and their socket on a machine with Pi
 ├── tui/            # shows and steers a conversation
-├── pi-agents/      # published: harness + tui, and /subagent
+├── pi-agents/      # published: harness + tui, /subagent and the harness command
 ├── pi-workflows/   # published: pi-agents + workflows + kit, and the workflows CLI
 └── roam/           # the Pi Roam plugin: workflows + kit + the board
 ```

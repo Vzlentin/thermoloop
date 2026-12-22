@@ -22,7 +22,7 @@ harness hosts
 
 A handle is that of a child, `session:<caller>` for a Pi session, or `conversation:<id>` for another agent of the host, such as one of a workflow. A Pi session only takes a send.
 
-`harness` without a command prints every option. In a checkout, run `node harness/cli.ts`.
+`harness` without a command prints every option. In a checkout, run `node pi-agents/cli.ts`. It adds `harness attach [--host <name>] <handle>`, which shows an agent in the terminal, to the commands of `harness/cli.ts`.
 
 A command starts the host when none runs. The host of a command is `--host <name>`, else `HARNESS_HOST`, else the host whose folder holds the current directory, else `main`, whose folder is the home folder. The host exits after 5 minutes with no connection, no work, no sleep that ends, no busy entry and no answer that waits for a connected Pi session. Work that waits for a person does not keep it. The host also closes when its `package.json`, `entries.json` or an entry changes, and the next command starts the new code.
 

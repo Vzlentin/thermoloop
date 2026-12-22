@@ -9,6 +9,7 @@ import { MAIN_HOST } from "../../harness/protocol/hosts.ts";
 import {
 	aborted,
 	called,
+	cli,
 	gates,
 	models,
 	openWatch,
@@ -89,24 +90,40 @@ function attached(handle: string): FakeTerminal {
 	return terminal;
 }
 
-/** The error of the script `attach.ts` with `args`, in a process where `HARNESS_HOST` is `host`. */
-function scriptError(args: readonly string[], host: string): Promise<string> {
-	const script = fileURLToPath(new URL("../attach.ts", import.meta.url));
+/** What the `harness` command prints for `args`, in a process where `HARNESS_HOST` is `host`. */
+function harness(args: readonly string[], host: string): Promise<{ readonly stdout: string; readonly stderr: string }> {
+	const script = fileURLToPath(new URL("../cli.ts", import.meta.url));
 	const env = { ...process.env, HARNESS_HOST: host };
 
 	return new Promise((resolve) => {
-		execFile(process.execPath, [script, ...args], { cwd: root, env }, (_error, _stdout, stderr) => resolve(stderr));
+		execFile(process.execPath, [script, ...args], { cwd: root, env }, (_error, stdout, stderr) =>
+			resolve({ stdout, stderr }),
+		);
 	});
 }
 
 describe("harness attach", () => {
-	it("reads the host and the handle from the arguments of the script", async () => {
-		expect(await scriptError(["--host", MAIN_HOST, "missing"], "nowhere")).toMatch(/^Unknown subagent: missing$/m);
-		expect(await scriptError(["missing"], MAIN_HOST)).toMatch(/^Unknown subagent: missing$/m);
-
-		for (const args of [[], ["--host", MAIN_HOST], ["missing", "extra"], ["--host", MAIN_HOST, "missing", "extra"]]) {
-			expect(await scriptError(args, MAIN_HOST)).toMatch(/^Usage: /);
+	it("reads the host and the handle from the arguments of the command", async () => {
+		for (const [args, host] of [
+			[["attach", "--host", MAIN_HOST, "missing"], "nowhere"],
+			[["--host", MAIN_HOST, "attach", "missing"], "nowhere"],
+			[["attach", "missing"], MAIN_HOST],
+		] as const) {
+			expect((await harness(args, host)).stderr).toBe("Unknown subagent: missing\n");
 		}
+
+		for (const args of [[], ["--host", MAIN_HOST], ["missing", "extra"]]) {
+			const { stderr } = await harness(["attach", ...args], MAIN_HOST);
+
+			expect(stderr).toMatch(/^Usage:\n/);
+			expect(stderr).toContain("harness attach [--host <name>] <handle>");
+		}
+	});
+
+	it("gives every other word to the command of the harness", async () => {
+		await spawnAs("cli", "Listed", { notify: false });
+
+		expect(await cli(["list"])).toMatchObject(await harness(["list"], MAIN_HOST));
 	});
 
 	it("shows the answer of a child while it streams, and sends a message to it", async () => {

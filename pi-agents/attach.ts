@@ -1,9 +1,6 @@
-#!/usr/bin/env node
-
 import { randomUUID } from "node:crypto";
 import type { Terminal } from "@earendil-works/pi-tui";
 import { connect } from "../harness/client/client.ts";
-import { errorMessage } from "../harness/protocol/requests.ts";
 import { type Conversation, show } from "../tui/index.ts";
 
 /**
@@ -41,21 +38,4 @@ export async function attach(
 	} finally {
 		client.close();
 	}
-}
-
-/** `node pi-agents/attach.ts [--host <name>] <handle>`: `harness attach`. */
-async function main(args: readonly string[]): Promise<void> {
-	const hosted = args[0] === "--host";
-	const [handle, ...extra] = hosted ? args.slice(2) : args;
-
-	if (handle === undefined || extra.length > 0) throw new Error("Usage: harness attach [--host <name>] <handle>");
-
-	await attach(handle, { host: hosted ? args[1] : undefined });
-}
-
-if (import.meta.main) {
-	main(process.argv.slice(2)).catch((cause: unknown) => {
-		process.stderr.write(`${errorMessage(cause)}\n`);
-		process.exitCode = 1;
-	});
 }
