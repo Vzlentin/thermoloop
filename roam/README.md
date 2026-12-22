@@ -34,6 +34,8 @@ in the config has another one.
 
 ## Rules
 
+- Stop the active runs before you switch the plugin off or remove it. A step that runs at that moment fails its run, and
+  its shell command goes on.
 - The runs work on the machine of the server. The folder of a request is a folder of that machine.
 - A run keeps its clone of a repository in the private folder of its session. Pi Roam removes it with the session.
 - The index of the runs is on the server, so `list` starts no session.
