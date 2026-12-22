@@ -346,3 +346,13 @@ declare function deletedTests(
  * changes in `text` allows every path.
  */
 declare function trippedOf(paths: readonly string[], text: string): { path: string; pattern: string }[];
+
+/**
+ * Reviews the change from `start` in rounds, judges it, and when the judge rejects it, fixes its findings once, then
+ * reviews and judges again. `status` is `done` when the judge passed it, else that of the loop or `rejected`.
+ */
+declare function finishBranch(
+	intent: string,
+	start: string,
+	rounds: number,
+): Promise<{ status: string; report: string[]; head?: string; score?: number; findings?: string; reason?: string }>;

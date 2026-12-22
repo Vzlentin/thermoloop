@@ -1,0 +1,105 @@
+// A goal as a few parts on one branch. A planner checks the goal against the repository first, so that what a person
+// must decide comes before any code, in one question. Then the tests of the goal, the parts, and the end of every
+// change on the whole branch. A part gets a review of its own only when later parts build on it.
+export const meta = {
+	description: "Build a goal in parts on one new branch: check it, ask once when needed, tests first, the parts, then review and judge the whole.",
+	args: {
+		goal: { type: "text", positional: true, required: true, label: "goal" },
+		rounds: { type: "number", default: 3 },
+	},
+	worktree: true,
+	exit: { done: 0, rejected: 1, blocked: 1, stopped: 1, escalated: 1 },
+};
+
+const { goal, rounds, start: first } = args;
+
+const PLAN = {
+	type: "object",
+	required: ["subject", "questions", "tests", "parts"],
+	properties: {
+		subject: { type: "string" },
+		questions: { type: "array", items: { type: "string" } },
+		tests: { type: "string" },
+		parts: {
+			type: "array",
+			minItems: 1,
+			items: {
+				type: "object",
+				required: ["title", "text", "reason", "shared"],
+				properties: {
+					title: { type: "string" },
+					text: { type: "string" },
+					reason: { type: "string" },
+					shared: { type: "boolean" },
+				},
+			},
+		},
+	},
+};
+
+const head = () => sh(["git", "rev-parse", "HEAD"]);
+
+const listed = ({ parts, tests }) =>
+	[
+		...(tests === "" ? [] : ["0. Tests of the goal"]),
+		...parts.map(({ title, reason, shared }, i) => `${i + 1}. ${title}${shared ? " (reviewed on its own)" : ""}: ${reason}`),
+	].join("\n");
+
+title(subjectOf(goal));
+phase("check the goal");
+
+const planner = session("planner");
+let plan = await planner.ask(prompts.campaign({ goal }), { schema: PLAN });
+let intent = goal;
+
+if (plan.questions.length > 0) {
+	const questions = plan.questions.map((question, i) => `${i + 1}. ${question}`).join("\n");
+	const answer = await input(`${questions}\n\nThe parts:\n${listed(plan)}\n\nAnswer the questions, or stop.`);
+
+	if (answer.trim().toLowerCase() === "stop") return { status: "stopped", report: ["stopped before any code"] };
+	intent = `${goal}\n\n## Decisions\n${questions}\n\nThe answer: ${answer}`;
+	plan = await planner.ask(`The answer: ${answer}\n\nGive the plan again with it, and no more questions.`, { schema: PLAN });
+}
+
+log(listed(plan));
+
+// Builds one piece from `plan`, and asks a person when it is blocked.
+async function build(name, text) {
+	const start = await head();
+
+	for (let guidance = ""; ; ) {
+		const built = await run("implement", { plan: `${text}${guidance}`, item: text, start, round: 1 });
+
+		if (built.status === "implemented") return start;
+		const answer = await input(`${name} is blocked:\n${built.reply}\n\nAnswer how to go on, or stop.`);
+
+		if (answer.trim().toLowerCase() === "stop") return undefined;
+		guidance = `\n\n## Guidance\n${answer}`;
+	}
+}
+
+const about = `\n\n## The whole goal, for reference\n${intent}`;
+
+if (plan.tests !== "") {
+	phase("tests of the goal");
+	const text = `Write only these tests. They fail until the goal is built: that is right, build nothing else.\n\n${plan.tests}${about}`;
+
+	if ((await build("The tests", text)) === undefined) return { status: "stopped", report: ["stopped at the tests"] };
+}
+
+for (const [i, { title: name, text, shared }] of plan.parts.entries()) {
+	phase(`part ${i + 1}/${plan.parts.length}: ${name}`);
+	const start = await build(`Part ${i + 1}`, `${text}${about}`);
+
+	if (start === undefined) return { status: "stopped", report: [`stopped at part ${i + 1}: ${name}`] };
+
+	if (!shared) continue;
+	const loop = await run("thermoloop", { item: `${text}${about}`, start, rounds });
+
+	if (loop.status === "approved") continue;
+	const answer = await input(`The review of part ${i + 1} ended ${loop.status}:\n${loop.findings ?? ""}\n\nAnswer go on, or stop.`);
+
+	if (answer.trim().toLowerCase() === "stop") return { status: "stopped", report: loop.report };
+}
+
+return { ...(await finishBranch(intent, first, rounds)), subject: plan.subject };
