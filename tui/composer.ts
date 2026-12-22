@@ -23,8 +23,8 @@ export function commandOf(text: string): Command | undefined {
 	return COMMANDS.find((command) => text.trim() === `/${command.name}`)?.name;
 }
 
-/** The hint of the empty composer. */
-const COMPOSER_HINT = "/ for commands";
+/** The hint of the empty composer: how to leave the view, how to stop the agent, and the commands. */
+const COMPOSER_HINT = "esc leave · /abort stop · / commands";
 
 /**
  * The composer: a pi-tui `Editor` with the `/` autocomplete of the commands, placed in the frame of the pane. An

@@ -191,9 +191,7 @@ describe("subagent", () => {
 			expect((await client.request({ type: "abort", handle })).state).toBe("idle");
 			expect(await client.request({ type: "abort", handle })).toMatchObject({ handle, state: "idle" });
 			expect((await cli(["status", handle])).stdout).toBe(`${handle}: idle (faux/faux-1, medium)\n`);
-			expect((await cli(["wait", handle])).stdout).toBe(
-				`${handle} finished\n\nThe user aborted the turn of ${handle}.\n`,
-			);
+			expect((await cli(["wait", handle])).stdout).toMatch(new RegExp(`^${handle} was stopped\n\n`));
 			expect((await cli(["send", handle, "After abort"])).stdout).toBe(`Prompted ${handle}\n`);
 			expect((await cli(["wait", handle])).stdout).toBe(`${handle} finished\n\nAnswer to After abort\n`);
 			const watched = await client.request({ type: "watch", handle });

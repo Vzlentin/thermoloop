@@ -1,4 +1,5 @@
 // The commands on runs that exist.
+import { agentsOf } from "./agents.ts";
 import { follow, Progress } from "./follow.ts";
 import { logLines, runLine, showLines } from "./print.ts";
 import type { Shell } from "./shell.ts";
@@ -15,14 +16,14 @@ const JSON_FLAG = { json: { type: "boolean" } } as const;
 export const COMMANDS: Readonly<Record<string, Command>> = {
 	list: {
 		usage: "workflows list [--json]",
-		async run({ door, stdout }, args, usage) {
+		async run({ door, cwd, stdout }, args, usage) {
 			const { values, positionals } = parseFlags(args, JSON_FLAG, usage);
 
 			words(positionals, [], usage);
 			const runs = (await door.call("list", {})).filter(({ parent }) => parent === undefined);
 
 			if (values.json) stdout(JSON.stringify(runs));
-			else for (const run of runs) stdout(runLine(run));
+			else for (const run of runs) stdout(run.folder === cwd ? runLine(run) : `${runLine(run)}  in ${run.folder}`);
 
 			return 0;
 		},
@@ -83,6 +84,18 @@ export const COMMANDS: Readonly<Record<string, Command>> = {
 			const { progress } = await answer(shell, key, values.answer ?? "", usage);
 
 			return follow(shell, key, values.json === true, progress);
+		},
+	},
+	attach: {
+		usage: "workflows attach <key>",
+		async run({ door, attach }, args, usage) {
+			const [key] = words(parseFlags(args, {}, usage).positionals, ["key"], usage);
+			const [agent] = await agentsOf(door, await door.call("show", { key }));
+
+			if (agent === undefined) throw new Error(`run ${key} has no agent`);
+			await attach(agent.handle, agent.title);
+
+			return 0;
 		},
 	},
 	stop: {

@@ -82,6 +82,19 @@ describe("Visual Copy", () => {
 		expect(await copyWith(chat, copied, ["{", "{", "j", "V", "y"])).toBe(FIRST);
 	});
 
+	it("shows its copy key and its exit key at 50 columns", async () => {
+		const chat = showChat(view([user(1, "Explain"), assistant(2, FIRST)]), { terminal: { columns: 50 } });
+
+		await untilShown(chat, "The last block.");
+		chat.type("/vc");
+		chat.send(ENTER);
+		await untilShown(chat, /COPY/);
+		const line = chat.screen().find((row) => row.includes("COPY")) ?? "";
+
+		expect(line).toMatch(/\by\b/);
+		expect(line).toMatch(/\besc\b/);
+	});
+
 	it("scrolls to the selected block, and leaves on escape without a copy, back at the end", async () => {
 		const copied: string[] = [];
 		const paragraphs = Array.from({ length: 20 }, (_, index) => `paragraph ${index + 1}`);

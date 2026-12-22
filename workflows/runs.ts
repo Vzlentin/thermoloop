@@ -1,6 +1,6 @@
 // The verbs over the record of the runs.
-import { stat } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
+import { realpath, stat } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import type { Harness, TaskId, Tx } from "@earendil-works/pi-durable";
 import { loadBundle } from "./bundle.ts";
@@ -25,7 +25,7 @@ export function verbsOf(host: Host, records: Records): Verbs {
 			const exists = async () => {
 				const run = await harness.snapshot(records.Run, key, context);
 
-				if (run !== undefined) checkFolder(key, run, cwd);
+				if (run !== undefined) await checkFolder(key, run, cwd);
 
 				return run !== undefined;
 			};
@@ -89,9 +89,10 @@ export function verbsOf(host: Host, records: Records): Verbs {
 }
 
 /** Throws when the run of `key` was started in another folder than `cwd`. */
-function checkFolder(key: string, { startedIn }: Readonly<RunRecord>, cwd: string): void {
-	if (resolve(startedIn) !== resolve(cwd))
-		throw new Error(`the key ${key} belongs to a run of ${startedIn}: take another key`);
+async function checkFolder(key: string, { folder }: Readonly<RunRecord>, cwd: string): Promise<void> {
+	if (folder !== (await realpath(cwd).catch(() => cwd))) {
+		throw new Error(`the key ${key} belongs to a run of ${folder}: take another key`);
+	}
 }
 
 /** The bundle and the record of a new run. */

@@ -209,7 +209,8 @@ async function runCommand(
  * Shows `conversation` on `terminal`, the terminal of the process by default, until the user quits. The transcript
  * scrolls with the mouse wheel and the page keys and follows its end, and the composer and the status line stay at
  * the bottom. `enter` sends the draft or runs a command (`/expand`, `/abort`, `/quit`). `ctrl+o` folds or unfolds the
- * thinking and the tool calls. `escape` aborts a busy agent. `ctrl+c` clears the draft, or quits. `/vc` opens Visual
+ * thinking and the tool calls. `escape` and `ctrl+c` clear the draft, or quit and leave the agent at work: only
+ * `/abort` stops it. `escape` closes the autocomplete first. `/vc` opens Visual
  * Copy in place of the composer, which takes every key until it copies or closes. `copyText`, the clipboard of the
  * process by default, takes a copy or a mouse selection. When the screen ends, the transcript stays in the terminal
  * of the process. A given `terminal` belongs to another TUI, so its main screen stays as it was.
@@ -311,13 +312,11 @@ export async function show(
 
 			const drafting = editor.getText().length > 0;
 
-			if (matchesKey(data, Key.ctrl("c"))) {
+			if (matchesKey(data, Key.ctrl("c")) || (matchesKey(data, Key.escape) && !editor.isShowingAutocomplete())) {
 				if (drafting) editor.setText("");
 				else quit.resolve();
 			} else if (matchesKey(data, Key.ctrl("o"))) chat.toggleTools();
-			else if (matchesKey(data, Key.escape) && !editor.isShowingAutocomplete()) {
-				if (chat.shown.busy) void chat.try(chat.abort());
-			} else editor.handleInput(data);
+			else editor.handleInput(data);
 
 			tui.requestRender();
 		},

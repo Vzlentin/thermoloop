@@ -44,6 +44,9 @@ export const RunView = obj({
 	key: Key,
 	workflow: str(),
 	title: str(),
+	/** The real path of the folder that the run started from. */
+	folder: str(),
+	/** The folder that the run works in: its worktree, or `folder`. */
 	cwd: str(),
 	/** `waiting`: a question is open. `failed`: the script threw. A script that returned is `completed`, whatever its status. */
 	state: oneOf(["running", "waiting", "completed", "failed", "stopped"]),

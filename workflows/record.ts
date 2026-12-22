@@ -29,10 +29,10 @@ export type RunEnd = { at: number; result: JsonValue; error?: never } | { at: nu
 export type RunRecord = {
 	workflow: string;
 	title: string;
-	/** The folder that the run works in. */
+	/** The real path of the folder that the run started from. Its key belongs to this folder. */
+	folder: string;
+	/** The folder that the run works in: its worktree, or `folder`. */
 	cwd: string;
-	/** The folder of the start. Its key belongs to this folder. */
-	startedIn: string;
 	startedAt: number;
 	parent?: string;
 	/** The run that a person or an agent started, whose bundle this run uses. */
@@ -157,11 +157,12 @@ export async function viewOf(
 	record: Readonly<RunRecord>,
 	context: Context,
 ): Promise<RunView> {
-	const { workflow, title, cwd, startedAt, parent, phase, question, end } = record;
+	const { workflow, title, folder, cwd, startedAt, parent, phase, question, end } = record;
 	const base = {
 		key,
 		workflow,
 		title,
+		folder,
 		cwd,
 		startedAt,
 		...(phase === undefined ? {} : { phase }),

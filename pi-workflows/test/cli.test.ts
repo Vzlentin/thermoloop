@@ -1,8 +1,11 @@
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { type BareHost, openBareHost } from "../../workflows/test/bare-host.ts";
 import { until, write } from "../../workflows/test/support.ts";
+import type { RunDetail } from "../../workflows/verbs.ts";
 import type { Door } from "../cli/door.ts";
 import { main } from "../cli/main.ts";
 import type { Shell } from "../cli/shell.ts";
@@ -37,9 +40,13 @@ return { status: args.status, report: ["one", "two"] };`,
 	inner: `await sh("echo no >&2; false", { settle: true }); return 1;`,
 	clash: `export const meta = { args: { json: { type: "boolean" } } };`,
 	judged: `return agent("judge it", { as: "judge" });`,
+	staffed: `return parallel([() => agent("build it", { as: "implementer" }), () => agent("review it", { as: "reviewer" })]);`,
 };
 
 let host: BareHost;
+
+/** The handle and the title of each attach of the command, in order. */
+const attaches: { readonly handle: string; readonly title: string }[] = [];
 
 beforeAll(async () => {
 	host = await openBareHost();
@@ -85,6 +92,7 @@ async function cli(args: readonly string[], { stdin, interrupt, onLine }: Given 
 			onLine?.(line);
 		},
 		interrupt: interrupt ?? new AbortController().signal,
+		attach: async (handle, title) => void attaches.push({ handle, title }),
 	};
 
 	const code = await main(args, shell);
@@ -202,7 +210,7 @@ describe("the arguments of a workflow", () => {
 		expect((await cli(["clash"])).err).toEqual(["workflows: clash: meta.args.json is a flag of the command"]);
 	});
 
-	it.each([[["show"]], [["log"]], [["wait"]], [["answer", "yes"]], [["stop"]]])(
+	it.each([[["show"]], [["log"]], [["wait"]], [["answer", "yes"]], [["stop"]], [["attach"]]])(
 		"exits 4 for %j of an unknown run",
 		async ([command = "", ...rest]) => {
 			const { code, out, err } = await cli([command, "none", ...rest]);
@@ -374,5 +382,62 @@ describe("list, show and log", () => {
 			"          [outer] hello",
 			"TIME  [outer] shipped  0s",
 		]);
+	});
+
+	it("prints the folder of a run that started outside the cwd, and no folder for a run of the cwd", async () => {
+		const elsewhere = await realpath(await mkdtemp(join(tmpdir(), "elsewhere-")));
+
+		try {
+			await host.start({ key: "elsewhere-1", workflow: "optional", script: "return 1;", cwd: elsewhere });
+			const here = await detached("optional");
+
+			await until(host, "elsewhere-1", ({ run }) => run.state === "completed");
+			await cli(["wait", here]);
+			const listed = (await cli(["list"])).out;
+			const line = (key: string) => listed.find((each) => each.startsWith(`${key} `)) ?? "";
+
+			expect(line("elsewhere-1")).toContain(elsewhere);
+			expect(line(here)).not.toBe("");
+			expect(line(here)).not.toContain(host.cwd);
+		} finally {
+			await rm(elsewhere, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("attach", () => {
+	it("opens the agent that works, else the last one, with its role and its workflow as the title", async () => {
+		const held = Promise.withResolvers<void>();
+
+		host.turns(async ({ prompt }) => {
+			if (prompt.includes("build it")) await held.promise;
+
+			return { text: "done" };
+		});
+		const key = await detached("staffed");
+		const agents = ({ steps }: RunDetail) => steps.filter(({ kind }) => kind === "agent");
+		const working = await until(
+			host,
+			key,
+			(detail) =>
+				agents(detail).some(
+					({ label, state, conversation }) =>
+						label === "implementer" && state === "running" && conversation !== undefined,
+				) && agents(detail).some(({ label, state }) => label === "reviewer" && state === "done"),
+		);
+		const implementer = agents(working).find(({ label }) => label === "implementer");
+
+		expect(await cli(["attach", key])).toEqual({ code: 0, out: [], err: [] });
+		expect(attaches.at(-1)).toEqual({
+			handle: `conversation:${implementer?.conversation}`,
+			title: expect.stringMatching(/implementer.*staffed/),
+		});
+		expect(attaches.at(-1)?.title).not.toContain("workflow:");
+		held.resolve();
+		const ended = await until(host, key, ({ run }) => run.state === "completed");
+		const last = agents(ended).at(-1);
+
+		expect((await cli(["attach", key])).code).toBe(0);
+		expect(attaches.at(-1)?.handle).toBe(`conversation:${last?.conversation}`);
 	});
 });

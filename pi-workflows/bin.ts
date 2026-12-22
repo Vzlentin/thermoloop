@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { addAbortSignal } from "node:stream";
 import { text } from "node:stream/consumers";
+import { attach } from "../pi-agents/attach.ts";
 import { main } from "./cli/main.ts";
 import { harnessDoor } from "./door.ts";
 import { CONFIG_DIR, KIT_DIR } from "./folders.ts";
@@ -19,4 +20,5 @@ process.exitCode = await main(process.argv.slice(2), {
 	stdout: (line) => process.stdout.write(`${line}\n`),
 	stderr: (line) => process.stderr.write(`${line}\n`),
 	interrupt: interrupt.signal,
+	attach: (handle, title) => attach(handle, { title }),
 });

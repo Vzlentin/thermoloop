@@ -10,7 +10,7 @@ import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { boundedReplay } from "../children/checkpoint.ts";
 import type { Answer, Child } from "../children/library.ts";
-import { CUT_LINE, MAX_TEXT } from "../protocol/requests.ts";
+import { type AnswerEnd, CUT_LINE, MAX_TEXT } from "../protocol/requests.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -209,10 +209,10 @@ export function isHeld(state: Readonly<ChildrenState> | null | undefined, conver
 }
 
 /**
- * The text of the unread answers, and the new `read` of the record. `failed` is true when the last answer is a
- * failure; the text is then the error of the wait.
+ * The text of the unread answers, how the last one ended, and the new `read` of the record. When the last one failed,
+ * the text is the error of the wait.
  */
-export type UnreadAnswers = { readonly text: string; readonly failed: boolean; readonly read: number };
+export type UnreadAnswers = { readonly text: string; readonly end: AnswerEnd; readonly read: number };
 
 /**
  * The unread answers of `record` that a wait for `main` gives, oldest first. `answer` is the answer to `main`, and
@@ -240,11 +240,11 @@ export async function unreadAnswers(
 		// abort of the user aborted share its text in the same way.
 		const shared = "entry" in before && "entry" in answer && before.entry === answer.entry;
 
-		if (!shared && !(text.kind === "userAbort" && last.kind === "userAbort")) earlier.push(text);
+		if (!shared && !(text.end === "stopped" && last.end === "stopped")) earlier.push(text);
 	}
 
 	const texts = earlier.map((text) =>
-		text.kind === "failure" ? `(no answer: ${cutAnswer(text.text)})` : cutAnswer(text.text),
+		text.end === "failed" ? `(no answer: ${cutAnswer(text.text)})` : cutAnswer(text.text),
 	);
 
 	const lastText = cutAnswer(last.text);
@@ -253,7 +253,7 @@ export async function unreadAnswers(
 
 	const text = texts.length === 0 ? lastText : `${all.length} unread answers, oldest first.\n\n${parts.join("\n\n")}`;
 
-	return { text, failed: last.kind === "failure", read: unread.read };
+	return { text, end: last.end, read: unread.read };
 }
 
 /** `text`, or for one over `MAX_TEXT`, its longest start in that size that ends on a character, then `CUT_LINE`. */
@@ -294,10 +294,10 @@ function unreadBefore(
 }
 
 /**
- * The text of an answer and its kind: an answer, a failure, or the abort of a turn by an `abort` request of the user,
- * which is not a failure.
+ * The text of an answer and how its turn ended: with an answer, with a failure, or stopped by an `abort` request of the
+ * user, which is not a failure.
  */
-type AnswerText = { readonly text: string; readonly kind: "answer" | "failure" | "userAbort" };
+type AnswerText = { readonly text: string; readonly end: AnswerEnd };
 
 /**
  * The text of `answer` to the request `requestId`, or the failure of a turn with no answer. A cut answer still gives
@@ -310,17 +310,17 @@ function answerText(
 	abortedByUser: ReadonlySet<string>,
 	requestId: string | null,
 ): AnswerText {
-	if (answer.status === "ok" || answer.reason !== "unanswered") return { text: answer.text, kind: "answer" };
+	if (answer.status === "ok" || answer.reason !== "unanswered") return { text: answer.text, end: "answered" };
 
 	if (answer.cause === "queued") {
-		return { text: `${handle} stopped with queued messages after a failed turn`, kind: "failure" };
+		return { text: `${handle} stopped with queued messages after a failed turn`, end: "failed" };
 	}
 
 	if (answer.cause === "aborted" && requestId !== null && abortedByUser.has(requestId)) {
-		return { text: `The user aborted the turn of ${handle}.`, kind: "userAbort" };
+		return { text: `The user stopped the turn of ${handle}.`, end: "stopped" };
 	}
 
-	return { text: failureText(handle, answer.cause, answer.detail), kind: "failure" };
+	return { text: failureText(handle, answer.cause, answer.detail), end: "failed" };
 }
 
 function failureText(handle: string, reason: string, detail: JsonValue | undefined): string {

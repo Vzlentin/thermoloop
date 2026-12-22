@@ -19,6 +19,7 @@ const RUN: RunView = {
 	key: KEY,
 	workflow: "judge",
 	title: "Judge calibre#12",
+	folder: "/work/project",
 	cwd: "/work",
 	state: "waiting",
 	phase: "review",

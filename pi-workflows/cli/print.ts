@@ -53,7 +53,14 @@ function statusOf({ result }: RunView): string | undefined {
 }
 
 /** The run, its steps under their phases, the log of its script, then its outcome. */
-export function showLines({ run, steps, log }: RunDetail): string[] {
+export function showLines(detail: RunDetail): string[] {
+	const { output, note } = outcomeOf(detail.run);
+
+	return [...stepLines(detail), ...output, ...note];
+}
+
+/** The run, its steps under their phases, and the log of its script. */
+export function stepLines({ run, steps, log }: RunDetail): string[] {
 	const lines = [`run ${runLine(run)}`];
 	let phase: string | undefined;
 
@@ -64,9 +71,8 @@ export function showLines({ run, steps, log }: RunDetail): string[] {
 	}
 
 	if (run.phase !== undefined && run.phase !== phase) lines.push(run.phase);
-	const { output, note } = outcomeOf(run);
 
-	return [...lines, ...log.map((line) => `  ${line}`), ...output, ...note];
+	return [...lines, ...log.map((line) => `  ${line}`)];
 }
 
 /**

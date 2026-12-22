@@ -77,7 +77,7 @@ describe("answer cut", () => {
 			const child = await spawnAs("cut-answers", LONG, { notify: true });
 			await until(() => deliveries.length === 1);
 
-			expect(deliveries[0]).toMatchObject({ source: "child", handle: child.handle, text: CUT, failed: false });
+			expect(deliveries[0]).toMatchObject({ source: "child", handle: child.handle, text: CUT, end: "answered" });
 		} finally {
 			listener.close();
 		}

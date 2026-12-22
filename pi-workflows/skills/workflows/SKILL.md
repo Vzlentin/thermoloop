@@ -16,6 +16,14 @@ costs model calls.
   comes to this chat.
 - Do not edit or commit in the worktree of a run while the run goes on.
 
+## Show a run to the person
+
+- `list` gives the runs of all folders, newest first. Each run has the `folder` that started it. The runs of this
+  project are those whose `folder` is the cwd.
+- To watch or steer an agent of a run, the person types `/workflows`. It lists the runs of this folder. After the
+  choice of a run, it shows the run, then opens one of its agents, also those of its child runs, in the terminal view.
+- Name no shell command to the person. Name `/workflows`.
+
 ## Choose the workflow
 
 | The user wants                                                                   | Workflow     |

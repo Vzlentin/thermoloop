@@ -207,7 +207,7 @@ export type Replies = {
 	readonly send:
 		| InputReply
 		| { readonly verb: string; readonly session: { readonly handle: string; readonly name?: string } };
-	readonly wait: { readonly answer: string };
+	readonly wait: { readonly answer: string; readonly stopped?: true };
 	readonly status: ChildInfo;
 	readonly list: readonly ChildInfo[];
 	readonly answers: readonly Delivery[];
@@ -226,9 +226,15 @@ export type Replies = {
  */
 export type WatchLine = { readonly ops: readonly Op[]; readonly child: ChildInfo };
 
+/** How the last turn of a child ended: with an answer, with a failure, or stopped by the user. */
+export type AnswerEnd = "answered" | "failed" | "stopped";
+
+/** The words of `deliveryText` for each end of a child. */
+const END_WORDS: Record<AnswerEnd, string> = { answered: "finished", failed: "failed", stopped: "was stopped" };
+
 /**
- * What the host pushes to a caller: the answers of a child, as `wait` gives them, or its error when `failed`,
- * or the text of a delivery of an entry, with its key.
+ * What the host pushes to a caller: the answers of a child, as `wait` gives them, or its error when it failed, and how
+ * its last turn ended, or the text of a delivery of an entry, with its key.
  */
 export type Delivery =
 	| {
@@ -236,7 +242,7 @@ export type Delivery =
 			readonly handle: string;
 			readonly name?: string;
 			readonly text: string;
-			readonly failed: boolean;
+			readonly end: AnswerEnd;
 	  }
 	| { readonly source: "entry"; readonly key: string; readonly text: string };
 
@@ -244,7 +250,7 @@ export type Delivery =
 export function deliveryText(delivery: Delivery): string {
 	if (delivery.source === "entry") return delivery.text;
 
-	return `subagent ${displayName(delivery)} ${delivery.failed ? "failed" : "finished"}\n\n${delivery.text}`;
+	return `subagent ${displayName(delivery)} ${END_WORDS[delivery.end]}\n\n${delivery.text}`;
 }
 
 /** One reply line. */
