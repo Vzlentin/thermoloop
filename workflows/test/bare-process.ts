@@ -1,0 +1,185 @@
+// The process of the bare host: pi-durable on the SQLite file of its folder, with an agent tool on a fake provider. The
+// test process, its parent, calls the verbs and decides the turns.
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
+import { createModels, fauxAssistantMessage, fauxProvider, type TranscriptContext } from "@earendil-works/pi-ai";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
+import * as durable from "@earendil-works/pi-durable";
+import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { compile } from "@earendil-works/pi-schema";
+import { AgentAnswer, AgentCall } from "../host.ts";
+import { workflows } from "../index.ts";
+import type { FakeAnswer } from "./conformance.ts";
+import { type FromHost, MODELS, PROVIDER, type ToHost } from "./protocol.ts";
+
+const folder = process.argv[2] ?? "";
+const turns = new Map<number, (answer: FakeAnswer) => void>();
+let lastTurn = 0;
+
+function send(message: FromHost): void {
+	process.send?.(message);
+}
+
+const faux = fauxProvider({ provider: PROVIDER, models: MODELS.map((id) => ({ id })) });
+const models = createModels();
+
+models.setProvider(faux.provider);
+
+function promptOf({ messages }: TranscriptContext): string {
+	const content = messages.findLast(({ role }) => role === "user")?.content ?? "";
+
+	return typeof content === "string"
+		? content
+		: content.map((block) => ("text" in block ? String(block.text) : "")).join("");
+}
+
+const agent = durable.defineTool<typeof AgentCall, null, { conversation: durable.ConversationId }>({
+	name: "agent",
+	description: "Runs one turn of an agent.",
+	replay: "safe",
+	parameters: AgentCall,
+	structuredOutputSchema: AgentAnswer,
+	async execute(call, api, context) {
+		if (api.checkpoint === undefined) {
+			const id = await api.commit(async (tx) => {
+				const known = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0]?.id;
+				const given = (await tx.conversation(Number(call.conversation) as durable.ConversationId))?.id;
+
+				const conversation =
+					known ?? given ?? (await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } })).id;
+				const [provider = PROVIDER, modelId = MODELS[0]] = call.model?.split("/") ?? [];
+
+				await durable.configure(tx, conversation, { model: { provider, modelId }, cwd: call.cwd });
+
+				return conversation;
+			}, context);
+
+			const conversation = await api.conversation(id, context);
+
+			await conversation?.submit(
+				{
+					type: "input",
+					content: call.prompt,
+					requestId: `turn-${api.taskId}`,
+					notify: { taskId: api.taskId, key: "turn" },
+				},
+				context,
+			);
+
+			return { kind: "sleep", signals: [durable.SubmissionSettled.key("turn")], checkpoint: { conversation: id } };
+		}
+
+		const { conversation } = api.checkpoint;
+		const settled = await api.readSignal(durable.SubmissionSettled, "turn", context);
+
+		if (settled?.kind !== "value" || settled.value.answer === undefined) {
+			throw new Error(`the agent gave no answer: ${JSON.stringify(settled)}`);
+		}
+
+		const { answer } = settled.value;
+		const message = (await api.commit((tx) => tx.entry(answer), context))?.model?.[0];
+		const blocks = message?.role === "assistant" ? message.content : [];
+		const text = blocks.map((block) => (block.type === "text" ? block.text : "")).join("");
+		const base = { conversation: String(conversation) };
+
+		if (call.schema === undefined) return { output: [], structuredOutput: { ...base, text } };
+		const result: JsonValue = JSON.parse(text);
+
+		if (!compile(call.schema).check(result)) throw new Error("the answer does not match the schema");
+
+		return { output: [], structuredOutput: { ...base, result } };
+	},
+	async cancel(_call, api, context) {
+		if (api.checkpoint === undefined) return;
+		await (await api.conversation(api.checkpoint.conversation, context))?.abort(context);
+	},
+});
+
+const { extension, verbs } = workflows({
+	durable,
+	agentTool: agent.name,
+	runsDir: join(folder, "runs"),
+	configDir: join(folder, "config"),
+	kitDir: fileURLToPath(new URL("../../kit", import.meta.url)),
+	async showQuestion(question) {
+		send({ kind: "question", question });
+	},
+});
+
+const registry = durable.createRegistry();
+
+registry.install(
+	createCodemodeExtension({ models: false, sandbox: new CodemodeSandbox({ memoryLimitBytes: 64 * 1024 * 1024 }) }),
+);
+registry.install(extension);
+registry.install(durable.defineExtension({ name: "agents", tools: [agent] }));
+
+const harness = await durable.Harness.open(
+	await openNodeSqliteStorage(join(folder, "store.sqlite")),
+	{
+		models,
+		registry,
+		settings: { retry: { maxRetries: 5, baseDelayMs: 10 } },
+		env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? folder }),
+	},
+	context,
+);
+
+/** Gives the fake provider one answer more, which asks the test process. */
+function expectTurn(): void {
+	faux.appendResponses([
+		async (transcript, _options, _state, { id }) => {
+			expectTurn();
+			const turn = ++lastTurn;
+			const { promise, resolve } = Promise.withResolvers<FakeAnswer>();
+
+			turns.set(turn, resolve);
+			send({ kind: "turn", id: turn, turn: { prompt: promptOf(transcript), model: `${PROVIDER}/${id}` } });
+			const answer = await promise;
+
+			if ("fail" in answer) {
+				return fauxAssistantMessage("", { stopReason: "error", errorMessage: answer.fail });
+			}
+
+			return fauxAssistantMessage("text" in answer ? answer.text : JSON.stringify(answer.result));
+		},
+	]);
+}
+
+function call(message: Extract<ToHost, { kind: "call" }>): Promise<unknown> {
+	switch (message.verb) {
+		case "start":
+			return verbs.start(message.input, harness, context);
+		case "list":
+			return verbs.list(message.input, harness, context);
+		case "show":
+			return verbs.show(message.input, harness, context);
+		case "answer":
+			return verbs.answer(message.input, harness, context);
+		case "stop":
+			return verbs.stop(message.input, harness, context);
+	}
+}
+
+process.on("message", (message: ToHost) => {
+	if (message.kind === "answer") {
+		turns.get(message.id)?.(message.answer);
+		turns.delete(message.id);
+
+		return;
+	}
+
+	call(message).then(
+		(value) => send({ kind: "done", id: message.id, value }),
+		(error: unknown) => send({ kind: "failed", id: message.id, error: String(error) }),
+	);
+});
+process.on("disconnect", () => process.exit());
+
+expectTurn();
+harness.resume();
+send({ kind: "ready" });

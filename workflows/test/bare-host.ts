@@ -1,0 +1,116 @@
+import { type ChildProcess, fork } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Question } from "../host.ts";
+import type { VerbName } from "../verbs.ts";
+import type { FakeAnswer, FakeTurn, HostUnderTest } from "./conformance.ts";
+import { type FromHost, MODELS, PROVIDER, type ToHost } from "./protocol.ts";
+
+const PROCESS = fileURLToPath(new URL("bare-process.ts", import.meta.url));
+
+/** pi-durable alone, in a process of its own, so `restart` is a real kill. */
+export interface BareHost extends HostUnderTest {
+	/** The questions that the host showed. */
+	readonly questions: readonly Question[];
+	/** Kills the process and leaves it dead. */
+	kill(): Promise<void>;
+	close(): Promise<void>;
+}
+
+type Pending = { resolve(value: never): void; reject(error: Error): void };
+
+export async function openBareHost(): Promise<BareHost> {
+	const folder = await realpath(await mkdtemp(join(tmpdir(), "bare-host-")));
+	const cwd = join(folder, "work");
+	const configDir = join(folder, "config");
+	const pending = new Map<number, Pending>();
+	const questions: Question[] = [];
+	let answer: (turn: FakeTurn) => FakeAnswer = () => ({ fail: "the test expects no turn" });
+	let calls = 0;
+
+	await mkdir(cwd);
+	await mkdir(configDir);
+
+	const open = async (): Promise<ChildProcess> => {
+		const child = fork(PROCESS, [folder], { execArgv: [], stdio: ["ignore", "inherit", "inherit", "ipc"] });
+		const ready = Promise.withResolvers<void>();
+
+		child.on("message", (message: FromHost) => {
+			switch (message.kind) {
+				case "ready":
+					ready.resolve();
+					break;
+				case "turn":
+					child.send({ kind: "answer", id: message.id, answer: answer(message.turn) } satisfies ToHost);
+					break;
+				case "question":
+					questions.push(message.question);
+					break;
+				case "done":
+					// SAFETY: the process answers a call with the output of its verb.
+					pending.get(message.id)?.resolve(message.value as never);
+					pending.delete(message.id);
+					break;
+				case "failed":
+					pending.get(message.id)?.reject(new Error(message.error));
+					pending.delete(message.id);
+			}
+		});
+		child.on("exit", (code, signal) => {
+			const error = new Error(`the host ended with ${code ?? signal}`);
+
+			ready.reject(error);
+			for (const { reject } of pending.values()) reject(error);
+			pending.clear();
+		});
+		await ready.promise;
+
+		return child;
+	};
+
+	let process = await open();
+
+	const kill = async () => {
+		if (process.exitCode !== null || process.signalCode !== null) return;
+		const exit = once(process, "exit");
+
+		process.kill("SIGKILL");
+		await exit;
+	};
+
+	const call = <T>(verb: VerbName, input: unknown): Promise<T> =>
+		new Promise<T>((resolve, reject) => {
+			const id = ++calls;
+
+			pending.set(id, { resolve, reject });
+			// SAFETY: each method below gives the input of its verb.
+			process.send({ kind: "call", id, verb, input } as ToHost);
+		});
+
+	return {
+		cwd,
+		configDir,
+		otherModel: `${PROVIDER}/${MODELS[1]}`,
+		questions,
+		turns(next) {
+			answer = next;
+		},
+		start: (request) => call("start", request),
+		list: () => call("list", {}),
+		show: (key, wait) => call("show", wait === undefined ? { key } : { key, wait }),
+		answer: (key, question, text) => call("answer", { key, question, text }),
+		stop: (key) => call("stop", { key }),
+		kill,
+		async restart() {
+			await kill();
+			process = await open();
+		},
+		async close() {
+			await kill();
+			await rm(folder, { recursive: true, force: true });
+		},
+	};
+}

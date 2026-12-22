@@ -1,0 +1,55 @@
+// The functions of a script that are plain JavaScript over the calls of the engine, and the program that a script
+// runs as.
+import { programOf } from "./meta.ts";
+
+const PRELUDE = `
+const __unavailable = (name) => () => { throw new Error(name + " is not available"); };
+const __Math = Object.freeze(Object.defineProperties({}, {
+	...Object.getOwnPropertyDescriptors(Math),
+	random: { value: __unavailable("Math.random") },
+}));
+const session = (options = "default") => {
+	const { key, ...agent } = typeof options === "string" ? { as: options } : (options ?? {});
+	let conversation;
+	let last = Promise.resolve();
+	return {
+		ask: (prompt, { schema, settle } = {}) => {
+			const turn = last.then(async () => {
+				const answer = await __agent({ ...agent, prompt: await prompt, schema, settle, conversation });
+				if (answer.error !== undefined) return answer;
+				conversation = answer.conversation;
+				return answer.value;
+			});
+			last = turn.catch(() => undefined);
+			return turn;
+		},
+	};
+};
+const agent = (prompt, { schema, settle, ...options } = {}) => session(options).ask(prompt, { schema, settle });
+const parallel = (thunks) => Promise.all(thunks.map((thunk) => thunk()));
+const pipeline = (items, ...stages) =>
+	Promise.all(items.map((item) => stages.reduce(async (value, stage) => stage(await value), item)));
+const memory = __unavailable("memory");
+const pastRuns = __unavailable("pastRuns");
+const harness = __unavailable("harness");
+const todo = Object.freeze({
+	add: __unavailable("todo"),
+	set: __unavailable("todo"),
+	list: __unavailable("todo"),
+});
+`;
+
+/**
+ * The program of a script: the prelude, then the lib of the kit, then the script as the body of a function. Each is in
+ * a scope of its own, so a name of the script takes the place of the same name of the others.
+ */
+export function wrap(source: string, lib: string): string {
+	return `${PRELUDE}return await (async () => {
+const Math = __Math;
+const crypto = undefined;
+${lib}
+return await (async () => {
+${programOf(source)}
+})();
+})();`;
+}

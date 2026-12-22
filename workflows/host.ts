@@ -1,4 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
+import type * as Durable from "@earendil-works/pi-durable";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { arr, map, obj, opt, type Static, str, unknown } from "@earendil-works/pi-schema";
 
@@ -35,6 +36,8 @@ export type Question = { readonly run: string; readonly id: number; readonly tex
 
 /** What a host gives the workflows. */
 export interface Host {
+	/** The pi-durable module of the process that installs the extension: a second copy would not share its definitions. */
+	readonly durable: typeof Durable;
 	/** The name of the host's tool that takes `AgentCall` and answers `AgentAnswer`. Every run can call it. */
 	readonly agentTool: string;
 	/** The folder that holds one folder per run (`runDir` in a script). */

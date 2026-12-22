@@ -66,7 +66,7 @@ Every start carries a key. The same key gives the same run, so a retry never sta
 
 ## 4. The seam between the workflows and a host
 
-**A host gives two things:**
+**A host gives two things**, beside its folders and its pi-durable module:
 
 | | In Pi | In Pi Roam |
 | --- | --- | --- |
@@ -75,7 +75,9 @@ Every start carries a key. The same key gives the same run, so a retry never sta
 
 The question itself, its wait and its answer are part of the workflows: every answer comes back through the verb `answer`.
 
-The shell is the `bash` tool of pi-durable, which both hosts have. The durable wait is part of the workflows.
+A command, the durable wait and the question are steps of the workflows. A command runs in the execution environment that the host gives its tools, as `bash` does. It is not the `bash` tool: that one mixes stdout with stderr, cuts the output and takes no folder.
+
+The shared part takes the pi-durable module from the host and imports only its types, because two copies of the module do not share their definitions.
 
 **The workflows give five verbs:** `start`, `list`, `show`, `answer`, `stop`. Each is defined once, with its schema. Every door only calls them:
 
@@ -227,6 +229,7 @@ tlh and the published OG packages stay as they are until step 4.
 
 - Proven with a fake model: the same shared folder (222 lines, a prototype) was installed on bare pi-durable and in Pi Roam. Both ran the same review loop to the same result, after a hard kill and after a worker restart. In both, a second start with the same key gave the same run. The part that installs it in Pi Roam is 9 lines. A run started by code in a new Pi Roam session. The CLI signed in to a local Pi Roam and started a run.
 - Not proven: a real model, a run of hours, the `ask` tool, the extension inside the harness host itself, an OG script on the new engine, how a run looks in Pi Roam, the CLI over Tailscale, the TUI on another host than tlh.
+- Known: a run starts through code mode, and that call stays in memory while the run waits. The script itself is saved and suspended. So a waiting run survives a kill, but its host does not go idle. pi-durable ends a call that `restartLimit` kills in a row cut off (5 by default), so a host of long runs raises that setting.
 - Known: a Pi Roam plugin may import a sibling folder of its repository by a relative path, and refuses a package linked from outside `node_modules`. So the folders import each other by relative paths, and `roam/` needs no build step.
 
 ## 15. Open
