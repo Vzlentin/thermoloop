@@ -47,18 +47,19 @@ type Listener = {
 type Waiting = {
 	readonly key: string;
 	readonly caller: string;
-	readonly steers: boolean;
 	readonly take: (reply: boolean) => Promise<Pending | undefined>;
 };
 
 /**
- * A delivery that a sweep took. `requestId` is its part of the request ID of an input. `stays(tx)` says whether it is
- * still as the sweep took it, and reads documents only. `settle(tx)` makes it read, or takes it from its queue.
+ * A delivery that a sweep took. `requestId` is its part of the request ID of an input. One that `steers` goes to a Pi
+ * session while it works, too. `stays(tx)` says whether it is still as the sweep took it, and reads documents only.
+ * `settle(tx)` makes it read, or takes it from its queue.
  */
 type Pending = {
 	readonly key: string;
 	readonly requestId: string;
 	readonly delivery: Delivery;
+	readonly steers: boolean;
 	readonly stays: (tx: Tx) => Promise<boolean>;
 	readonly settle: (tx: Tx) => Promise<void>;
 };
@@ -98,8 +99,8 @@ export class Push {
 	readonly #active = new Map<string, number>();
 	/** The deliveries in a reply that its client did not ack yet, by key, each with the end of its settle. */
 	readonly #unacked = new Map<string, Promise<void>>();
-	/** Whether a reply takes its second look, before `#unacked` holds its deliveries. */
-	#replying = false;
+	/** The callers that the last sweep took something for, until a sweep finds nothing to give them. */
+	readonly #undelivered = new Set<string>();
 	/** The ack of the reply that waits for the next line on each socket. */
 	readonly #acks = new Map<Socket, () => void>();
 	/** The open `answers` request of each Pi session. */
@@ -233,9 +234,12 @@ export class Push {
 		}
 	}
 
-	/** Whether a reply is in its second look, waits for its ack, or settles its deliveries. */
+	/**
+	 * Whether a caller with an open `answers` request has a delivery that it did not get yet, such as a Pi session that
+	 * works, or a reply waits for its ack or settles its deliveries.
+	 */
 	delivering(): boolean {
-		return this.#replying || this.#unacked.size > 0;
+		return this.#unacked.size > 0 || [...this.#undelivered].some((caller) => this.#listeners.has(caller));
 	}
 
 	/** Whether `socket` has an open `answers` request. */
@@ -299,7 +303,7 @@ export class Push {
 
 		const waiting: Waiting[] = entries
 			.filter(([, record]) => unreadNotify(record))
-			.map(([key, { caller }]) => ({ key, caller, steers: false, take: (reply) => this.#take(key, reply) }));
+			.map(([key, { caller }]) => ({ key, caller, take: (reply) => this.#take(key, reply) }));
 
 		for (const queued of await readDeliveries(this.#host.harness, context)) waiting.push(waitingDelivery(queued));
 		const keys = new Set(waiting.map(({ key }) => key));
@@ -320,6 +324,8 @@ export class Push {
 			if (blocked.has(caller) || held || this.#active.has(key) || this.#unacked.has(key)) continue;
 			ready.set(caller, [...(ready.get(caller) ?? []), one]);
 		}
+
+		for (const caller of this.#undelivered) if (!ready.has(caller)) this.#undelivered.delete(caller);
 
 		for (const [caller, own] of ready) await this.#give(caller, own, entries);
 	}
@@ -346,7 +352,7 @@ export class Push {
 
 		const pending: Pending[] = [];
 
-		for (const one of listens && this.#busy.has(caller) ? waiting.filter(({ steers }) => steers) : waiting) {
+		for (const one of waiting) {
 			try {
 				const taken = await one.take(listens);
 
@@ -359,10 +365,18 @@ export class Push {
 			}
 		}
 
-		if (pending.length === 0) return;
+		if (pending.length === 0) {
+			this.#undelivered.delete(caller);
 
-		if (found === undefined) await this.#reply(caller, pending);
-		else await this.#push(found, pending);
+			return;
+		}
+
+		this.#undelivered.add(caller);
+
+		if (found !== undefined) return this.#push(found, pending);
+		const now = this.#busy.has(caller) ? pending.filter(({ steers }) => steers) : pending;
+
+		if (now.length > 0) await this.#reply(caller, now);
 	}
 
 	/** The conversation of `caller` with its input: a child, or another conversation of the children library. */
@@ -422,7 +436,6 @@ export class Push {
 	 */
 	async #reply(caller: string, pending: readonly Pending[]): Promise<void> {
 		let staying: Pending[];
-		this.#replying = true;
 
 		// The code after the commit is synchronous until `#unacked` holds the keys that go.
 		try {
@@ -434,8 +447,6 @@ export class Push {
 			);
 
 			return;
-		} finally {
-			this.#replying = false;
 		}
 
 		// A `wait` or a `send` that started after the commit reads the same answers: leave them to it.
@@ -516,6 +527,7 @@ export class Push {
 			key: handle,
 			requestId: pushRequest(handle, read),
 			delivery: { source: "child", ...named, text, failed },
+			steers: false,
 			stays: async (tx) => {
 				if (this.#active.has(handle)) return false;
 				const now = recordOf(await tx.doc(ChildRecords), handle);
@@ -546,11 +558,12 @@ function waitingDelivery({ key, to, text, steers }: QueuedDelivery): Waiting {
 		key: `${requestId} to ${to}`,
 		requestId,
 		delivery: { source: "entry", key, text },
+		steers: steers === true,
 		stays: (tx) => waitsDelivery(tx, key, to),
 		settle: (tx) => removeDelivery(tx, key, to),
 	};
 
-	return { key: pending.key, caller: to, steers: steers === true, take: () => Promise.resolve(pending) };
+	return { key: pending.key, caller: to, take: () => Promise.resolve(pending) };
 }
 
 /** `promise`, or a rejection with the reason of `signal` when it aborts first. */
