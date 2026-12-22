@@ -5,8 +5,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, vi } from "vite-plus/test";
-import { entriesPath, readEntries, setEntry } from "../../harness/protocol/entries.ts";
-import { root, startHostProcess } from "../../harness/test/helpers.ts";
+import { readEntries, setEntry } from "../../harness/protocol/entries.ts";
+import { root } from "../../harness/test/helpers.ts";
 import type { FakeAnswer } from "../../workflows/test/conformance.ts";
 import { git, repository, write } from "../../workflows/test/support.ts";
 import { FAKE_MODEL, type HarnessHost, onHarness, type Turn } from "./harness-host.ts";
@@ -82,14 +82,13 @@ describe("the workflows command", () => {
 		expect(await host.list()).toEqual([]);
 	});
 
-	onHarness("starts the host again when it runs without the entry of the workflows", async (host) => {
-		const { workflows, ...others } = readEntries();
+	onHarness("sets the entry of the workflows when the package is not installed", async (host) => {
+		const before = readEntries();
 
-		await writeFile(entriesPath(), JSON.stringify(others));
-		// The host that runs still has the entry, and closes first.
-		await vi.waitFor(async () => (await startHostProcess()).close(), { timeout: 30_000 });
+		await writeFile(join(root, "agent", "settings.json"), "{}");
+		await host.restart();
 		expect(await command(host.cwd, "list")).toEqual({ code: 0, stdout: "", stderr: "" });
-		expect(readEntries()).toEqual({ ...others, workflows });
+		expect(readEntries()).toEqual({ ...before, workflows: fileURLToPath(new URL("../entry.ts", import.meta.url)) });
 	});
 
 	onHarness("follows a run through a kill and a close of the host", async (host) => {
@@ -144,7 +143,7 @@ describe("an agent of a run", () => {
 		]);
 		expect(turns[0]?.tools).toContain("codemode");
 		expect(turns[0]?.system).toContain("<codemode>");
-		expect(turns[0]?.system).not.toContain("workflow");
+		expect(turns[0]?.system.split("<codemode>")[1]).not.toContain("workflow");
 	});
 
 	onHarness("ends its turn when the run is stopped", async (host) => {

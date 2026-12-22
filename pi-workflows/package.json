@@ -1,5 +1,5 @@
 {
-	"name": "pi-workflows",
+	"name": "@vzlentin/pi-workflows",
 	"keywords": [
 		"pi-package"
 	],
@@ -13,6 +13,11 @@
 		"skills": [
 			"./skills",
 			"../pi-agents/skills"
+		]
+	},
+	"piDurable": {
+		"extensions": [
+			"./entry.ts"
 		]
 	}
 }

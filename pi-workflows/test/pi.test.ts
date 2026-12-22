@@ -1,10 +1,14 @@
 import { execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { entriesPath } from "../../harness/protocol/entries.ts";
 import { root, setUp, tearDown } from "../../harness/test/helpers.ts";
+import { openChat } from "./chat.ts";
+import { kill } from "./harness-host.ts";
 
 /** The Pi of the lockfile. */
 const PI = fileURLToPath(
@@ -70,3 +74,20 @@ it.each([[["pi-workflows"]], [["pi-workflows", "pi-agents"]], [["pi-agents", "pi
 		expect(stderr).not.toMatch(/conflict|error/i);
 	},
 );
+
+it("runs a workflow of the workflow tool after an install of the package, with no entries.json", async () => {
+	await install("pi-workflows");
+	const chat = await openChat(root);
+
+	try {
+		chat.act(({ text }) =>
+			text === "go" ? { start: { key: "k", workflow: "test", script: `return "ran";`, cwd: root } } : undefined,
+		);
+		await chat.session.prompt("go");
+		await vi.waitFor(() => expect(chat.messages()).toEqual([expect.stringContaining("ran")]), { timeout: 60_000 });
+		expect(existsSync(entriesPath())).toBe(false);
+	} finally {
+		await chat.close();
+		await kill();
+	}
+});

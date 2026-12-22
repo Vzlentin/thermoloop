@@ -1,7 +1,7 @@
 /** The check of a request line of the socket, against the protocol of the host or the schema of an entry. */
 import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
-import { type Request, REQUESTS } from "../protocol/requests.ts";
+import { notServed, type Request, REQUESTS } from "../protocol/requests.ts";
 import { EntryLine, type EntryRequest } from "./entries.ts";
 
 /** The request types that the host owns. */
@@ -36,7 +36,7 @@ export function parseLine(line: string, served: ReadonlyMap<string, EntryRequest
 
 	const entry = served.get(type);
 
-	if (entry === undefined) throw new Error(`no loaded entry serves request type "${type}"`);
+	if (entry === undefined) throw new Error(notServed(type));
 	check(type, entry.schema, request);
 
 	return { kind: "entry", request, served: entry };

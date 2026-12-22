@@ -79,7 +79,9 @@ The `agent` tool publishes its conversation as soon as it has one, so a person c
 
 The question itself, its wait and its answer are part of the workflows: every answer comes back through the verb `answer`.
 
-In Pi, the harness entry leaves `showQuestion` and `hideQuestion` unset. A second `answers` listener on one session would replace the listener of pi-agents, so the chat's extension shows the question instead.
+In Pi, the harness host loads the workflows as an entry that the `package.json` of the installed `pi-workflows` names. When the package is not installed, as for a command of a checkout, the first verb adds the entry to the `entries.json` of the harness.
+
+The harness entry leaves `showQuestion` and `hideQuestion` unset. A second `answers` listener on one session would replace the listener of pi-agents, so the chat's extension shows the question instead.
 
 A command, the durable wait and the question are steps of the workflows. A command runs in the execution environment that the host gives its tools, as `bash` does. It is not the `bash` tool: that one mixes stdout with stderr, cuts the output and takes no folder.
 
@@ -240,7 +242,7 @@ tlh and the published OG packages stay as they are until step 4.
 - Proven on a process of the harness host with a fake model, by the same suite: the entry of `pi-workflows` runs the workflows there, and the `workflows` command runs `judge` to its end.
 - Proven on a harness host with a fake model and a Pi chat in the test process: the `workflow` tool calls the five verbs, and a `start` answers at once. A run of the chat gives its end once, and its question once, which the tool then answers. After a reload, nothing comes twice, and a run that ended while Pi was closed gives its end. A run of the CLI or of another chat gives nothing. The status line shows the workflow, the phase and `running for <n>m` of a step over 10 minutes, and clears when no run is open. `/workflows` shows the runs, and the steps and the question of one.
 - Proven on a fake terminal, with a harness host and a fake model: `/subagent` shows a subagent in the terminal of Pi, takes a message for it, and gives the terminal back to the chat, with nothing written to its main screen.
-- Proven in a process of the pinned Pi in RPC mode, with temporary folders and no model: `pi install` of `pi-workflows` gives the `workflow` and `subagent` tools, `/workflows`, `/subagent` and both skills, each once, also when `pi-agents` is installed too.
+- Proven in a process of the pinned Pi in RPC mode, with temporary folders and no model: `pi install` of `pi-workflows` gives the `workflow` and `subagent` tools, `/workflows`, `/subagent` and both skills, each once, also when `pi-agents` is installed too. The `workflow` tool of the installed package then runs a workflow, with no `entries.json`.
 - Proven with a real model on calibre: `workflows judge` on an open pull request, also with the host killed while the agent worked.
 - Not proven: a run of hours, the `ask` tool, an OG script on the new engine, how a run looks in Pi Roam, the CLI over Tailscale, the TUI on another host than tlh.
 - Known: a Pi Roam plugin may import a sibling folder of its repository by a relative path, and refuses a package linked from outside `node_modules`. So the folders import each other by relative paths, and `roam/` needs no build step.

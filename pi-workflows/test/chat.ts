@@ -10,7 +10,6 @@ import {
 	SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { root, textOf } from "../../harness/test/helpers.ts";
-import extension from "../extension.ts";
 
 /** The model of the chat itself, beside the fake model of the runs. */
 const CHAT = { provider: "chat", id: "chat-1" } as const;
@@ -40,7 +39,7 @@ export type ChatTurn = { readonly role: Message["role"]; readonly text: string }
 /** What a select of the UI got. */
 export type Select = { readonly title: string; readonly options: readonly string[] };
 
-/** A Pi chat in the test process, with the extension of pi-workflows, in the folder of a harness host. */
+/** A Pi chat in the test process, with the installed packages, in the folder of a harness host. */
 export interface Chat {
 	readonly session: AgentSession;
 	readonly file: string;
@@ -93,7 +92,7 @@ export async function openChat(cwd: string, file?: string): Promise<Chat> {
 	const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json") });
 
 	modelRuntime.registerNativeProvider(faux.provider);
-	const resourceLoader = new DefaultResourceLoader({ cwd, agentDir, extensionFactories: [extension] });
+	const resourceLoader = new DefaultResourceLoader({ cwd, agentDir });
 
 	await resourceLoader.reload();
 	const sessionManager =
