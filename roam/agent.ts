@@ -11,10 +11,12 @@ import {
 	type EntryId,
 	type NestedToolExecutionResult,
 	SubmissionSettled,
+	type TaskId,
 	type ToolExecutionApi,
 	type ToolExecutionResult,
 	type ToolPark,
 	type ToolRegistration,
+	type Tx,
 } from "@earendil-works/p4/v1/worker";
 import type { KnownSettings } from "@earendil-works/p4/v1/worker/harness";
 import { AgentAnswer, AgentCall } from "../workflows/host.ts";
@@ -26,7 +28,6 @@ import type { Sources } from "./sources.ts";
 export const AGENT_TOOL = "workflow__agent";
 
 const SPAWN = "pi__subagents__tools__spawn";
-const ANSWER = "pi__subagents__tools__answer";
 
 /** The reply tool that Pi Roam gives a subagent with a schema. */
 const REPLY = "reply";
@@ -166,21 +167,38 @@ class FirstTurn {
 		}
 	}
 
-	/** The outcome of the turn of a subagent whose spawn call was cut off: the task that owns it ends with the turn. */
+	/**
+	 * The outcome of the turn of a subagent whose spawn call was cut off. The latest answer of the subagent can be one to
+	 * a person, so this takes the end of the task that sent it the prompt.
+	 */
 	async #outcomeOf(conversation: ConversationKey): Promise<Outcome> {
-		const id = conversationId(conversation);
-		const owner = (await this.#api.commit((tx) => tx.conversation(id), this.#context))?.owner;
+		const { outcome } = (await this.#api.waitForTask(await this.#carrierOf(conversation), this.#context)).state;
 
-		if (owner !== undefined) await this.#api.waitForTask(owner.taskId, this.#context);
+		if (outcome.status !== "completed") return { error: `the agent gave no answer: its turn is ${outcome.status}` };
+		// SAFETY: the subagents of Pi Roam give this result to a spawn with `wait`.
+		const { state, text, reply } = outcome.result as { state: string; text: string; reply?: JsonValue };
 
-		const read = await this.#api.executeTool(ANSWER, { name: this.#name }, this.#context, { key: "answer" });
+		if (state !== "answered") return { error: text };
 
-		if (read.isError) throw new Error(errorOf(read));
-		const { state, ...outcome } = read.structuredOutput as { state: string } & Outcome;
+		return reply === undefined ? { text } : { text, result: reply };
+	}
 
-		if (state === "idle" && outcome.text !== undefined) return outcome;
+	/** The task that sends the first prompt. It has the owner of the conversation, and lives where the spawn was called. */
+	#carrierOf(conversation: ConversationKey): Promise<TaskId> {
+		return this.#api.commit(async (tx) => {
+			const owner = (await tx.conversation(conversationId(conversation)))?.owner?.taskId;
+			let cursor: Parameters<Tx["scanTasks"]>[2];
 
-		return { error: outcome.text ?? `the agent gave no answer: it is ${state}` };
+			do {
+				const page = await tx.scanTasks({ conversationId: this.#api.conversationId, order: "descending" }, 50, cursor);
+				const carrier = page.items.find((task) => owner !== undefined && task.owner === owner);
+
+				if (carrier !== undefined) return carrier.id;
+				cursor = page.next;
+			} while (cursor !== undefined);
+
+			throw new Error("the agent has no first prompt");
+		}, this.#context);
 	}
 
 	/**

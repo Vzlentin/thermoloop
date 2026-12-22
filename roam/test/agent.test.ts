@@ -2,6 +2,9 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { uuidv7, withTicks } from "@earendil-works/p4/v1";
+import type { ConversationKey } from "@earendil-works/p4/v1/harness";
+import { AgentConversation } from "@earendil-works/p4/v1/sessions";
 import type { ModelAnswer } from "./fake-model/contract.ts";
 import { eventually, onRoam, type RoamHost } from "./roam-host.ts";
 
@@ -54,6 +57,38 @@ it("goes on with the agent of a first turn and of a later turn that a kill cut o
 		const conversations = (await host.show("cut")).steps.map(({ conversation }) => conversation);
 
 		assert.equal(new Set(conversations).size, 1);
+	}));
+
+it("takes the answer to its own prompt when a person wrote to an agent that a kill cut off", () =>
+	onRoam(async (host) => {
+		const turn = Promise.withResolvers<ModelAnswer>();
+		const prompts = inOrder(host, [never, turn.promise, { text: "to the person" }]);
+
+		const isAt = (count: number) =>
+			eventually(
+				async () => prompts.length,
+				(now) => now === count,
+			);
+
+		await host.start(inline(host, "written", `return agent("first");`));
+		await isAt(1);
+		await host.restart();
+		await isAt(2);
+		const [session] = await host.sessions();
+		const { steps } = await host.show("written");
+
+		assert.ok(session);
+		await host.asOwner(async (ctx) => {
+			const conversation = steps[0]?.conversation as ConversationKey;
+			const send = withTicks(await ctx.get(AgentConversation, { session, conversation }), "send");
+
+			await send?.submit({ parts: ["And you?"], whenBusy: "followUp", requestId: uuidv7() }, ctx);
+		});
+		turn.resolve({ text: "one" });
+
+		assert.equal(await resultOf(host, "written"), "one");
+		await isAt(3);
+		assert.match(prompts[2] ?? "", /And you\?/);
 	}));
 
 it("stops the agent of a run that stops", () =>
