@@ -1,16 +1,16 @@
 // The verbs over the record of the runs.
 import { stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import { type Context, withCancel } from "@earendil-works/chord/context";
+import type { Context } from "@earendil-works/chord/context";
 import type { Harness, TaskId, Tx } from "@earendil-works/pi-durable";
-import { checkPrompts, loadBundle } from "./bundle.ts";
+import { loadBundle } from "./bundle.ts";
+import { TOOLS } from "./call.ts";
+import { createRun } from "./create.ts";
 import type { Host } from "./host.ts";
-import { readMeta } from "./meta.ts";
-import { placeRoot } from "./place.ts";
 import { addRun, detailOf, type Records, type RunRecord, readRun, taskOf, viewOf } from "./record.ts";
-import { TOOLS } from "./steps.ts";
-import { toJson } from "./text.ts";
+import { toObject } from "./text.ts";
 import type { StartRequest, Verbs } from "./verbs.ts";
+import { discardClone } from "./worktree.ts";
 
 export function verbsOf(host: Host, records: Records): Verbs {
 	const view = async (harness: Harness, key: string, context: Context) =>
@@ -20,15 +20,26 @@ export function verbsOf(host: Host, records: Records): Verbs {
 		async start(request, harness, context) {
 			const { key, cwd } = request;
 
-			if ((await harness.snapshot(records.Run, key, context)) === undefined) {
+			const exists = async () => (await harness.snapshot(records.Run, key, context)) !== undefined;
+
+			if (await exists()) return view(harness, key, context);
+
+			try {
 				const { bundle, run } = await load(host, request);
 
-				await harness.commit(async (tx) => {
-					const added = await addRun(tx, records, key, run, () => createCall(tx, host, key, cwd));
+				const added = await harness.commit(async (tx) => {
+					const isNew = await addRun(tx, records, key, run, () => createCall(tx, host, key, cwd));
 
-					if (added) await tx.doc(records.Bundle, key, bundle);
+					if (isNew) await tx.doc(records.Bundle, key, bundle);
+
+					return isNew;
 				}, context);
+
+				if (!added && run.worktree !== undefined) await discardClone(run.worktree);
 				harness.resume();
+			} catch (error) {
+				// Another start of the key can come first, and then its worktree is in the way of this one.
+				if (!(await exists())) throw error;
 			}
 
 			return view(harness, key, context);
@@ -78,29 +89,21 @@ export function verbsOf(host: Host, records: Records): Verbs {
 	};
 }
 
-/** Reads and checks everything that a new run needs. */
-async function load({ kitDir, configDir, runsDir }: Host, { key, workflow, script, args = {}, cwd }: StartRequest) {
+/** The bundle and the record of a new run. */
+async function load(host: Host, { key, workflow, script, args = {}, cwd }: StartRequest) {
 	if (!isAbsolute(cwd)) throw new Error(`cwd must be an absolute path: ${cwd}`);
 
 	if (!(await stat(cwd).catch(() => undefined))?.isDirectory()) throw new Error(`cwd is not a folder: ${cwd}`);
-	const bundle = await loadBundle(kitDir, configDir, cwd);
-	const source = script ?? (Object.hasOwn(bundle.scripts, workflow) ? bundle.scripts[workflow] : undefined);
+	const bundle = await loadBundle(host.kitDir, host.configDir, cwd);
 
-	if (source === undefined) throw new Error(`no workflow ${workflow}`);
-	checkPrompts(source, workflow, bundle.prompts);
-	const meta = await readMeta(source, workflow);
-	const given = Object.fromEntries(Object.entries(args).map(([name, value]) => [name, toJson(value)]));
-
-	const run: Omit<RunRecord, "owner"> = {
-		...(await placeRoot({ workflow, meta, args: given, cwd, key, runsDir })),
+	const run = await createRun(host, bundle, {
+		key,
 		workflow,
-		source,
-		root: key,
-		prompts: {},
+		...(script === undefined ? {} : { script }),
+		args: toObject(args),
+		cwd,
 		startedAt: Date.now(),
-		steps: [],
-		log: [],
-	};
+	});
 
 	return { bundle, run };
 }
@@ -152,7 +155,7 @@ async function waitWhileRunning(
 	ms: number,
 	parent: Context,
 ): Promise<void> {
-	const { context, cancel } = withCancel(parent);
+	const { context, cancel } = cancellable(parent);
 	const changed = Promise.withResolvers<void>();
 
 	const look = (run: Readonly<RunRecord>) => {
@@ -182,4 +185,20 @@ async function waitWhileRunning(
 		observation.detach();
 		cancel();
 	}
+}
+
+/** Chord's `withCancel`, by hand: shared code imports only types from Chord, because a host brings its own copy. */
+function cancellable(parent: Context): { readonly context: Context; readonly cancel: () => void } {
+	const stop = new AbortController();
+	const signals = parent.abortSignal === undefined ? [stop.signal] : [parent.abortSignal, stop.signal];
+
+	return {
+		context: {
+			abortSignal: AbortSignal.any(signals),
+			telemetry: parent.telemetry,
+			value: (key) => parent.value(key),
+			toString: () => String(parent),
+		},
+		cancel: () => stop.abort(),
+	};
 }

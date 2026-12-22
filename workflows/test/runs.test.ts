@@ -32,6 +32,43 @@ log("third"); return "over";`,
 		expect(await began()).toBe("began\nbegan\n");
 	});
 
+	onHost(
+		"keeps the outcome of a step and one copy of a log line when a kill comes before the script parks",
+		async (host) => {
+			await write(
+				join(host.cwd, ".workflows/scripts/child.js"),
+				`export const meta = { repo: true };
+return "ran";`,
+			);
+			await start(
+				host,
+				"computing",
+				`log("one");
+const refused = await run("child", { repo: "sub" }).catch((error) => error.message);
+log("two");
+const made = sh("git init -q sub; touch made");
+for (let i = 0, sum = 0; i < 30000000; i++) sum += i % 7;
+await made;
+return refused;`,
+			);
+			const made = () =>
+				readFile(join(host.cwd, "made"), "utf8").then(
+					() => true,
+					() => false,
+				);
+
+			await until(host, "computing", made);
+			assert.equal((await host.show("computing")).run.state, "running");
+			await host.restart();
+			const { run, steps, log } = await host.show("computing", WAIT);
+
+			expect(run.result).toMatch(/not the top level/);
+			expect(steps[0]).toMatchObject({ state: "failed" });
+			expect(steps[0]).not.toHaveProperty("run");
+			expect(log).toEqual(["one", "two"]);
+		},
+	);
+
 	onHost("goes on with a script that computes while a question is open", async (host) => {
 		await start(
 			host,
@@ -187,6 +224,24 @@ return { subject: "feat(x): Add more", report: ["done"], start: args.start, cwd 
 		});
 		expect(git(run.cwd, "log", "--format=%s", "-1")).toBe("work");
 		expect(git(host.cwd, "status", "--porcelain")).toBe("");
+	});
+
+	onHost("fails a script whose result has a bad field, and keeps any other result", async (host) => {
+		await start(host, "subject", "return { subject: null };");
+		expect((await host.show("subject", WAIT)).run.error).toMatch(/^the script result has a bad field: \/subject /);
+		await start(host, "report", `return { report: ["a", 1] };`);
+		expect((await host.show("report", WAIT)).run.error).toMatch(/^the script result has a bad field: \/report\/1 /);
+		await start(host, "list", "return [null, { subject: 1 }];");
+		expect((await host.show("list", WAIT)).run.result).toEqual([null, { subject: 1 }]);
+	});
+
+	onHost("refuses a child run that uses no prompt of the bundle before it starts", async (host) => {
+		await write(join(host.cwd, ".workflows/scripts/lost.js"), `await sh("touch began"); return prompts.nothing({});`);
+		await start(host, "prompts", `return run("lost");`);
+		const { run } = await host.show("prompts", WAIT);
+
+		expect(run.error).toBe("lost uses prompts.nothing, which has no template");
+		expect((await host.list()).map(({ key }) => key)).toEqual(["prompts"]);
 	});
 
 	onHost("says what is wrong with a script", async (host) => {

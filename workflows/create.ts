@@ -1,0 +1,42 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
+import { type Bundle, checkPrompts } from "./bundle.ts";
+import type { Host } from "./host.ts";
+import { readMeta } from "./meta.ts";
+import { placeChild, placeRoot } from "./place.ts";
+import type { RunRecord } from "./record.ts";
+
+/** A run to create. */
+export type NewRun = {
+	readonly key: string;
+	readonly workflow: string;
+	/** The program itself, for a workflow that is no file. */
+	readonly script?: string;
+	readonly args: JsonObject;
+	/** The folder of the caller. */
+	readonly cwd: string;
+	readonly startedAt: number;
+	/** The run whose script calls `run()`, with its key. */
+	readonly parent?: { readonly key: string; readonly run: Readonly<RunRecord> };
+};
+
+/** Finds the script of a run, checks it with its arguments, places the run, and gives its record. */
+export async function createRun(
+	{ runsDir }: Pick<Host, "runsDir">,
+	bundle: Readonly<Bundle>,
+	{ key, workflow, script, args, cwd, startedAt, parent }: NewRun,
+): Promise<Omit<RunRecord, "owner">> {
+	const source = script ?? (Object.hasOwn(bundle.scripts, workflow) ? bundle.scripts[workflow] : undefined);
+
+	if (source === undefined) throw new Error(`no workflow ${workflow}`);
+	checkPrompts(source, workflow, bundle.prompts);
+	const meta = await readMeta(source, workflow);
+	const unplaced = { workflow, meta, args, cwd, key, runsDir };
+	const exit = meta.exit === undefined ? {} : { exit: meta.exit };
+	const base = { workflow, source, ...exit, startedAt, steps: [], log: [] };
+
+	if (parent === undefined) return { ...base, ...(await placeRoot(unplaced)), root: key, prompts: {} };
+	const { prompts, ...placed } = await placeChild(unplaced, bundle);
+	const { root, prompts: inherited } = parent.run;
+
+	return { ...base, ...placed, root, parent: parent.key, prompts: { ...inherited, ...prompts } };
+}

@@ -5,6 +5,7 @@ import type * as Durable from "@earendil-works/pi-durable";
 import type { Harness, JsonObject, TaskId, Tx } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
 import type { Bundle } from "./bundle.ts";
+import { isObject } from "./text.ts";
 import type { RunDetail, RunView, StepView } from "./verbs.ts";
 import type { Worktree } from "./worktree.ts";
 
@@ -38,6 +39,8 @@ export type RunRecord = {
 	/** The task of the engine, once it runs. */
 	task?: TaskId;
 	source: string;
+	/** The exit code of each status, from the `meta` of the source. */
+	exit?: Readonly<Record<string, number>>;
 	args: JsonObject;
 	/** The prompts that `run()` replaced for this run and its children. */
 	prompts: { [name: string]: string };
@@ -159,7 +162,7 @@ export async function viewOf(
 
 	if (end !== undefined) {
 		return end.error === undefined
-			? { ...base, state: "completed", endedAt: end.at, result: end.result }
+			? { ...base, state: "completed", endedAt: end.at, result: end.result, exit: exitOf(record, end.result) }
 			: { ...base, state: "failed", endedAt: end.at, error: end.error };
 	}
 
@@ -170,6 +173,15 @@ export async function viewOf(
 	return question === undefined
 		? { ...base, state: "running" }
 		: { ...base, state: "waiting", question: { id: question.id, text: question.text } };
+}
+
+/** The exit code of a run that returned `result`. A status that the script does not declare is 1. */
+function exitOf({ exit }: Readonly<RunRecord>, result: JsonValue): number {
+	const status = isObject(result) ? result.status : undefined;
+
+	if (exit === undefined || typeof status !== "string") return 0;
+
+	return Object.hasOwn(exit, status) ? (exit[status] ?? 1) : 1;
 }
 
 /** How a run ended that has no recorded end: a stop, or a failure outside the script. */

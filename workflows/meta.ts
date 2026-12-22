@@ -64,9 +64,12 @@ const literal = compile(Literal);
 export type Placement = "here" | "repo" | "worktree";
 
 export type Meta = {
+	readonly description: string | undefined;
 	/** Undefined for a script without `meta`, which takes any argument. */
 	readonly args: Readonly<Record<string, ArgSpec>> | undefined;
 	readonly placement: Placement;
+	/** The exit code of each status that the script returns. */
+	readonly exit: Readonly<Record<string, number>> | undefined;
 };
 
 /** The arguments that place a run, which the script does not get. */
@@ -79,19 +82,33 @@ export const PLACEMENT_ARGS: Readonly<Record<Placement, readonly string[]>> = {
 /** The arguments of `run()` that no script can declare. */
 const CHILD_ARGS = ["prompts", "overlay", "checkout", "from"];
 
-/** The leading comments, then `export const meta =`. */
-const DECLARATION = /^((?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*)export\s+(const\s+meta\s*=\s*)/;
+/** Whitespace or one comment. */
+const SPACE = /\s+|\/\/.*|\/\*[^]*?\*\//y;
+const DECLARATION = /export\s+(const\s+meta\s*=\s*)/y;
+
+/** Where `export const meta =` is after the leading comments. One token at a time, because one regex backtracks. */
+function declarationOf(source: string): { start: number; end: number; text: string } | undefined {
+	let start = 0;
+
+	for (SPACE.lastIndex = 0; SPACE.test(source);) start = SPACE.lastIndex;
+	DECLARATION.lastIndex = start;
+	const found = DECLARATION.exec(source);
+
+	return found?.[1] === undefined ? undefined : { start, end: start + found[0].length, text: found[1] };
+}
 
 /** `source` without the `export`, which has no meaning in the body of a function. */
 export function programOf(source: string): string {
-	return source.replace(DECLARATION, "$1$2");
+	const found = declarationOf(source);
+
+	return found === undefined ? source : source.slice(0, found.start) + found.text + source.slice(found.end);
 }
 
 export async function readMeta(source: string, name: string): Promise<Meta> {
-	const found = DECLARATION.exec(source);
+	const found = declarationOf(source);
 
-	if (found === null) return { args: undefined, placement: "here" };
-	const value = await evaluate(source.slice(found[0].length), name);
+	if (found === undefined) return { description: undefined, args: undefined, placement: "here", exit: undefined };
+	const value = await evaluate(source.slice(found.end), name);
 
 	if (!literal.check(value)) {
 		const [problem] = literal.errors(value);
@@ -99,14 +116,14 @@ export async function readMeta(source: string, name: string): Promise<Meta> {
 		throw new Error(`${name}: meta${problem?.path.replaceAll("/", ".")} ${problem?.message}`);
 	}
 
-	const { args = {}, worktree = false, repo = false } = value;
+	const { description, args = {}, worktree = false, repo = false, exit } = value;
 
 	if (worktree && repo) throw new Error(`${name}: meta.repo is for a script without meta.worktree`);
 	const placement = worktree ? "worktree" : repo ? "repo" : "here";
 
 	checkSpecs(args, placement, name);
 
-	return { args, placement };
+	return { description, args, placement, exit };
 }
 
 /** The value of the object literal that `text` starts with. */

@@ -1,9 +1,12 @@
 import type { Extension } from "@earendil-works/pi-durable";
+import { agentWrap } from "./agent.ts";
+import { shTool } from "./command.ts";
 import { runTool } from "./engine.ts";
 import type { Host } from "./host.ts";
+import { inputTool } from "./question.ts";
 import { defineRecords } from "./record.ts";
 import { verbsOf } from "./runs.ts";
-import { agentWrap, inputTool, shTool, sleepTool } from "./steps.ts";
+import { sleepTool } from "./sleep.ts";
 import type { Verbs } from "./verbs.ts";
 
 /**

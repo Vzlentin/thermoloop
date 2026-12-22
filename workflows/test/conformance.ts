@@ -298,6 +298,26 @@ return { out, failed: failed.error, yes: await ok("true"), no: await ok(["false"
 		},
 	},
 	{
+		name: "gives a completed run the exit code of its status, also after a restart",
+		async run(host) {
+			const meta = `export const meta = { args: { status: { type: "string" } }, exit: { good: 0, bad: 7 } };`;
+			const codes = async () => [
+				(await host.show("bad", WAIT)).run.exit,
+				(await host.show("other", WAIT)).run.exit,
+				(await host.show("none", WAIT)).run.exit,
+				(await host.show("throws", WAIT)).run.exit,
+			];
+
+			await host.start(script(host, "bad", `${meta}\nreturn args;`, { status: "bad" }));
+			await host.start(script(host, "other", `${meta}\nreturn args;`, { status: "other" }));
+			await host.start(script(host, "none", `${meta}\nreturn 7;`));
+			await host.start(script(host, "throws", `${meta}\nthrow new Error("boom");`));
+			assert.deepEqual(await codes(), [7, 1, 0, undefined]);
+			await host.restart();
+			assert.deepEqual(await codes(), [7, 1, 0, undefined]);
+		},
+	},
+	{
 		name: "records phases, the title, the log and a failed script",
 		async run(host) {
 			await host.start(
