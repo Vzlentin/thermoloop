@@ -15,8 +15,7 @@ import { type Static, type TSchema, Type } from "typebox";
 import type { TLocalizedValidationError } from "typebox/error";
 import { Value } from "typebox/value";
 import type { Children, Place } from "../children/library.ts";
-import { readEntries } from "../protocol/entries.ts";
-import { type ConfiguredOptions, readEntryOptions } from "../protocol/entry-options.ts";
+import { type EntryOptions, readEntries, readEntryOptions } from "../protocol/entries.ts";
 import { Json } from "../protocol/requests.ts";
 import type { WatchOptions } from "./connection.ts";
 import type { EntryDelivery } from "./deliveries.ts";
@@ -148,7 +147,7 @@ export async function loadEntries(
 	const { warn, cwd, settings } = handles;
 	const options = readEntryOptions();
 	/** The options of each module. */
-	const modules = new Map<string, ConfiguredOptions | undefined>();
+	const modules = new Map<string, EntryOptions | undefined>();
 	const files = new Set<string>();
 
 	const roots = new DefaultPackageManager({ cwd, agentDir, settingsManager: settings })
@@ -259,7 +258,7 @@ function invalidReason([error]: readonly TLocalizedValidationError[]): string {
  * loads a TypeScript entry there.
  */
 async function importEntry(module: string): Promise<{
-	default: (handles: EntryHandles, configured?: ConfiguredOptions) => Entry | Promise<Entry>;
+	default: (handles: EntryHandles, configured?: EntryOptions) => Entry | Promise<Entry>;
 }> {
 	if (module.endsWith(".ts") && module.split(sep).includes("node_modules")) {
 		const { createJiti } = await import("jiti");

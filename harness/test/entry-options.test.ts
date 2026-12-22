@@ -1,8 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { setEntry } from "../protocol/entries.ts";
-import { entryOptionsPath } from "../protocol/entry-options.ts";
+import { entryOptionsPath, setEntry } from "../protocol/entries.ts";
 import { root, setSettings, setUp, startHost, tearDown } from "./helpers.ts";
 
 /**

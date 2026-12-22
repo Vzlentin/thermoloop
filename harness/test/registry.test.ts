@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, utimes } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-import { entriesPath, readEntries } from "../protocol/entries.ts";
+import { entriesPath, readEntries, setEntry } from "../protocol/entries.ts";
 import { readHosts } from "../protocol/hosts.ts";
 import { root, setUp, tearDown } from "./helpers.ts";
 
@@ -72,17 +72,14 @@ describe("registry files", () => {
 		);
 		expect(Object.keys(readHosts())).toHaveLength(WORKERS * WRITES);
 	});
-	it("removes a lock with no process ID or of a process that does not run, while processes set entries", async () => {
-		for (const [round, holder] of ["", "999999999"].entries()) {
-			await writeFile(`${entriesPath()}.lock`, holder);
-			await inWorkers(
-				`import { setEntry } from ${source("entries")};
-				for (let i = 0; i < ${WRITES}; i++) setEntry(\`s${round}-\${process.env.WORKER}-\${i}\`, "/m.ts");`,
-			);
-		}
 
-		expect(Object.keys(readEntries()).filter((name) => name.startsWith("s"))).toHaveLength(2 * WORKERS * WRITES);
-		// No lock and no temporary file is left.
-		expect((await readdir(dirname(entriesPath()))).filter((name) => name.includes(".lock"))).toEqual([]);
+	it("takes over the lock of a process that does not run, and leaves no file but its own", async () => {
+		const lock = `${entriesPath()}.lock`;
+		setEntry("before", "/m.ts");
+		await mkdir(lock);
+		await utimes(lock, 0, 0);
+		setEntry("after", "/m.ts");
+		expect(readEntries()).toMatchObject({ before: "/m.ts", after: "/m.ts" });
+		expect((await readdir(dirname(entriesPath()))).filter((name) => /lock|tmp/.test(name))).toEqual([]);
 	});
 });
