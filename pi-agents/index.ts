@@ -13,11 +13,8 @@ import { type ChildInfo, type Delivery, deliveryText, errorMessage } from "../ha
 import { runTool, TOOL_DESCRIPTION, ToolArgs, ToolOutput, type ToolScope } from "../harness/tool.ts";
 import { openConversation } from "./open.ts";
 
-/** The type of the Pi message of each source of a delivery. */
-const CUSTOM_TYPES: Record<Delivery["source"], string> = { child: "subagent-answer", entry: "entry-delivery" };
-
-/** The type of the Pi message of a reply whose deliveries have more than one type of `CUSTOM_TYPES`. */
-const MIXED_TYPE = "harness-deliveries";
+/** The type of the Pi message that brings deliveries to the session. */
+const CUSTOM_TYPE = "subagent-answer";
 
 /**
  * The modes of Pi that end the process once the run settles. In them, the host does not hold the answers while Pi
@@ -115,13 +112,12 @@ export default function piAgents(pi: ExtensionAPI): void {
 		if (!idle && session?.holdsWhileBusy && deliveries.some(({ source }) => source === "child")) return false;
 
 		if (userTypes() && !(await new Promise<boolean>((resolve) => held.add(resolve)))) return false;
-		const [type, ...others] = new Set(deliveries.map((delivery) => CUSTOM_TYPES[delivery.source]));
 		const { promise, resolve } = Promise.withResolvers<boolean>();
 		unsettled.set(deliveries, { armed: !idle, settle: resolve });
 
 		pi.sendMessage(
 			{
-				customType: type !== undefined && others.length === 0 ? type : MIXED_TYPE,
+				customType: CUSTOM_TYPE,
 				content: [{ type: "text", text: deliveries.map(deliveryText).join("\n\n") }],
 				display: true,
 				details: deliveries,

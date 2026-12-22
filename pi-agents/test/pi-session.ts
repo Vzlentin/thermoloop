@@ -291,7 +291,6 @@ type WidgetContent = Parameters<ExtensionUIContext["setWidget"]>[1];
 /** A UI of Pi's terminal, for `session`, that keeps what the extension shows. */
 function fakeUi(session: AgentSession): FakeUi {
 	const widgets = new Map<string, WidgetContent>();
-	const inputs = new Set<(data: string) => unknown>();
 	let editor = "";
 	const terminal = fakeTerminal();
 	const tui = new TuiAltScreen(terminal.terminal);
@@ -321,13 +320,10 @@ function fakeUi(session: AgentSession): FakeUi {
 				.trim(),
 		type(text) {
 			editor = text;
-
-			for (const input of inputs) input(text.at(-1) ?? "\x7f");
 		},
 		async submit() {
 			const text = editor;
 
-			for (const input of inputs) input("\r");
 			editor = "";
 			await session.prompt(text);
 		},
@@ -343,11 +339,7 @@ function fakeUi(session: AgentSession): FakeUi {
 		confirm: async () => false,
 		input: async () => undefined,
 		notify: (message: string) => ui.notifications.push(message),
-		onTerminalInput: (handler: (data: string) => unknown) => {
-			inputs.add(handler);
-
-			return () => inputs.delete(handler);
-		},
+		onTerminalInput: () => noop,
 		setStatus: noop,
 		setWorkingMessage: noop,
 		setWorkingVisible: noop,

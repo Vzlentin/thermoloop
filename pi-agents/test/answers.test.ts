@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
-import { describe, expect } from "vite-plus/test";
+import { describe, expect, vi } from "vite-plus/test";
 import { request } from "../../harness/client/client.ts";
-import { untilState } from "../../harness/test/helpers.ts";
+import { send, untilState } from "../../harness/test/helpers.ts";
 import { onPi, type PiSession, QUIET_MS, sleep, spawnedHandle, untilAnswers } from "./pi-session.ts";
 
 /** The prompt that the child gets for the task `Work`. */
@@ -16,6 +16,24 @@ const SLOW_INPUT = fileURLToPath(new URL("fixtures/slow-input.ts", import.meta.u
 /** Spawns a child with the task `Work` through the model of the session, and gives its handle. */
 async function spawnChild(pi: PiSession): Promise<string> {
 	return spawnedHandle(await pi.call({ action: "spawn", name: "kid", prompts: ["Work"] }));
+}
+
+/** The message that the session of `pi` gets for the `Hello` of another agent. */
+const HELLO = "[from Pi session (session:other)]\nHello";
+
+/** Sends `Hello` to the session of `pi` as another agent, once the host knows the session. */
+async function sendHello(pi: PiSession): Promise<void> {
+	const line = {
+		type: "send",
+		requestId: "hello",
+		caller: "other",
+		handle: `session:${pi.session.sessionId}`,
+		message: "Hello",
+		followUp: false,
+		notify: false,
+	} as const;
+
+	await vi.waitFor(() => send(line), { timeout: 30_000 });
 }
 
 /** The events of the timeline of `pi` from the answer on. */
@@ -188,4 +206,35 @@ describe("the answers of the children", () => {
 		},
 		{ extensions: [SLOW_INPUT] },
 	);
+});
+
+describe("a message of another agent", () => {
+	onPi("comes once, and starts a turn", async (pi) => {
+		await sendHello(pi);
+		await untilAnswers(pi, 1);
+		await sleep(QUIET_MS);
+
+		expect(pi.answers()).toEqual([HELLO]);
+		expect(pi.timeline).toContain(`assistant:Got: ${HELLO}`);
+	});
+
+	onPi("comes once into the run of the session that works", async (pi) => {
+		const release = pi.holdSession("Busy");
+		const run = pi.session.prompt("Busy");
+
+		await vi.waitFor(() => expect(pi.timeline).toContain("user:Busy"));
+		await sendHello(pi);
+		await sleep(QUIET_MS);
+		release();
+		await run;
+		await sleep(QUIET_MS);
+
+		expect(pi.timeline.slice(pi.timeline.indexOf("user:Busy"))).toEqual([
+			"user:Busy",
+			"assistant:Got: Busy",
+			`custom:subagent-answer:${HELLO}`,
+			`assistant:Got: ${HELLO}`,
+			"settled",
+		]);
+	});
 });
