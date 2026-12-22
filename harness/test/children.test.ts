@@ -6,12 +6,11 @@ import { Harness, type TaskId } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { Type } from "typebox";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
-import { createChildren, type Owner, type Place, type Spec } from "../children/library.ts";
+import { library, type Owner, type Place, type Spec } from "../children/library.ts";
 import type { Defaults } from "../children/model.ts";
 import { REMINDER } from "../children/respond.ts";
 import { called, contexts, gates, models, requests, root, SCHEMA_ANSWER, setUp, tearDown, until } from "./helpers.ts";
 
-const library = createChildren(durable);
 const faux = { provider: "faux", model: "faux-1" } as const;
 
 const schema = {

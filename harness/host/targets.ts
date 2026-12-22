@@ -1,15 +1,15 @@
 /** The agents that the requests of the host name by a handle, their info, and the end of the children. */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import * as durable from "@earendil-works/pi-durable";
 import {
 	type CommitChange,
 	type Conversation,
 	type ConversationId,
+	ConversationIdle,
 	type Harness,
 	LiveDoc,
 	type Tx,
 } from "@earendil-works/pi-durable";
-import { type Child, createChildren, type Input, type Owner, type Place } from "../children/library.ts";
+import { type Child, type Input, library, type Owner, type Place } from "../children/library.ts";
 import { conversationHandle, parseHandle } from "../protocol/handle.ts";
 import type { ChildInfo } from "../protocol/requests.ts";
 import {
@@ -31,9 +31,6 @@ export type TargetHost = {
 	readonly place: Place;
 	readonly owner: Owner;
 };
-
-/** The children library, on this process's pi-durable. */
-export const library = createChildren(durable);
 
 /** An agent that a handle names. */
 export type Found = {
@@ -95,8 +92,7 @@ async function foundConversation(host: TargetHost, id: string): Promise<Found> {
 			try {
 				await conversation.submit({ ...input, whenBusy: "steer", whenIdle: "reject" }, context);
 			} catch (error) {
-				if (error instanceof durable.ConversationIdle)
-					throw new Error(`${lineage.key} takes input only while it works`);
+				if (error instanceof ConversationIdle) throw new Error(`${lineage.key} takes input only while it works`);
 				throw error;
 			}
 		},

@@ -17,7 +17,7 @@ import {
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
-import { createChildren } from "../children/library.ts";
+import { library } from "../children/library.ts";
 import { connect, request } from "../client/client.ts";
 import { queueDelivery } from "../host/deliveries.ts";
 import { Push } from "../host/push.ts";
@@ -1197,12 +1197,7 @@ describe("subagent", () => {
 			const [doc, of] = args;
 
 			if (armed && doc.definition.kind === "pi-subagent.child" && String(of) === String(ids.get("older"))) {
-				const younger = await createChildren(durable).find(
-					place,
-					owner,
-					{ id: String(ids.get("younger")) },
-					BACKGROUND_CONTEXT,
-				);
+				const younger = await library.find(place, owner, { id: String(ids.get("younger")) }, BACKGROUND_CONTEXT);
 
 				const ready = (await younger?.state(BACKGROUND_CONTEXT)) === "idle";
 
@@ -1263,7 +1258,7 @@ describe("subagent", () => {
 		const id = (await store.snapshot(ChildRecords, BACKGROUND_CONTEXT))?.children[handle]?.conversationId;
 		const place = { store, models, registry: durable.createRegistry().snapshot(), defaults };
 		const owner = { kind: "detached", root: await store.root(BACKGROUND_CONTEXT) } as const;
-		const child = await createChildren(durable).find(place, owner, { id: String(id) }, BACKGROUND_CONTEXT);
+		const child = await library.find(place, owner, { id: String(id) }, BACKGROUND_CONTEXT);
 		await child?.close(BACKGROUND_CONTEXT);
 		expect((await cli(["status", handle])).stdout).toBe(`${handle}: ended (faux/faux-1, medium)\n`);
 		expect((await cli(["wait", handle])).stderr).toBe(`The child ${id} ended: send a message to resume it\n`);

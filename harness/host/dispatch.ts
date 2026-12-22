@@ -6,7 +6,7 @@ import type { SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { Tx } from "@earendil-works/pi-durable";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
-import type { Spec } from "../children/library.ts";
+import { library, type Spec } from "../children/library.ts";
 import { type ModelChoice, subagentModel } from "../children/model.ts";
 import { CLI_CALLER } from "../protocol/env.ts";
 import { conversationHandle, displayName, parseHandle, sessionHandle } from "../protocol/handle.ts";
@@ -36,7 +36,6 @@ import {
 	endChildren,
 	find,
 	type Found,
-	library,
 	refuseEnded,
 	type TargetHost,
 	turnRunning,

@@ -7,8 +7,8 @@ import { defineDoc, type Harness, type Tx } from "@earendil-works/pi-durable";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { boundedReplay } from "../children/checkpoint.ts";
+import { library } from "../children/library.ts";
 import { CLI_CALLER } from "../protocol/env.ts";
-import { library } from "./targets.ts";
 
 /** A delivery of an entry: the text that goes to the conversation or Pi session `to` once for the key `key`. */
 export const EntryDelivery = Type.Object({

@@ -6,12 +6,11 @@ import * as durable from "@earendil-works/pi-durable";
 import { type ConversationId, Harness } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
-import type { Owner, Place } from "../children/library.ts";
+import { library, type Owner, type Place } from "../children/library.ts";
 import type { Connection } from "../host/connection.ts";
 import { Push } from "../host/push.ts";
 import { type ChildRecord, ChildRecords, markRead } from "../host/records.ts";
 import { type SavedSession, Sessions, SessionsDoc, savedSessions } from "../host/sessions.ts";
-import { library } from "../host/targets.ts";
 import { models, root, setUp, tearDown } from "./helpers.ts";
 
 const faux = { provider: "faux", model: "faux-1" } as const;

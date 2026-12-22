@@ -13,7 +13,7 @@ import { createRegistry, type Extension, Harness, type HarnessSettings } from "@
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { childContext, savedTrust } from "../children/context.ts";
-import type { Place } from "../children/library.ts";
+import { library, type Place } from "../children/library.ts";
 import { piDefaults } from "../children/model.ts";
 import { statePaths } from "../protocol/paths.ts";
 import { errorMessage, HOST_CLOSING, onLines, type Reply, STORE_LOCK_WAIT_MS } from "../protocol/requests.ts";
@@ -29,7 +29,6 @@ import { HostMcp } from "./mcp.ts";
 import { Push } from "./push.ts";
 import { CORE_TYPES, isPassive, type Line, parseLine } from "./request-lines.ts";
 import { SESSION_END_MS, Sessions } from "./sessions.ts";
-import { library } from "./targets.ts";
 import { subagentTool } from "./tools.ts";
 
 /** The host exits after this long with no connection, no work, no sleep that ends, no busy entry and no request. */

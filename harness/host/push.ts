@@ -7,7 +7,7 @@ import type { Socket } from "node:net";
 import { setImmediate } from "node:timers/promises";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { CommitChange, CommitObservation, Conversation, Tx } from "@earendil-works/pi-durable";
-import type { Answer, Child, Input } from "../children/library.ts";
+import { type Answer, type Child, type Input, library } from "../children/library.ts";
 import { type Delivery, deliveryText, HOST_CLOSING } from "../protocol/requests.ts";
 import type { Connection } from "./connection.ts";
 import { DELIVERIES_KIND, type QueuedDelivery, readDeliveries, removeDelivery, waitsDelivery } from "./deliveries.ts";
@@ -24,7 +24,7 @@ import {
 	unreadAnswers,
 	unreadNotify,
 } from "./records.ts";
-import { childOf, library, type TargetHost, turnEnded, turnRunning, turnRunningIn } from "./targets.ts";
+import { childOf, type TargetHost, turnEnded, turnRunning, turnRunningIn } from "./targets.ts";
 
 const context = BACKGROUND_CONTEXT;
 
