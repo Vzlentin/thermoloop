@@ -1,7 +1,7 @@
 // The Git worktree of a run, next to its repository, and the name of its branch.
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readlink, realpath, rm, stat, symlink } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { git, gitSucceeds, topLevel } from "./git.ts";
 import { exec, failure } from "./process.ts";
@@ -20,8 +20,9 @@ export type Worktree = {
 	renames: boolean;
 	path: string;
 	/**
-	 * Says that the worktree is the one of this run: the reason of its lock until the run has it. The key of a run does
-	 * not, because it is unique only in one store, and two stores can have a run in one repository.
+	 * Says what is of this run until it has its worktree: the claim of the folder, the branch by its reflog, and the
+	 * worktree by the reason of its lock. The key of a run does not, because it is unique only in one store, and two
+	 * stores can have a run in one repository.
 	 */
 	owner: string;
 	/** Whether the worktree was made whole. */
@@ -113,39 +114,99 @@ function claim(repository: string, path: string): Pick<Worktree, "repository" | 
 }
 
 /**
- * Makes the worktree, locked with the owner of the run as the reason, which Git writes before anything else of it. A
- * worktree with that lock is one that a kill cut off, and is made again. Any other folder at the path is not this run's.
+ * Makes the worktree, locked with the owner of the run as the reason. What a kill left of it is made again. On a
+ * failure nothing of it stays, and what is of another run is not touched.
  */
-export async function ensureWorktree({ repository, path, branch, start, makes, owner }: Worktree): Promise<void> {
-	if (await isHeld(repository, path, owner)) await git(repository, "worktree", "remove", "-f", "-f", path);
-	const exists = await hasBranch(repository, branch);
+export async function ensureWorktree(worktree: Worktree): Promise<void> {
+	const { path, owner } = worktree;
+	const claimed = `${path}.claim`;
 
-	if (makes && exists && (await commitOf(repository, `refs/heads/${branch}`)) !== start)
-		throw new Error(`branch ${branch} exists`);
 	await mkdir(dirname(path), { recursive: true });
-
-	// Of two runs, one makes the folder. Git takes it while it is empty.
-	await mkdir(path).catch((error: NodeJS.ErrnoException) => {
-		throw error.code === "EEXIST" ? taken(path) : error;
-	});
+	const resumed = await claimFolder(claimed, owner);
 
 	try {
-		const add = ["worktree", "add", "--lock", "--reason", owner];
+		// The Git of a host that was killed can still run and make the worktree in between. Its next try is alone.
+		for (let tries = resumed ? 2 : 1; ; tries--) {
+			try {
+				await discardWorktree(worktree);
 
-		await git(repository, ...add, ...(exists ? [path, branch] : ["-b", branch, path, start]));
-	} catch (error) {
-		await rm(path, { recursive: true, force: true });
-		throw error;
+				return await addWorktree(worktree);
+			} catch (error) {
+				await discardWorktree(worktree);
+
+				if (tries === 1) throw error;
+			}
+		}
+	} finally {
+		await rm(claimed, { force: true });
 	}
 }
 
-/** Takes the lock off the worktree, so a person can remove it as any other. */
-export async function unlockWorktree({ repository, path, owner }: Worktree): Promise<void> {
-	if (await isHeld(repository, path, owner)) await git(repository, "worktree", "unlock", path);
+/**
+ * Claims the folder for the time that Git makes it, and says whether the run had the claim before a kill. Git looks at
+ * the folder first and writes the owner later, so without a claim two runs can both pass. A symlink because it is made
+ * together with its content, so a kill leaves no claim without an owner.
+ */
+async function claimFolder(claimed: string, owner: string): Promise<boolean> {
+	try {
+		await symlink(owner, claimed);
+
+		return false;
+	} catch (error) {
+		if ((await readlink(claimed).catch(() => undefined)) === owner) return true;
+
+		throw (error as NodeJS.ErrnoException).code === "EEXIST" ? taken(claimed) : error;
+	}
 }
 
-async function isHeld(repository: string, path: string, owner: string): Promise<boolean> {
-	return (await worktreesOf(repository)).some((entry) => entry.path === path && entry.lock === owner);
+async function addWorktree({ repository, path, branch, start, makes, owner }: Worktree): Promise<void> {
+	if (existsSync(join(path, ".git"))) throw taken(path);
+
+	if (makes) {
+		if (await hasBranch(repository, branch)) throw new Error(`branch ${branch} exists`);
+		// The empty old value makes Git refuse a branch that another run makes at the same time.
+		await git(repository, "update-ref", "--create-reflog", "-m", createdBy(owner), `refs/heads/${branch}`, start, "");
+	}
+
+	await git(repository, "worktree", "add", "--lock", "--reason", owner, path, branch);
+}
+
+/** Removes the worktree that has the lock of the run, and the branch that the run made when it did not move since. */
+async function discardWorktree(worktree: Worktree): Promise<void> {
+	const { repository, path, branch, start, makes, owner } = worktree;
+
+	if (await isHeld(worktree)) await git(repository, "worktree", "remove", "-f", "-f", path);
+
+	if (!makes || !(await hasBranch(repository, branch))) return;
+	const last = await git(
+		repository,
+		"log",
+		"-g",
+		"-1",
+		"--no-show-signature",
+		"--format=%gs",
+		`refs/heads/${branch}`,
+		"--",
+	);
+
+	if (last === createdBy(owner)) await gitSucceeds(repository, "update-ref", "-d", `refs/heads/${branch}`, start);
+}
+
+function createdBy(owner: string): string {
+	return `branch: Created by run ${owner}`;
+}
+
+/** Takes the lock off the worktree, so a person can remove it as any other. */
+export async function unlockWorktree(worktree: Worktree): Promise<void> {
+	if (await isHeld(worktree)) await git(worktree.repository, "worktree", "unlock", worktree.path);
+}
+
+async function isHeld({ repository, path, owner }: Worktree): Promise<boolean> {
+	const folder = dirname(path);
+	// Git lists real paths. The worktree itself can be gone, so only its folder is resolved.
+	const real = join(await realpath(folder).catch(() => folder), basename(path));
+
+	return (await worktreesOf(repository)).some((entry) => entry.path === real && entry.lock === owner);
 }
 
 /**

@@ -1,10 +1,12 @@
-import { chmod, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readdir, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
-import { checkoutWorktree, ensureWorktree, newWorktree } from "../worktree.ts";
+import { checkoutWorktree, ensureWorktree, newWorktree, unlockWorktree } from "../worktree.ts";
 import { type BareHost, openBareHost } from "./bare-host.ts";
-import { git, onHost, repository, write } from "./support.ts";
+import { git, onHost, repository, until, write } from "./support.ts";
 
 const WAIT = 30_000;
 
@@ -72,6 +74,64 @@ describe("the worktree of a run", () => {
 		git(repo, "branch", worktree.branch);
 		await expect(ensureWorktree(worktree)).rejects.toThrow(worktree.branch);
 	});
+
+	it("gives the folder to one of the runs that make it at once, and leaves nothing of the others", async () => {
+		const branches = ["a", "b", "c", "d"];
+		const worktrees = await Promise.all(branches.map((branch) => newWorktree({ ...request(), branch })));
+		const made = await Promise.allSettled(worktrees.map(ensureWorktree));
+		const winners = branches.filter((_, index) => made[index]?.status === "fulfilled");
+
+		expect(winners).toHaveLength(1);
+		expect(git(repo, "branch", "--format=%(refname:short)").split("\n")).toEqual([...winners, "main"]);
+		expect(git(repo, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(2);
+		expect(git(join(folder, ".worktrees/repo/fix-1"), "status", "--porcelain")).toBe("");
+	});
+
+	it("does not start on the branch of another run, also at the same commit", async () => {
+		const [first, second] = [
+			await newWorktree({ ...request(), branch: "same" }),
+			await newWorktree({ ...request(), folder: "fix-2", branch: "same" }),
+		];
+
+		await ensureWorktree(first);
+		git(repo, "worktree", "remove", "-f", "-f", first.path);
+		await expect(ensureWorktree(second)).rejects.toThrow("branch same exists");
+		expect(git(repo, "rev-parse", "same")).toBe(start);
+		expect(existsSync(second.path)).toBe(false);
+	});
+
+	it("knows its own worktree when .worktrees is a symlink", async () => {
+		await mkdir(join(folder, "elsewhere"));
+		await symlink(join(folder, "elsewhere"), join(folder, ".worktrees"));
+		const worktree = await newWorktree(request());
+
+		await ensureWorktree(worktree);
+		await ensureWorktree(worktree);
+		await unlockWorktree(worktree);
+		expect(git(repo, "worktree", "list", "--porcelain")).not.toContain("locked");
+	});
+
+	it("leaves nothing of a worktree that Git registered and then failed to make", async () => {
+		const hook = join(repo, ".git/hooks/post-checkout");
+		const before = git(repo, "worktree", "list", "--porcelain");
+		const worktree = await newWorktree(request());
+
+		await write(hook, "#!/bin/sh\nexit 2\n");
+		await chmod(hook, 0o755);
+		await expect(ensureWorktree(worktree)).rejects.toThrow("git worktree failed");
+		expect(git(repo, "worktree", "list", "--porcelain")).toBe(before);
+		expect(git(repo, "branch", "--format=%(refname:short)")).toBe("main");
+		expect(await readdir(join(worktree.path, ".."))).toEqual([]);
+		git(repo, "branch", "other");
+		const other = await checkoutWorktree(repo, "fix-2", "other", start);
+
+		await expect(ensureWorktree(other)).rejects.toThrow("git worktree failed");
+		expect(git(repo, "worktree", "list", "--porcelain")).toBe(before);
+		expect(git(repo, "rev-parse", "other")).toBe(start);
+		await rm(hook);
+		await ensureWorktree(worktree);
+		expect(git(worktree.path, "branch", "--show-current")).toBe(worktree.branch);
+	});
 });
 
 describe("two hosts with one repository", () => {
@@ -108,6 +168,55 @@ describe("two hosts with one repository", () => {
 
 		expect(new Set(views.map(({ startedAt }) => startedAt)).size).toBe(1);
 		expect((await host.show("fix-1", WAIT)).run.state).toBe("completed");
+	});
+});
+
+describe("a kill before Git makes the worktree", () => {
+	let folder: string;
+	let host: BareHost;
+
+	beforeEach(async () => {
+		folder = await realpath(await mkdtemp(join(tmpdir(), "slow-git-")));
+		const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+
+		await write(
+			join(folder, "bin/git"),
+			`#!/bin/sh\nif [ "$1 $2" = "worktree add" ]; then touch "${folder}/adds"; sleep 1; fi\nexec "${real}" "$@"\n`,
+		);
+		await chmod(join(folder, "bin/git"), 0o755);
+		host = await openBareHost({ PATH: `${join(folder, "bin")}:${process.env.PATH}` });
+		await repository(host.cwd);
+	});
+	afterEach(async () => {
+		await host.close();
+		await rm(folder, { recursive: true, force: true });
+	});
+
+	it("does not stop the run, and keeps another store off its folder", async () => {
+		await host.start({ key: "fix-1", workflow: "test", script: WORK, cwd: host.cwd });
+		await until(host, "fix-1", () => existsSync(join(folder, "adds")));
+		await host.kill();
+		const other = async () =>
+			ensureWorktree(
+				await newWorktree({
+					workflow: "test",
+					folder: "fix-1",
+					runDir: join(folder, "run"),
+					cwd: host.cwd,
+					repo: undefined,
+					base: "main",
+					branch: "other",
+				}),
+			);
+
+		await expect(other()).rejects.toThrow("is not of this run");
+		await host.restart();
+		const { run } = await host.show("fix-1", WAIT);
+
+		expect(run).toMatchObject({ state: "completed", result: { change: { branch: "feat/add-more" } } });
+		expect(git(run.cwd, "status", "--porcelain")).toBe("");
+		expect(git(host.cwd, "branch", "--format=%(refname:short)")).toBe("feat/add-more\nmain");
+		expect(await readdir(join(run.cwd, ".."))).toEqual(["fix-1"]);
 	});
 });
 
