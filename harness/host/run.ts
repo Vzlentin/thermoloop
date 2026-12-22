@@ -19,7 +19,6 @@ import { statePaths } from "../protocol/paths.ts";
 import { errorMessage, HOST_CLOSING, type Reply, STORE_LOCK_WAIT_MS } from "../protocol/requests.ts";
 import { savedTrust } from "../protocol/trust.ts";
 import type { Send } from "../tool.ts";
-import { addAsks, asksChange, dropAsk, readAsks } from "./asks.ts";
 import { BASH_TIMEOUT_SECONDS, bashTimeoutExtension } from "./bash-timeout.ts";
 import { deliveryTarget, EntryDelivery, queueDelivery } from "./deliveries.ts";
 import { type Base, handleRequest } from "./dispatch.ts";
@@ -123,7 +122,6 @@ export async function runHost(options: {
 		durable,
 		children: library,
 		place,
-		asks: { read: readAsks, add: addAsks, drop: dropAsk, changed: asksChange },
 		stateDir,
 		cwd: hostCwd,
 		settings,

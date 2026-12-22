@@ -1,5 +1,5 @@
 /**
- * The answers of children, and the answers to asks, that the host pushes to a caller that is not a
+ * The answers of children, and the deliveries, that the host pushes to a caller that is not a
  * conversation of the host, such as a Pi session, and what the session says of itself in its requests. This module
  * has no runtime import of Pi, chord or pi-durable, so the Pi extension can load it.
  */

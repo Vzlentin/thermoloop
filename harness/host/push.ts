@@ -1,5 +1,5 @@
 /**
- * The push of the answers of children to their callers, of the answers to asks to their askers, and of the
+ * The push of the answers of children to their callers, and of the
  * deliveries of the entries to their conversations: a caller in the host gets them as one input after its own turn
  * ends, admitted in the commit that settles them, and another caller as the reply to its open `answers` request.
  */
@@ -34,13 +34,6 @@ import {
 	unreadNotify,
 } from "./records.ts";
 import { childOf, library, type TargetHost, turnEnded, turnRunning, turnRunningIn } from "./targets.ts";
-import {
-	readUserAnswers,
-	removeUserAnswer,
-	USER_ANSWERS_KIND,
-	type UserAnswer,
-	waitsUserAnswer,
-} from "./user-answers.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -70,11 +63,11 @@ type Listener = {
 };
 
 /**
- * One delivery that a sweep pushes to a caller: the answers of a child, a queued answer of the user, or a delivery of
- * an entry. `key` is the handle of the child, the request ID of the user answer, or the key of the entry delivery and
+ * One delivery that a sweep pushes to a caller: the answers of a child, or a delivery of an entry.
+ * `key` is the handle of the child, or the key of the entry delivery and
  * its conversation. Its part of the input has the text `content` and the request ID `requestId`. `stays(tx)` says
  * whether the delivery is still as the sweep took it, and reads documents only. `settle(tx)` marks the answers of the
- * child read, or removes the user answer or the entry delivery from its queue.
+ * child read, or removes the entry delivery from its queue.
  */
 type InputPush = {
 	readonly key: string;
@@ -125,9 +118,8 @@ const MAX_RETRY_MS = 60_000;
  * child of its own holds it. A sweep runs at the start, after each commit that can end a turn or change a record, at
  * the end of each `wait` and `send`, and when an `answers` request opens or its reply is acked or not. Calls for a
  * sweep while one runs give one more sweep. After a push of a child fails, the sweeps skip that child for a time that
- * doubles with each failure, and a timer sweeps again when it ends. The answers of the user go to their askers in the
- * same sweeps, after the answers of the children of the same caller, oldest first, with the same waits, and the
- * deliveries of the entries go after them, oldest first, as input only. A caller in the host gets nothing while its own
+ * doubles with each failure, and a timer sweeps again when it ends. The deliveries of the entries go in the
+ * same sweeps, after the answers of the children of the same caller, oldest first, with the same waits. A caller in the host gets nothing while its own
  * turn runs: its answers stay unread, so a `wait` gives them, and the sweep at the end of the turn sends them as a new
  * turn. It gets the deliveries of a sweep as one input, which one commit admits and settles, after a second look: no
  * turn of the caller runs, and each delivery is still as the sweep took it. A caller that works, as its last `busy`
@@ -399,20 +391,15 @@ export class Push {
 	}
 
 	/**
-	 * Pushes the answers of the children that are done, oldest child first, then the user answers, oldest first, then
+	 * Pushes the answers of the children that are done, oldest child first, then
 	 * the deliveries of the entries, oldest first, for each caller with a destination.
 	 */
 	async #sweep(now: number): Promise<void> {
 		const state = await this.#host.harness.snapshot(ChildRecords, context);
 		const entries: Entry[] = recordsByAge(state);
-		const queued = await readUserAnswers(this.#host.harness, context);
 		const delivered = await this.#expire(await readDeliveries(this.#host.harness, context), now);
 
-		const keys = new Set([
-			...Object.keys(state?.children ?? {}),
-			...queued.map(({ id }) => userAnswerRequest(id)),
-			...delivered.map(entryDeliveryKey),
-		]);
+		const keys = new Set([...Object.keys(state?.children ?? {}), ...delivered.map(entryDeliveryKey)]);
 
 		for (const key of this.#failures.keys()) {
 			if (!keys.has(key)) this.#failures.delete(key);
@@ -431,15 +418,6 @@ export class Push {
 				done.set(record.caller, [...(done.get(record.caller) ?? []), entry]);
 		}
 
-		const asked = new Map<string, UserAnswer[]>();
-
-		for (const answer of queued) {
-			const key = userAnswerRequest(answer.id);
-
-			if (this.#waits(key, answer.asker, blocked, now) || this.#unacked.has(key)) continue;
-			asked.set(answer.asker, [...(asked.get(answer.asker) ?? []), answer]);
-		}
-
 		const fromEntries = new Map<string, QueuedDelivery[]>();
 
 		for (const delivery of delivered) {
@@ -449,23 +427,15 @@ export class Push {
 			fromEntries.set(delivery.to, [...(fromEntries.get(delivery.to) ?? []), delivery]);
 		}
 
-		for (const caller of new Set([...done.keys(), ...asked.keys(), ...fromEntries.keys()])) {
+		for (const caller of new Set([...done.keys(), ...fromEntries.keys()])) {
 			const children = done.get(caller) ?? [];
-			const answers = asked.get(caller) ?? [];
 			const others = fromEntries.get(caller) ?? [];
 			let destination: Destination | undefined;
 
 			try {
 				destination = await this.#destination(caller, entries);
 			} catch (cause) {
-				this.#fail(
-					[
-						...children.map(([handle]) => handle),
-						...answers.map(({ id }) => userAnswerRequest(id)),
-						...others.map(entryDeliveryKey),
-					],
-					cause,
-				);
+				this.#fail([...children.map(([handle]) => handle), ...others.map(entryDeliveryKey)], cause);
 
 				continue;
 			}
@@ -482,8 +452,8 @@ export class Push {
 
 			const reply = destination.kind === "reply";
 			const handles = children.map(([handle]) => handle);
-			const { pending, stopped } = await this.#pending(handles, answers, reply);
-			// The entry deliveries go after the children and the user answers, and wait when one of them stopped.
+			const { pending, stopped } = await this.#pending(handles, reply);
+			// The entry deliveries go after the children, and wait when one of them stopped.
 			const pushes = stopped ? pending : [...pending, ...others.map(entryPending)];
 
 			if (pushes.length === 0) continue;
@@ -542,15 +512,11 @@ export class Push {
 	}
 
 	/**
-	 * The deliveries of the children `handles`, oldest child first, then of the user answers `answers`. It stops at the
+	 * The deliveries of the children `handles`, oldest child first. It stops at the
 	 * first child whose answers cannot be taken, and then gives `stopped`, so the later deliveries of the caller keep
 	 * their order. Only a `reply` takes the answers of an ended child.
 	 */
-	async #pending(
-		handles: readonly string[],
-		answers: readonly UserAnswer[],
-		reply: boolean,
-	): Promise<{ pending: Pending[]; stopped: boolean }> {
+	async #pending(handles: readonly string[], reply: boolean): Promise<{ pending: Pending[]; stopped: boolean }> {
 		const pending: Pending[] = [];
 
 		for (const handle of handles) {
@@ -566,19 +532,6 @@ export class Push {
 
 			if (one === undefined) this.#failures.delete(handle);
 			else pending.push(one);
-		}
-
-		for (const { id, delivery } of answers) {
-			const requestId = userAnswerRequest(id);
-
-			pending.push({
-				key: requestId,
-				content: deliveryText(delivery),
-				delivery,
-				requestId,
-				stays: (tx) => waitsUserAnswer(tx, id),
-				settle: (tx) => removeUserAnswer(tx, id),
-			});
 		}
 
 		return { pending, stopped: false };
@@ -800,14 +753,6 @@ async function stayingIn<T extends Pick<InputPush, "stays">>(tx: Tx, all: readon
 }
 
 /**
- * The request ID of the input of the user answer `id`. A repeated push has the same one, which the conversation takes
- * once.
- */
-function userAnswerRequest(id: number): string {
-	return `user-answer:${id}`;
-}
-
-/**
  * The push of the entry delivery `other`, which leaves its queue once it is sent and keeps its key as sent, also when
  * it goes in a `reply`.
  */
@@ -831,12 +776,12 @@ function entryDeliveryKey(delivery: Pick<QueuedDelivery, "key" | "to">): string 
 
 /**
  * Whether `change` can end a turn or change a record: a live document without a run or retired, the `ChildRecords`
- * document, the queue of the user answers, or the queue of the entry deliveries.
+ * document, or the queue of the entry deliveries.
  */
 function endsTurn(change: CommitChange): boolean {
 	if (change.type !== "document") return false;
 
-	if ([ChildRecords.definition.kind, USER_ANSWERS_KIND, DELIVERIES_KIND].includes(change.record.kind)) return true;
+	if ([ChildRecords.definition.kind, DELIVERIES_KIND].includes(change.record.kind)) return true;
 
 	return turnEnded(change);
 }

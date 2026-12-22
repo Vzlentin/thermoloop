@@ -2,7 +2,6 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { ConversationView, TaskId, TaskOutcome, TaskState } from "@earendil-works/pi-durable";
 import { type Static, Type } from "typebox";
-import { AnswerInputs, type Ask, AskInput, type AskList, LocalId } from "./asks.ts";
 import { withTarget } from "./target.ts";
 import type { ViewChange } from "./view-change.ts";
 
@@ -151,8 +150,8 @@ export const RequestLine = Type.Union([
 	Type.Object({ type: Type.Literal("status"), handle: Type.String() }),
 	Type.Object({ type: Type.Literal("list"), caller: Type.String() }),
 	/**
-	 * Waits until the host has answers of the children of `caller`, or answers to its asks, to push, and replies with
-	 * them. The answers of the children then become read, and the answers to asks leave the queue. A newer request of
+	 * Waits until the host has answers of the children of `caller`, or deliveries to it, to push, and replies
+	 * with them. The answers of the children then become read, and the deliveries leave the queue. A newer request of
 	 * the same caller replaces this one, which then gets no reply. It needs a connection. The `session` of the newest
 	 * request wins.
 	 */
@@ -224,35 +223,12 @@ export const RequestLine = Type.Union([
 	Type.Object({ type: Type.Literal("wait-task"), key: Type.String() }),
 	/** Aborts the task and the work that it owns. */
 	Type.Object({ type: Type.Literal("abort-task"), key: Type.String() }),
-	/** Writes a round of asks, with the caller as their asker, and replies with them. */
-	Type.Object({
-		type: Type.Literal("ask"),
-		action: Type.Literal("round"),
-		caller: Type.String(),
-		asks: Type.Array(AskInput, { minItems: 1 }),
-	}),
-	/** Writes the answers of asks in one write, and replies with the answered asks. */
-	Type.Object({
-		type: Type.Literal("ask"),
-		action: Type.Literal("answer"),
-		caller: Type.String(),
-		answers: AnswerInputs,
-	}),
-	/** Drops the open ask `id`, and replies with it. */
-	Type.Object({ type: Type.Literal("ask"), action: Type.Literal("drop"), caller: Type.String(), id: LocalId }),
-	/** Replies with the ask `id`, in any state. */
-	Type.Object({ type: Type.Literal("ask"), action: Type.Literal("read"), id: LocalId }),
-	/** Replies with the open asks, in ID order. */
-	Type.Object({ type: Type.Literal("ask"), action: Type.Literal("list") }),
 ]);
 
 export type Request = Static<typeof RequestLine>;
 
 /** A request line of a type that an entry serves: its type, and its other fields as JSON. */
 export type EntryRequestLine = Readonly<Record<string, JsonValue>> & { readonly type: string };
-
-/** An `ask` request. */
-export type AskRequest = Extract<Request, { type: "ask" }>;
 
 /** The reply to an input to a conversation: the verb of what the input did, and the child of the conversation. */
 type InputReply = { readonly verb: string; readonly child: ChildInfo };
@@ -280,8 +256,6 @@ export type Replies = {
 	readonly task: TaskInfo;
 	readonly "wait-task": TaskInfo;
 	readonly "abort-task": TaskInfo;
-	/** The ask of `drop` and `read`, or the asks of `round`, `answer` and `list`. */
-	readonly ask: Ask | AskList;
 };
 
 /**
@@ -290,12 +264,9 @@ export type Replies = {
  */
 export type WatchLine = { readonly change: ViewChange; readonly child: ChildInfo };
 
-/** The answer to the ask `ask`, as the host pushes it to the asker: the line and the words of the ask. */
-export type AskDelivery = { readonly source: "ask"; readonly ask: number; readonly text: string };
-
 /**
- * What the host pushes to a caller: the answers of a child, as `wait` gives them, or its error when `failed`, the
- * answer to an ask of the caller, or the text of a delivery of an entry, with its key.
+ * What the host pushes to a caller: the answers of a child, as `wait` gives them, or its error when `failed`,
+ * or the text of a delivery of an entry, with its key.
  */
 export type Delivery =
 	| {
@@ -305,7 +276,6 @@ export type Delivery =
 			readonly text: string;
 			readonly failed: boolean;
 	  }
-	| AskDelivery
 	| { readonly source: "entry"; readonly key: string; readonly text: string };
 
 /** One reply line. */

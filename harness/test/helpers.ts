@@ -32,12 +32,10 @@ import {
 	type SettledSubmissionRecord,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { Value } from "typebox/value";
 import { expect, vi } from "vite-plus/test";
 import { AnswerListener, type AnswersOptions } from "../client/answers.ts";
 import { type Client, connect, request } from "../client/client.ts";
 import { type Host, runHost } from "../host/run.ts";
-import { type Ask, AskList } from "../protocol/asks.ts";
 import { MAIN_HOST, hostDir } from "../protocol/hosts.ts";
 import type { ChildInfo, Delivery, Replies, Request, WatchLine } from "../protocol/requests.ts";
 import type { Target } from "../protocol/target.ts";
@@ -615,16 +613,6 @@ export async function send<T extends Request["type"]>(
 	if (reply === undefined) throw new Error("no host");
 
 	return reply;
-}
-
-/** Writes one ask with the title `title` as the caller `caller`, and gives it. */
-export async function askOne(caller: string, title: string): Promise<Ask> {
-	const reply = await send({ type: "ask", action: "round", caller, asks: [{ title }] });
-	const [ask] = Value.Parse(AskList, reply).asks;
-
-	if (ask === undefined) throw new Error("no ask");
-
-	return ask;
 }
 
 /** The state of the child `handle` of the main host, or nothing when no host runs. */

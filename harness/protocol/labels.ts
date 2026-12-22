@@ -5,8 +5,6 @@ export function deliveryText(delivery: Delivery): string {
 	switch (delivery.source) {
 		case "child":
 			return `subagent ${runDisplayName(delivery)} ${delivery.failed ? "failed" : "finished"}\n\n${delivery.text}`;
-		case "ask":
-			return `the user answered ask ${delivery.ask}\n\n${delivery.text}`;
 		case "entry":
 			return delivery.text;
 	}

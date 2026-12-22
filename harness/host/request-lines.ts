@@ -8,37 +8,30 @@ import { Pointer, Value } from "typebox/value";
 import { type Request, RequestLine } from "../protocol/requests.ts";
 import { EntryLine, type EntryRequest } from "./entries.ts";
 
-const passive = () => true;
-const active = () => false;
-
-/** Whether a request with an action is a `list` or a `read`, which a widget can poll, and not a change. */
-const listOrRead = (request: { readonly action: string }) => request.action === "list" || request.action === "read";
-
 /**
  * Whether a request of each core type does not count as activity for the idle exit. Its keys are the request types that
  * the host owns.
  */
-const CORE_PASSIVE = {
-	hello: passive,
-	list: passive,
-	status: passive,
-	answers: passive,
-	busy: passive,
-	ask: listOrRead,
-	spawn: active,
-	send: active,
-	input: active,
-	wait: active,
-	abort: active,
-	query: active,
-	watch: active,
-	start: active,
-	task: active,
-	"wait-task": active,
-	"abort-task": active,
-	rename: active,
-	stop: active,
-} satisfies { readonly [T in Request["type"]]: (request: Extract<Request, { type: T }>) => boolean };
+const CORE_PASSIVE: Readonly<Record<Request["type"], boolean>> = {
+	hello: true,
+	list: true,
+	status: true,
+	answers: true,
+	busy: true,
+	spawn: false,
+	send: false,
+	input: false,
+	wait: false,
+	abort: false,
+	query: false,
+	watch: false,
+	start: false,
+	task: false,
+	"wait-task": false,
+	"abort-task": false,
+	rename: false,
+	stop: false,
+};
 
 /** The request types that the host owns. */
 export const CORE_TYPES: ReadonlySet<string> = new Set(Object.keys(CORE_PASSIVE));
@@ -49,15 +42,11 @@ export type Line =
 	| { readonly kind: "entry"; readonly request: EntryLine; readonly served: EntryRequest };
 
 /**
- * Whether `line` does not count as activity for the idle exit: by the rule of its core type, or by the `passive` rule
+ * Whether `line` does not count as activity for the idle exit: by its core type, or by the `passive` rule
  * of the entry that serves it.
  */
 export function isPassive(line: Line): boolean {
-	if (line.kind === "entry") return line.served.passive(line.request);
-	// SAFETY: the rule of the type of the request takes that request.
-	const rule = CORE_PASSIVE[line.request.type] as (request: Request) => boolean;
-
-	return rule(line.request);
+	return line.kind === "entry" ? line.served.passive(line.request) : CORE_PASSIVE[line.request.type];
 }
 
 /**

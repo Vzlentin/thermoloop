@@ -13,9 +13,7 @@ import {
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { createAnswers } from "../children/respond.ts";
-import { addAsks, Asks } from "../host/asks.ts";
 import { ChildRecords } from "../host/records.ts";
-import { queueAnswers, readUserAnswers, USER_ANSWERS_KIND } from "../host/user-answers.ts";
 import { boundedReplay } from "../protocol/checkpoint.ts";
 import { models, root, setUp, tearDown } from "./helpers.ts";
 
@@ -46,9 +44,7 @@ function addresses(conversationId: ConversationId) {
 	const session = { kind: "session" } as const;
 
 	return {
-		asks: { kind: Asks.definition.kind, scope: session },
 		childRecords: { kind: ChildRecords.definition.kind, scope: session },
-		userAnswers: { kind: USER_ANSWERS_KIND, scope: session },
 		answerSchema: { kind: AnswerSchema.definition.kind, scope: { kind: "conversation", conversationId } },
 	} satisfies Record<string, DocumentAddress>;
 }
@@ -56,9 +52,7 @@ function addresses(conversationId: ConversationId) {
 /** Writes each document of `addresses` once, in one commit. */
 async function writeRound(harness: Harness, conversationId: ConversationId, round: number): Promise<void> {
 	await harness.commit(async (tx) => {
-		await addAsks(tx, [{ title: `ask ${round}` }], "cli");
 		(await tx.doc(ChildRecords)).requests[`r${round}`] = "h";
-		await queueAnswers(tx, [{ asker: "cli", delivery: { source: "ask", ask: round, text: "x" } }]);
 		await answers.prepare(tx, conversationId, `r${round}`);
 	}, context);
 }
@@ -85,7 +79,6 @@ function each(found: Record<string, DocumentAddress>, value: number): Record<str
 /** The number of items of each list document in `tx`. */
 async function lengths(tx: Tx): Promise<Record<string, number>> {
 	return {
-		asks: (await tx.doc(Asks)).asks.length,
 		childRecords: Object.keys((await tx.doc(ChildRecords)).requests).length,
 	};
 }
@@ -117,14 +110,10 @@ describe("the checkpoint rule of the documents of the harness store", () => {
 
 		try {
 			expect(await reopened.commit((tx) => lengths(tx), context)).toEqual({
-				asks: ROUNDS,
 				childRecords: ROUNDS,
 			});
 			expect(await reopened.commit(async (tx) => (await tx.doc(AnswerSchema, conversationId)).requestId, context)).toBe(
 				`r${ROUNDS}`,
-			);
-			expect((await readUserAnswers(reopened, context)).map((answer) => answer.id)).toEqual(
-				Array.from({ length: ROUNDS }, (_, index) => index + 1),
 			);
 		} finally {
 			await reopened.close(context);

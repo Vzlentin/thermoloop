@@ -19,6 +19,7 @@ import { Value } from "typebox/value";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { createChildren } from "../children/library.ts";
 import { connect, request } from "../client/client.ts";
+import { queueDelivery } from "../host/deliveries.ts";
 import { Push } from "../host/push.ts";
 import { ChildRecords } from "../host/records.ts";
 import type { Host } from "../host/run.ts";
@@ -1090,7 +1091,7 @@ describe("subagent", () => {
 		}
 	});
 
-	it("holds the answers of the user to a caller while the push of its child waits after a failure", async () => {
+	it("holds a delivery to a caller while the push of its child waits after a failure", async () => {
 		const store = await restartWithStore();
 		const parent = handleOf(await cli(["spawn", "--prompt", "Held parent"]));
 		await cli(["wait", parent]);
@@ -1117,7 +1118,7 @@ describe("subagent", () => {
 
 					if (content.includes("Held child")) pushed.push("child");
 
-					if (content.includes("the user answered ask")) pushed.push("user");
+					if (content.includes("Held delivery")) pushed.push("delivery");
 
 					return admit(...admitted);
 				});
@@ -1143,21 +1144,13 @@ describe("subagent", () => {
 				prompt: "Held child",
 			});
 
-			// The answer comes while the push of the child waits 1 s after its failure.
+			// The delivery comes while the push of the child waits 1 s after its failure.
 			await until(() => refused);
 
-			const written = await client.request({
-				type: "ask",
-				action: "round",
-				caller: String(id),
-				asks: [{ title: "Held ask" }],
-			});
-
-			if (!("asks" in written)) throw new Error("no asks");
-			const answers = written.asks.map((ask) => ({ id: ask.id, answer: "own", label: "Yes" }));
-			await client.request({ type: "ask", action: "answer", caller: "user", answers });
+			const delivery = { key: "held", to: String(id), text: "Held delivery" };
+			await store.commit((tx) => queueDelivery(tx, id, delivery), BACKGROUND_CONTEXT);
 			await until(() => pushed.length === 2);
-			expect(pushed).toEqual(["child", "user"]);
+			expect(pushed).toEqual(["child", "delivery"]);
 		} finally {
 			client?.close();
 			lookups.mockRestore();

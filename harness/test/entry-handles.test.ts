@@ -1,17 +1,26 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { CommitChange, Harness, Tx } from "@earendil-works/pi-durable";
-import { Value } from "typebox/value";
+import type { Harness, Tx } from "@earendil-works/pi-durable";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { connect } from "../client/client.ts";
 import type { EntryHandles } from "../host/entries.ts";
 import type { Host } from "../host/run.ts";
-import { type Ask, AskList } from "../protocol/asks.ts";
 import { setEntry } from "../protocol/entries.ts";
 import { statePaths } from "../protocol/paths.ts";
 import type { Delivery } from "../protocol/requests.ts";
-import { called, listenAnswers, root, send, setUp, spawnWithId, startHost, tearDown, until } from "./helpers.ts";
+import {
+	called,
+	listenAnswers,
+	root,
+	send,
+	setUp,
+	spawnWithId,
+	startHost,
+	tearDown,
+	until,
+	untilState,
+} from "./helpers.ts";
 
 /** What the entry of the tests shares with them, through `globalThis`, since it runs in this process. */
 type Shared = { handles?: EntryHandles; harness?: Harness };
@@ -82,66 +91,11 @@ function deliver(key: string, to: string, text: string, fail = false): Promise<b
 	});
 }
 
-/** The ask `id`, as the `read` of the asks handle gives it. */
-async function readAsk(id: number): Promise<Ask | undefined> {
-	const { asks } = await handles().asks.read(store(), BACKGROUND_CONTEXT);
-
-	return asks.find((found) => found.id === id);
-}
-
 describe("the handles of an entry", () => {
 	it("have the state directory, the directory and the settings of the host", () => {
 		const { stateDir, cwd, settings } = handles();
 		expect({ stateDir, cwd }).toEqual({ stateDir: statePaths("main").dir, cwd: join(root, "home") });
 		expect(settings.getGlobalSettings()).toMatchObject({ retry: { enabled: false } });
-	});
-});
-
-describe("the asks of an entry", () => {
-	it("add asks that the ask requests give, and get their answers", async () => {
-		const { asks } = handles();
-		const changes: CommitChange[] = [];
-
-		const observation = store().observeCommits({
-			advance: (publication) => {
-				changes.push(...publication.changes);
-			},
-			end: () => {},
-		});
-
-		const options = [
-			{ key: "a", label: "Now" },
-			{ key: "b", label: "Later" },
-		];
-
-		const [added] = await commit((tx) =>
-			asks.add(tx, [{ title: "Ship it?", view: "The **change**.", options }], "run:1"),
-		);
-
-		if (added === undefined) throw new Error("no ask");
-		const { id } = added;
-		expect(added).toMatchObject({ title: "Ship it?", view: "The **change**.", options, state: "open", asker: "run:1" });
-		await until(() => changes.some((change) => asks.changed(change)));
-		expect(Value.Parse(AskList, await send({ type: "ask", action: "list" })).asks).toContainEqual(added);
-		changes.length = 0;
-
-		await send({ type: "ask", action: "answer", caller: "cli", answers: [{ id, answer: "b" }] });
-		await until(() => changes.some((change) => asks.changed(change)));
-		observation.detach();
-		expect(await readAsk(id)).toMatchObject({ state: "answered", answer: "b", asker: "run:1", by: "cli" });
-	});
-
-	it("drop an open ask once", async () => {
-		const { asks } = handles();
-		const [added] = await commit((tx) => asks.add(tx, [{ title: "Drop me" }], "run:1"));
-
-		if (added === undefined) throw new Error("no ask");
-		const { id } = added;
-		await commit((tx) => asks.drop(tx, id, "run:1"));
-		expect(await readAsk(id)).toMatchObject({ state: "dropped", by: "run:1" });
-		await expect(commit((tx) => asks.drop(tx, id, "run:1"))).rejects.toThrow(
-			`Ask ${id} is dropped: only an open ask drops`,
-		);
 	});
 });
 
@@ -199,6 +153,15 @@ describe("the deliveries of an entry", () => {
 		await deliver("after", to, "After the child");
 		await until(() => called("After the child") === 1);
 		expect(called("Delivered to the child")).toBe(1);
+	});
+
+	it("resume a child that was stopped", async () => {
+		const { handle, id: to } = await spawnWithId("pi-deliver-stopped");
+		await send({ type: "stop", caller: "pi-deliver-stopped", handle });
+		await untilState(handle, "ended");
+		await deliver("stopped", to, "Delivered after the stop");
+		await until(() => called("Delivered after the stop") === 1);
+		expect((await send({ type: "status", handle })).state).not.toBe("ended");
 	});
 
 	it("go once for each key to a Pi session, in the reply of its answers request, also after a restart", async () => {

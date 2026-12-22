@@ -7,16 +7,14 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve as resolvePath, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { DefaultPackageManager, type EventBus, type SettingsManager } from "@earendil-works/pi-coding-agent";
-import type { AnyTask, CommitChange, DocumentReader, Extension, Harness, Tx } from "@earendil-works/pi-durable";
+import type { AnyTask, Extension, Harness, Tx } from "@earendil-works/pi-durable";
 import type * as Durable from "@earendil-works/pi-durable";
 import { type Static, type TSchema, Type } from "typebox";
 import type { TLocalizedValidationError } from "typebox/error";
 import { Value } from "typebox/value";
 import type { Children, Place } from "../children/library.ts";
-import type { Ask, AskInput, AskList } from "../protocol/asks.ts";
 import { readEntries } from "../protocol/entries.ts";
 import { type ConfiguredOptions, readEntryOptions } from "../protocol/entry-options.ts";
 import { Json } from "../protocol/requests.ts";
@@ -95,18 +93,6 @@ export type LoadedEntries = {
 	close(): Promise<void>;
 };
 
-/** The asks of the store. The writes take the `Tx` of a commit of the entry, so they go in one commit with its writes. */
-export type EntryAsks = {
-	/** Every ask, in ID order. */
-	readonly read: (reader: Pick<DocumentReader, "snapshot">, context: Context) => Promise<AskList>;
-	/** Adds an open ask for each of `inputs`, asked now by the caller `by`, each with the next ID, and gives them. */
-	readonly add: (tx: Tx, inputs: readonly AskInput[], by: string) => Promise<Ask[]>;
-	/** Drops the open ask `id` for the caller `by`, and gives it. An ask that is not open fails. */
-	readonly drop: (tx: Tx, id: number, by: string) => Promise<Ask>;
-	/** Whether `change`, a change of a commit, can change an ask. */
-	readonly changed: (change: CommitChange) => boolean;
-};
-
 /** The handles of the host that the default export of each entry gets, the same object for each. */
 export type EntryHandles = {
 	/** The pi-durable module of the host: a second copy would not share its definitions. */
@@ -115,7 +101,6 @@ export type EntryHandles = {
 	readonly children: Children;
 	/** The store, the models and the tools of the host. Its store throws until the host is open. */
 	readonly place: Place;
-	readonly asks: EntryAsks;
 	/** The state directory of the host. */
 	readonly stateDir: string;
 	/** The working directory of the host. */

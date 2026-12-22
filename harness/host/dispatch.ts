@@ -11,7 +11,6 @@ import { type ModelChoice, subagentModel } from "../children/model.ts";
 import { CLI_CALLER } from "../protocol/env.ts";
 import { type ChildInfo, type Request, PROTOCOL_VERSION, type Replies, ThinkingLevel } from "../protocol/requests.ts";
 import { parseHandle, parseTarget, type Target } from "../protocol/target.ts";
-import { serveAsk } from "./asks.ts";
 import { queueSend, sendDeliveryKey } from "./deliveries.ts";
 import type { Connection, Push } from "./push.ts";
 import { queryConversation } from "./query.ts";
@@ -121,8 +120,6 @@ export async function handleRequest(request: Request, handler: Handler): Promise
 			return waitTask(handler, request.key);
 		case "abort-task":
 			return abortTask(handler.harness, request.key);
-		case "ask":
-			return serveAsk(request, handler.harness, context);
 		case "list":
 			return list(request, handler);
 		case "rename":

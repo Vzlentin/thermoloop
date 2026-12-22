@@ -4,7 +4,6 @@ The host of agents on a machine with Pi. One background process per project fold
 
 - A **child** is an agent with a context of its own. A Pi session, a terminal or another child spawns it.
 - A **task** is work of an entry, which a client starts by key. The same key gives the same task.
-- An **ask** is a question to the user. Its answer goes to its asker.
 - An **entry** is a module of another package that adds itself to the host.
 
 ## Commands
@@ -39,7 +38,7 @@ A child sees its folder as a Pi session there does: `AGENTS.md`, skills, trust a
 | `~/.config/pi-agents/hosts.json`                 | The hosts: name to folder                                                               |
 | `~/.config/pi-agents/entries.json`               | The entries: name to module                                                             |
 | `~/.config/pi-agents/entry-options.json`         | The options of an entry, by its name or the name of its package                         |
-| `~/.local/state/pi-agents/<host>/durable.sqlite` | The store: children, tasks, asks                                                        |
+| `~/.local/state/pi-agents/<host>/durable.sqlite` | The store: children, tasks                                                              |
 | `~/.local/state/pi-agents/<host>/host.sock`      | The socket: one JSON request per line, one JSON reply per line (`protocol/requests.ts`) |
 | `~/.local/state/pi-agents/<host>/host.log`       | The warnings                                                                            |
 
@@ -76,6 +75,6 @@ Name it in one of two ways:
 | `busy()`            | Work of its own that keeps the host running                                                                                      |
 | `close()`           | A step before the store closes                                                                                                   |
 
-`EntryHandles` in `host/entries.ts` says what each handle does: `durable`, `children`, `place`, `asks`, `stateDir`, `cwd`, `settings`, `events`, `deliver` and `warn`.
+`EntryHandles` in `host/entries.ts` says what each handle does: `durable`, `children`, `place`, `stateDir`, `cwd`, `settings`, `events`, `deliver` and `warn`.
 
 A client starts a task with `{ type: "start", kind, key, input }`, follows it with `wait-task`, and sends the requests of an entry with `requestEntry` of `client/client.ts`.
