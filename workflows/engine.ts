@@ -21,7 +21,7 @@ import type { Host } from "./host.ts";
 import { programOf } from "./meta.ts";
 import { runDirOf } from "./place.ts";
 import { wrap } from "./prelude.ts";
-import type { Records, RunEnd, RunRecord } from "./record.ts";
+import type { Records, RunEnd, RunRecord, StepRecord } from "./record.ts";
 import { checkResult } from "./result.ts";
 import { digest, isObject, messageOf, toJson } from "./text.ts";
 import { ensureWorktree, unlockWorktree, withChange, type Worktree } from "./worktree.ts";
@@ -277,9 +277,16 @@ class Execution {
 		const { key, step } = started;
 
 		try {
-			const id = await this.#begin(started);
+			const recorded = await this.#begin(started);
 
-			if (id === undefined) return undefined;
+			if (recorded === undefined) return undefined;
+			const { id, state, error, conversation } = recorded;
+
+			// The script already got this error, before a kill cut it off.
+			if (state === "failed" && error !== undefined) {
+				return conversation === undefined ? { error } : { error, conversation };
+			}
+
 			const refused = await this.#refusal(call, step, id);
 
 			if (refused !== undefined) return await this.#finish(key, { error: refused });
@@ -302,18 +309,17 @@ class Execution {
 		}
 	}
 
-	/** Records the step when it is new, and gives its number. The end of the script comes before a step that it left. */
-	async #begin({ key, step, phase }: Started): Promise<number | undefined> {
+	/** Records the step when it is new, and gives its record. The end of the script comes before a step that it left. */
+	async #begin({ key, step, phase }: Started): Promise<StepRecord | undefined> {
 		return this.#commit((run) => {
 			const known = run.steps.find((record) => record.key === key);
 
 			if (this.#over) return undefined;
 
-			if (known !== undefined) return known.id;
-			const id = run.steps.length + 1;
+			if (known !== undefined) return { ...known };
 
-			run.steps.push({
-				id,
+			const record: StepRecord = {
+				id: run.steps.length + 1,
 				key,
 				kind: step.kind,
 				label: step.label,
@@ -321,9 +327,11 @@ class Execution {
 				startedAt: this.#api.now(),
 				...(phase === null ? {} : { phase }),
 				...(step.conversation === undefined ? {} : { conversation: step.conversation }),
-			});
+			};
 
-			return id;
+			run.steps.push(record);
+
+			return record;
 		});
 	}
 

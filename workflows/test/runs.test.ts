@@ -32,6 +32,43 @@ log("third"); return "over";`,
 		expect(await began()).toBe("began\nbegan\n");
 	});
 
+	onHost(
+		"keeps the outcome of a step and one copy of a log line when a kill comes before the script parks",
+		async (host) => {
+			await write(
+				join(host.cwd, ".workflows/scripts/child.js"),
+				`export const meta = { repo: true };
+return "ran";`,
+			);
+			await start(
+				host,
+				"computing",
+				`log("one");
+const refused = await run("child", { repo: "sub" }).catch((error) => error.message);
+log("two");
+const made = sh("git init -q sub; touch made");
+for (let i = 0, sum = 0; i < 30000000; i++) sum += i % 7;
+await made;
+return refused;`,
+			);
+			const made = () =>
+				readFile(join(host.cwd, "made"), "utf8").then(
+					() => true,
+					() => false,
+				);
+
+			await until(host, "computing", made);
+			assert.equal((await host.show("computing")).run.state, "running");
+			await host.restart();
+			const { run, steps, log } = await host.show("computing", WAIT);
+
+			expect(run.result).toMatch(/not the top level/);
+			expect(steps[0]).toMatchObject({ state: "failed" });
+			expect(steps[0]).not.toHaveProperty("run");
+			expect(log).toEqual(["one", "two"]);
+		},
+	);
+
 	onHost("goes on with a script that computes while a question is open", async (host) => {
 		await start(
 			host,
