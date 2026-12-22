@@ -70,7 +70,7 @@ Each host has its own store. pi-agents and pi-workflows never use the store of P
 | **It gets a home** | The harness host of the project | A new session in the project |
 | **The engine runs the script** | The same | The same |
 | **A step needs an agent** | The host starts a conversation | The plugin starts a subagent |
-| **You watch** | `/subagent` or `harness attach` opens the TUI | The session of the run, on any device: an entry at the top of its chat shows the run live, with its steps and a Stop button |
+| **You watch** | `/subagent` or `harness attach` opens the TUI | The session of the run, on any device. It has the title of the run as its name, and an entry at the top of its chat shows the run live: its state, its result, its phases and a Stop button |
 | **It asks you something** | The chat that started it, or the CLI | The Inbox, also on the phone, and a message to the chat whose agent started it |
 | **It waits** | No process | No process |
 | **It ends** | The result comes back to the chat that started it | A message with the result comes to the chat whose agent started it |

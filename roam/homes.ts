@@ -58,7 +58,8 @@ export function serveRunHomes(host: ServerHost): void {
 					SessionWorkspace,
 					{
 						workspace: parent,
-						name: `${workflow}: ${key}`.slice(0, 200),
+						// The first report of the run gives it the title of the run.
+						name: workflow.slice(0, 200),
 						input: {
 							// The workflows run on the machine of the server. The session checks the path.
 							location: { kind: "folder", location: { machine: machine.value as never, folder: cwd as never } },

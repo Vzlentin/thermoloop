@@ -21,7 +21,9 @@ import {
 	type Tx,
 	union,
 	unknown,
+	Workspace,
 	WorkspaceId,
+	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { RunView } from "../workflows/verbs.ts";
@@ -45,7 +47,10 @@ export const RunStore = thermoloopPlugin.local("run-store", {
 		isWithin: method(obj({ key: str(), session: SessionId }), bool()),
 		/** Gives the run a session, unless it has one. `from` is the session of the agent that starts it, else a place. */
 		claim: method(obj({ key: str(), session: SessionId, from: WorkspaceId })),
-		/** Keeps the runs, and tells the chat whose agent started a run when that run asks a question or ends. */
+		/**
+		 * Keeps the runs, names the session after the title of its run, and tells the chat whose agent started a run when
+		 * that run asks a question or ends.
+		 */
 		report: method(obj({ session: SessionId, runs: arr(View) })),
 		/** The runs that a session reported, the newest first. */
 		list: method(obj({ limit: opt(int()) }), Views),
@@ -134,8 +139,9 @@ export function serveRunStore(host: ServerHost): void {
 				}, ctx),
 			report: async ({ session, runs }, ctx) => {
 				// The news before the write, so a crash between the two sends them again, with the same ids.
-				const told = await self.tx(async (tx) => {
-					const found: { from: WorkspaceId; news: News[] }[] = [];
+				const { told, titles } = await self.tx(async (tx) => {
+					const told: { from: WorkspaceId; news: News[] }[] = [];
+					const titles: string[] = [];
 
 					for (const run of runs) {
 						const known = await tx.get(rows, { key: run.key });
@@ -144,12 +150,14 @@ export function serveRunStore(host: ServerHost): void {
 						const before = checkValue(View, known.view) === undefined ? (known.view as RunView) : undefined;
 						const news = newsOf(session, before, run);
 
+						if (run.title !== before?.title) titles.push(run.title);
+
 						if (news.length > 0 && !(await hasRuns(tx, sessionOf(known.from)))) {
-							found.push({ from: known.from, news });
+							told.push({ from: known.from, news });
 						}
 					}
 
-					return found;
+					return { told, titles };
 				}, ctx);
 
 				for (const { from, news } of told) {
@@ -157,6 +165,17 @@ export function serveRunStore(host: ServerHost): void {
 					await tell(runtime, from, news, ctx).catch((error: unknown) =>
 						reportError("thermoloop: tell the chat of a run", error, BACKGROUND_CONTEXT),
 					);
+				}
+
+				for (const title of titles) {
+					await runtime.value.host
+						.root(async (root) => {
+							const named = await root.get(Workspace, { workspace: session });
+
+							// The server has every tick.
+							await withTicks(named, "rename")!.setName({ name: title.slice(0, 200) }, root);
+						}, ctx)
+						.catch((error: unknown) => reportError("thermoloop: name the session of a run", error, BACKGROUND_CONTEXT));
 				}
 
 				return self.tx(async (tx) => {

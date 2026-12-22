@@ -1,6 +1,6 @@
 // The form of a question: on the card in the session, and in the Inbox.
 import { Markdown } from "@earendil-works/elanor-markdown/react";
-import { Button, Field, Form, Stack, TextArea } from "@earendil-works/elanor-react";
+import { Button, Field, Form, ProgressiveDisclosure, Stack, TextArea } from "@earendil-works/elanor-react";
 import type { Static } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, type RequestFormProps, useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { RunQuestion } from "./contract.ts";
@@ -9,13 +9,16 @@ import { messages } from "./messages.ts";
 type Props = RequestFormProps<Static<typeof RunQuestion.input>, Static<typeof RunQuestion.answer>>;
 
 /** The short title of a question, in the Inbox and over its card. The text of the question is in the form. */
-export function QuestionTitle({ input }: { readonly input: Static<typeof RunQuestion.input> }) {
+export function QuestionTitle() {
 	const { t } = useMessages(messages);
 
-	return t("questionNumber", input.question);
+	return t("question");
 }
 
-/** The question as Markdown, and the field while it is open. A decline fails the step that asks, so it needs no text. */
+/**
+ * The question as Markdown, and the field while it is open. A decline fails the step that asks, so it needs no text. A
+ * long question that is settled is folded, so that the run above its card stays in sight.
+ */
 export function QuestionForm({
 	input,
 	compact,
@@ -33,6 +36,17 @@ export function QuestionForm({
 	const question = <Markdown text={input.text} breaks />;
 
 	// Pi Roam shows the answer of a settled question. The field keeps its words while the card reads the request again.
+	if (status !== "open" && input.text.includes("\n")) {
+		return (
+			<ProgressiveDisclosure.Root>
+				<ProgressiveDisclosure.Trigger render={<Button density="compact" hierarchy="tertiary" />}>
+					{t("questionText")}
+				</ProgressiveDisclosure.Trigger>
+				<ProgressiveDisclosure.Panel>{question}</ProgressiveDisclosure.Panel>
+			</ProgressiveDisclosure.Root>
+		);
+	}
+
 	if (status !== "open" || (!canAnswer && !refreshing)) return question;
 	const text = draft?.text ?? "";
 	const open = canAnswer && !pending;

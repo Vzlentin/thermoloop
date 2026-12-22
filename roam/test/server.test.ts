@@ -143,7 +143,14 @@ it("gives one session to two starts with one key, below the place of the caller"
 
 		assert.equal(first.startedAt, second.startedAt);
 		assert.equal((await host.start(request, project)).startedAt, first.startedAt);
-		assert.deepEqual((await sessionsIn(host, project)).sort(), ["Chat", "test: one"]);
+		assert.deepEqual((await sessionsIn(host, project)).sort(), ["Chat", "test"]);
+	}));
+
+it("names the session after the title of the run", () =>
+	onRoam(async (host) => {
+		await host.start(inline(host, "titled", 'title("Fix the parser"); return 1;'));
+		await host.show("titled", 60_000);
+		assert.deepEqual(await sessionsIn(host, host.pi), ["Fix the parser"]);
 	}));
 
 it("says why a run cannot start, and leaves no session", () =>
@@ -169,7 +176,7 @@ it("keeps a good start apart from a bad one with the same key", () =>
 		);
 		await Promise.all([bad, host.start(inline(host, "both", "return 1;"))]);
 		assert.equal((await host.show("both", 60_000)).run.result, 1);
-		assert.deepEqual(await sessionsIn(host, host.pi), ["test: both"]);
+		assert.deepEqual(await sessionsIn(host, host.pi), ["test"]);
 	}));
 
 it("removes the session of a refused start only when it has no run", () =>
@@ -199,7 +206,7 @@ it("removes the session of a refused start only when it has no run", () =>
 			() => host.start(request).then(String, String),
 			(answer) => answer.includes("the session of the run has no tool codemode"),
 		);
-		assert.deepEqual(await sessionsIn(host, host.pi), ["test: kept"]);
+		assert.deepEqual(await sessionsIn(host, host.pi), ["test"]);
 	}));
 
 it("lists the runs without a process of a session, and forgets them with their session", () =>
@@ -223,7 +230,7 @@ it("lists the runs without a process of a session, and forgets them with their s
 		await host.asOwner(async (ctx) => {
 			const place = await ctx.get(Workspace, { workspace: host.pi });
 			const { rows } = await until(place.children, () => true, ctx);
-			const old = rows.find(({ name }) => name === "test: old");
+			const old = rows.find(({ name }) => name === "test");
 
 			assert.ok(old);
 			await withTicks(place, "move")?.removeWorkspace({ workspace: old.workspace }, ctx);
@@ -362,7 +369,7 @@ return (await ${TOOLS}__show({ key: "from-agent", wait: 60000 })).run.result;`,
 		);
 
 		assert.match(read ?? "", /THE HELLO of faux\/faux-1/);
-		assert.deepEqual((await sessionsIn(host, project)).sort(), ["Chat", "test: from-agent"]);
+		assert.deepEqual((await sessionsIn(host, project)).sort(), ["Chat", "test"]);
 	}));
 
 it("takes the answer of an agent outside a run, and of no agent of the run or of a run above or below it", () =>

@@ -1,12 +1,38 @@
-// The view of a run in the main conversation of its session: its state, its steps and how it ended, live. Its data is
-// the verb `show`, held at the session.
+// The view of a run in the main conversation of its session, live: how it is and what came out, then its phases. The
+// phase that works now is open, and each other one is one line, which opens. Its data is the verb `show`, held at the
+// session.
 import { Markdown } from "@earendil-works/elanor-markdown/react";
-import { Button, Heading, Stack, Text } from "@earendil-works/elanor-react";
-import { type SessionId, withAbortSignal, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import {
+	Button,
+	Chip,
+	Heading,
+	Message,
+	ProgressiveDisclosure,
+	Stack,
+	Text,
+	Ticker,
+} from "@earendil-works/elanor-react";
+import { withAbortSignal, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { ErrorLine, type PlainAccess, useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
-import { type EntryRendererProps, useOpenConversation } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useEffect, useEffectEvent, useState } from "react";
+import {
+	CheckIcon,
+	ChevronRightIcon,
+	CloseIcon,
+	ConfirmPopover,
+	ErrorLine,
+	ExpandLessIcon,
+	ExpandMoreIcon,
+	MoreHorizIcon,
+	type PlainAccess,
+	SmartToyIcon,
+	StepsIcon,
+	TerminalIcon,
+	useAction,
+	useHeld,
+	useMessages,
+} from "@earendil-works/pi-roam/v1/web";
+import { type EntryRendererProps, useOpenConversation, WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
+import { Fragment, type ReactNode, useEffect, useEffectEvent, useState } from "react";
 import type { RunDetail, RunView, StepView } from "../workflows/verbs.ts";
 import { reportOf, Runs } from "./contract.ts";
 import { messages } from "./messages.ts";
@@ -25,13 +51,10 @@ type Shown =
 
 type Plain = PlainAccess<typeof Runs>;
 
+type Span = { readonly startedAt: number; readonly endedAt?: number | undefined };
+
 /** The entry of a run in the transcript. */
 export function RunEntryView({ entry, session }: EntryRendererProps<{ key: string }>) {
-	return <RunScreen session={session} run={entry.data.key} />;
-}
-
-/** The run `run` of the session `session`. */
-export function RunScreen({ session, run }: { readonly session: SessionId; readonly run: string }) {
 	const { t } = useMessages(messages);
 	const hold = useHeld(Runs, { workspace: session as WorkspaceId }, NO_READ);
 
@@ -43,76 +66,301 @@ export function RunScreen({ session, run }: { readonly session: SessionId; reado
 		case "failed":
 			return <ErrorLine text={hold.error} />;
 		case "ready":
-			return <LiveRun session={session} runs={hold.held.plain} run={run} />;
+			return <LiveRun runs={hold.held.plain} run={entry.data.key} />;
 	}
 }
 
-function LiveRun({ session, runs, run }: { readonly session: SessionId; readonly runs: Plain; readonly run: string }) {
+function LiveRun({ runs, run: key }: { readonly runs: Plain; readonly run: string }) {
 	const { t } = useMessages(messages);
-	const shown = useShown(runs, run);
-	const stopping = useAction(runs);
+	const shown = useShown(runs, key);
 
-	if (shown.kind === "loading") return <Text>{t("runLoading")}</Text>;
-
-	if (shown.kind === "failed") return <ErrorLine text={t("runUnread")} />;
-	const { run: view, steps } = shown.detail;
-	const goesOn = view.state === "running" || view.state === "waiting";
+	if (shown.kind !== "ready") return <Unread shown={shown} />;
+	const { run, steps } = shown.detail;
+	const phases = <Phases runs={runs} run={run} steps={steps} />;
 
 	return (
-		<Stack align="stretch" gap="small">
-			<Stack align="center" direction="row" gap="small" wrap="wrap">
+		<Stack align="stretch" gap="medium">
+			<Stack align="stretch" gap="small">
 				<Heading level={3} size={5}>
-					{view.title}
+					{run.title}
 				</Heading>
-				<Text>{t(STATE_WORDS[view.state])}</Text>
-				{goesOn ? (
-					<Button
-						density="compact"
-						hierarchy="secondary"
-						semantic="negative"
-						pending={stopping.pending}
-						onClick={() => void stopping.run((ctx) => runs.stop({ key: run }, ctx))}
-					>
-						{t("stop")}
-					</Button>
-				) : null}
+				<Stack align="center" direction="row" gap="small">
+					<State run={run} />
+					<Text>
+						{run.workflow} · <Time span={run} />
+					</Text>
+					{goesOn(run) ? (
+						<ConfirmPopover
+							trigger={
+								<Button density="compact" hierarchy="tertiary" semantic="negative">
+									{t("stop")}
+								</Button>
+							}
+							title={t("stopTitle")}
+							text={t("stopText")}
+							act={t("stop")}
+							onConfirm={async (ctx) => {
+								await runs.stop({ key }, ctx);
+							}}
+						/>
+					) : null}
+				</Stack>
 			</Stack>
-			{stopping.error === undefined ? null : <ErrorLine text={t("stopFailed")} />}
-			{view.phase === undefined ? null : <Text>{t("phase", view.phase)}</Text>}
-			{phasesOf(steps).map(({ phase, steps: inPhase }, index) => (
-				<Stack key={`${index}:${phase ?? ""}`} align="stretch" gap="xSmall">
-					<Heading level={4} size={6}>
-						{phase ?? t("noPhase")}
-					</Heading>
-					{groupsOf(inPhase).map((group) =>
-						Array.isArray(group) ? (
-							<Commands key={`sh:${group[0]?.id}`} steps={group} />
-						) : (
-							<Step key={group.id} session={session} step={group} />
-						),
-					)}
-				</Stack>
-			))}
-			{view.question === undefined ? null : (
-				<Stack align="stretch" gap="xSmall">
-					<Heading level={4} size={6}>
-						{t("question")}
-					</Heading>
-					<Markdown text={view.question.text} breaks />
-				</Stack>
+			<Outcome run={run} />
+			{goesOn(run) || steps.length === 0 ? (
+				phases
+			) : (
+				<Fold icon={<StepsIcon />} words={t("steps")}>
+					{phases}
+				</Fold>
 			)}
-			<End run={view} />
 		</Stack>
 	);
 }
 
-const STATE_WORDS = {
-	running: "stateRunning",
-	waiting: "stateWaiting",
-	completed: "stateCompleted",
-	failed: "stateFailed",
-	stopped: "stateStopped",
+/** A run that a run started, below the line that names it. */
+function ChildRun({ runs, run }: { readonly runs: Plain; readonly run: string }) {
+	const shown = useShown(runs, run);
+
+	if (shown.kind !== "ready") return <Unread shown={shown} />;
+
+	return (
+		<>
+			<Outcome run={shown.detail.run} />
+			<Phases runs={runs} {...shown.detail} />
+		</>
+	);
+}
+
+function Unread({ shown }: { readonly shown: Exclude<Shown, { kind: "ready" }> }) {
+	const { t } = useMessages(messages);
+
+	return shown.kind === "loading" ? <Text>{t("runLoading")}</Text> : <ErrorLine text={t("runUnread")} />;
+}
+
+function goesOn({ state }: RunView): boolean {
+	return state === "running" || state === "waiting";
+}
+
+const STATES = {
+	running: { semantic: "neutral", word: "stateRunning" },
+	waiting: { semantic: "warning", word: "stateWaiting" },
+	completed: { semantic: "positive", word: "stateCompleted" },
+	failed: { semantic: "negative", word: "stateFailed" },
+	stopped: { semantic: "neutral", word: "stateStopped" },
 } as const;
+
+/** How the run is. A run that returned without what it was asked for, as its exit code says, gives its own word. */
+function State({ run }: { readonly run: RunView }) {
+	const { t } = useMessages(messages);
+	const { semantic, word } = STATES[run.state];
+	const short = run.state === "completed" && (run.exit ?? 0) !== 0;
+
+	return (
+		<Chip.Root semantic={short ? "warning" : semantic} variant="soft">
+			{run.state === "running" ? (
+				<Chip.Icon>
+					<WorkingMark working />
+				</Chip.Icon>
+			) : null}
+			<Chip.Label>{short ? t("stateShort", (run.result as { status: string }).status) : t(word)}</Chip.Label>
+		</Chip.Root>
+	);
+}
+
+/** The report or the error of a run that ended. A long one is cut, and opens. */
+function Outcome({ run }: { readonly run: RunView }) {
+	const text = run.error ?? reportText(run.result);
+
+	return text === "" ? null : (
+		<Message.Text>
+			<Markdown text={text} breaks />
+		</Message.Text>
+	);
+}
+
+/** The report as Markdown. The scripts of the kit put two spaces before each item of a list. */
+function reportText(result: unknown): string {
+	const lines = reportOf(result);
+	const isItem = (line = "") => /^ {2}\S/.test(line);
+
+	return lines
+		.map((line, i) => (isItem(line) ? `- ${line.trim()}` : isItem(lines[i - 1]) ? `\n${line}` : line))
+		.join("\n");
+}
+
+/** The phases in their order. The one that works shows its steps, and each other one is a line. */
+function Phases({
+	runs,
+	run,
+	steps,
+}: {
+	readonly runs: Plain;
+	readonly run: RunView;
+	readonly steps: readonly StepView[];
+}) {
+	const phases = phasesOf(steps);
+
+	return (
+		<div>
+			{phases.map(({ phase, steps: inPhase }, index) => {
+				const last = index === phases.length - 1;
+				const now = goesOn(run) && (last || inPhase.some(({ state }) => state === "running"));
+				const failed = last && (run.state === "failed" || run.state === "stopped");
+				const ends = inPhase.map(({ endedAt = 0 }) => endedAt);
+				const content = <Steps runs={runs} steps={inPhase} now={now} />;
+
+				return phase === undefined ? (
+					<Fragment key={index}>{content}</Fragment>
+				) : (
+					<Fold
+						key={index}
+						icon={now ? <MoreHorizIcon /> : failed ? <CloseIcon /> : <CheckIcon />}
+						words={phase}
+						span={{ startedAt: inPhase[0]!.startedAt, endedAt: now ? undefined : Math.max(...ends) }}
+						now={now}
+						failed={failed}
+					>
+						{content}
+					</Fold>
+				);
+			})}
+		</div>
+	);
+}
+
+/** The steps of one phase. The commands that are done are one line, and none while the phase works. */
+function Steps({
+	runs,
+	steps,
+	now,
+}: {
+	readonly runs: Plain;
+	readonly steps: readonly StepView[];
+	readonly now: boolean;
+}) {
+	const { t } = useMessages(messages);
+	const quiet = steps.filter(({ kind, state }) => kind === "sh" && state === "done");
+
+	return (
+		<>
+			{now || quiet.length === 0 ? null : (
+				<Fold icon={<TerminalIcon />} words={t("commands", quiet.length)}>
+					{quiet.map((step) => (
+						<Line key={step.id} words={step.label} span={step} />
+					))}
+				</Fold>
+			)}
+			{steps.map((step) =>
+				// Each question has a card below, with its answer.
+				quiet.includes(step) || step.kind === "input" ? null : <Step key={step.id} runs={runs} step={step} />,
+			)}
+		</>
+	);
+}
+
+/** An agent opens its conversation. A child run opens in place, and shows only its own steps while it works. */
+function Step({ runs, step }: { readonly runs: Plain; readonly step: StepView }) {
+	const open = useOpenConversation();
+	const { kind, conversation, run, state } = step;
+	const failed = state === "failed";
+	const words = step.error === undefined ? step.label : `${step.label}: ${step.error}`;
+
+	if (kind === "run" && run !== undefined) {
+		const child = <ChildRun runs={runs} run={run} />;
+
+		return state === "running" ? (
+			child
+		) : (
+			<Fold icon={<StepsIcon />} words={words} span={step} failed={failed}>
+				{child}
+			</Fold>
+		);
+	}
+
+	const press =
+		conversation === undefined || open === undefined ? undefined : () => open(conversation as ConversationKey);
+
+	return (
+		<Line
+			icon={kind === "agent" ? <SmartToyIcon /> : kind === "sh" ? <TerminalIcon /> : undefined}
+			words={words}
+			span={step}
+			now={state === "running"}
+			failed={failed}
+			press={press}
+		/>
+	);
+}
+
+type LineProps = {
+	readonly icon?: ReactNode;
+	readonly words: string;
+	readonly span?: Span;
+	readonly now?: boolean;
+	readonly failed?: boolean;
+};
+
+/** A line that opens what is below it. What works now is always open. */
+function Fold({ children, ...line }: LineProps & { readonly children: ReactNode }) {
+	const [pressed, setPressed] = useState(false);
+	const open = line.now === true || pressed;
+
+	return (
+		<ProgressiveDisclosure.Root open={open}>
+			{line.now === true ? <Line {...line} /> : <Line {...line} open={open} press={() => setPressed(!open)} />}
+			<ProgressiveDisclosure.Panel>{children}</ProgressiveDisclosure.Panel>
+		</ProgressiveDisclosure.Root>
+	);
+}
+
+/** One line, as the transcript draws a step. */
+function Line({
+	icon,
+	words,
+	span,
+	now = false,
+	failed = false,
+	open,
+	press,
+}: LineProps & { readonly open?: boolean; readonly press?: (() => void) | undefined }) {
+	const Arrow = open === undefined ? ChevronRightIcon : open ? ExpandLessIcon : ExpandMoreIcon;
+
+	return (
+		<Ticker.Root active={now} live={false}>
+			<Ticker.Line
+				render={
+					press === undefined
+						? undefined
+						: (line) => <button {...line} type="button" aria-expanded={open} onClick={press} />
+				}
+			>
+				<Ticker.Viewport>
+					<Ticker.Item value="line" semantic={failed ? "negative" : "neutral"}>
+						{icon}
+						{words}
+					</Ticker.Item>
+				</Ticker.Viewport>
+				<Ticker.End>
+					{span === undefined ? null : <Time span={span} />}
+					{press === undefined ? null : <Arrow />}
+				</Ticker.End>
+			</Ticker.Line>
+		</Ticker.Root>
+	);
+}
+
+/** How long it took, or how long it goes on at this read. */
+function Time({ span: { startedAt, endedAt = Date.now() } }: { readonly span: Span }) {
+	const { t } = useMessages(messages);
+	const seconds = Math.max(0, Math.round((endedAt - startedAt) / 1000));
+
+	if (seconds < 60) return t("seconds", seconds);
+
+	if (seconds < 3600) return t("minutes", Math.floor(seconds / 60), seconds % 60);
+
+	return t("hours", Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60);
+}
 
 /** The detail of the run `key`, read again while the run goes on. */
 function useShown(runs: Plain, key: string): Shown {
@@ -155,119 +403,6 @@ function useShown(runs: Plain, key: string): Shown {
 	return shown?.key === key ? shown.shown : { kind: "loading" };
 }
 
-/** An agent step opens its conversation, a child run opens its view in place. */
-function Step({ session, step }: { readonly session: SessionId; readonly step: StepView }) {
-	const open = useOpenConversation();
-	const [child, setChild] = useState(false);
-	const words = <StepWords step={step} />;
-
-	if (step.kind === "agent" && step.conversation !== undefined && open !== undefined) {
-		const conversation = step.conversation as ConversationKey;
-
-		return (
-			<Stack align="start">
-				<Button density="compact" hierarchy="tertiary" onClick={() => open(conversation)}>
-					{words}
-				</Button>
-			</Stack>
-		);
-	}
-
-	if (step.kind === "run" && step.run !== undefined) {
-		return (
-			<Stack align="stretch" gap="xSmall">
-				<Stack align="start">
-					<Button density="compact" hierarchy="tertiary" aria-expanded={child} onClick={() => setChild(!child)}>
-						{words}
-					</Button>
-				</Stack>
-				{child ? <RunScreen session={session} run={step.run} /> : null}
-			</Stack>
-		);
-	}
-
-	return <Text>{words}</Text>;
-}
-
-/** Commands one after the other: small, and folded. */
-function Commands({ steps }: { readonly steps: readonly StepView[] }) {
-	const { t } = useMessages(messages);
-	const first = steps[0];
-	const time = first === undefined ? undefined : { startedAt: first.startedAt, endedAt: steps.at(-1)?.endedAt };
-
-	return (
-		<details>
-			<summary>
-				<small>
-					{t("commands", steps.length)}
-					{time === undefined ? null : <> · {<Time step={time} />}</>}
-				</small>
-			</summary>
-			{steps.map((step) => (
-				<Text key={step.id}>
-					<small>
-						<StepWords step={step} />
-					</small>
-				</Text>
-			))}
-		</details>
-	);
-}
-
-function StepWords({ step }: { readonly step: StepView }) {
-	const { t } = useMessages(messages);
-
-	return (
-		<>
-			{step.label} · <Time step={step} />
-			{step.state === "failed" ? ` · ${t("stepFailed")}${step.error === undefined ? "" : `: ${step.error}`}` : null}
-		</>
-	);
-}
-
-function Time({ step }: { readonly step: { readonly startedAt: number; readonly endedAt?: number | undefined } }) {
-	const { t } = useMessages(messages);
-
-	if (step.endedAt === undefined) return <>{t("stepRunning")}</>;
-	const seconds = Math.max(0, Math.round((step.endedAt - step.startedAt) / 1000));
-
-	if (seconds < 60) return <>{t("seconds", seconds)}</>;
-
-	if (seconds < 3600) return <>{t("minutes", Math.floor(seconds / 60), seconds % 60)}</>;
-
-	return <>{t("hours", Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60)}</>;
-}
-
-/** The result or the error of a run that ended. */
-function End({ run }: { readonly run: RunView }) {
-	const { t } = useMessages(messages);
-
-	if (run.state === "failed") {
-		return (
-			<Stack align="stretch" gap="xSmall">
-				<Heading level={4} size={6}>
-					{t("error")}
-				</Heading>
-				<Text>{run.error ?? t("stateFailed")}</Text>
-			</Stack>
-		);
-	}
-
-	if (run.state !== "completed") return null;
-	const lines = reportOf(run.result);
-
-	if (lines.length === 0) return null;
-
-	return (
-		<Stack align="stretch" gap="xSmall">
-			<Heading level={4} size={6}>
-				{t("result")}
-			</Heading>
-			<Markdown text={lines.join("\n")} breaks />
-		</Stack>
-	);
-}
-
 /** The steps in the runs of one phase, in their order. */
 function phasesOf(steps: readonly StepView[]): { phase: string | undefined; steps: StepView[] }[] {
 	const phases: { phase: string | undefined; steps: StepView[] }[] = [];
@@ -280,19 +415,4 @@ function phasesOf(steps: readonly StepView[]): { phase: string | undefined; step
 	}
 
 	return phases;
-}
-
-/** Each step alone, but commands one after the other in one group. */
-function groupsOf(steps: readonly StepView[]): (StepView | StepView[])[] {
-	const groups: (StepView | StepView[])[] = [];
-
-	for (const step of steps) {
-		const last = groups.at(-1);
-
-		if (step.kind !== "sh") groups.push(step);
-		else if (Array.isArray(last)) last.push(step);
-		else groups.push([step]);
-	}
-
-	return groups;
 }

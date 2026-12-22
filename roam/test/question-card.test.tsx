@@ -43,10 +43,9 @@ const OPEN: RequestView = {
 	workspace: session,
 	place: "Root › campaign: campaign-3",
 	asker: "Agent",
-	why: "The workflow run campaign-3 waits for an answer.",
+	why: "",
 	input,
 	description: RunQuestion.describeInput(input),
-	waiting: "The workflow waits for a person",
 	rule: { kind: "first" },
 	atLeast: "participant",
 	raisedAt: 1 as RequestView["raisedAt"],
@@ -184,7 +183,7 @@ it("renders the Markdown of the question as text, under a short title", async ()
 	assert.ok(!(document.body.textContent ?? "").includes("`blue`"), "no Markdown marks");
 	assert.deepEqual(
 		[...document.querySelectorAll("h1, h2, h3, h4, h5, h6")].map((heading) => heading.textContent),
-		["Question 1"],
+		["Question"],
 	);
 	assert.deepEqual(on.errors, []);
 });
@@ -206,6 +205,9 @@ it("shows the answer of a resolved card once", async () => {
 	revision.set("2.0:a");
 	await waitFor(() => assert.ok(field() === null && occurrences("Take the blue one") > 0, "the answer shows"));
 	assert.equal(occurrences("Take the blue one"), 1);
+	assert.equal(occurrences("keeps the old parser"), 0, "the long question is folded");
+	await on.user.click(on.screen.getByRole("button", { name: "What it asked" }));
+	await waitFor(() => assert.equal(occurrences("keeps the old parser"), 1));
 	assert.deepEqual(on.errors, []);
 });
 

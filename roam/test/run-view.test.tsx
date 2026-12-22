@@ -1,15 +1,17 @@
-// The view of a run on Pi Roam's page stand-ins: `Runs` is a stand-in of the test, whose `show` answers what the test
-// sets.
+// The view of a run on Pi Roam's page stand-ins, drawn by the renderer that the page of the plugin registers for the
+// entry of a run. `Runs` is a stand-in of the test, whose `show` answers what the test sets.
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
 import { allow, BACKGROUND_CONTEXT as context, constant } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { type PageStandIns, pageStandIns, type StandIn } from "@earendil-works/pi-roam/v1/testing/page";
-import { OpenConversationProvider } from "@earendil-works/pi-roam/v1/web/transcript";
-import { waitFor } from "@testing-library/dom";
+import { useRegistry } from "@earendil-works/pi-roam/v1/web";
+import { EntryRenderers, OpenConversationProvider } from "@earendil-works/pi-roam/v1/web/transcript";
+import { waitFor, within } from "@testing-library/dom";
 import type { RunDetail, RunView } from "../../workflows/verbs.ts";
-import { Runs } from "../contract.ts";
-import { RunScreen } from "../run-view.tsx";
+import { RunEntry, Runs } from "../contract.ts";
+import roamWeb from "../web.tsx";
 
 const session = ids.session("run-session");
 const KEY = "judge-12";
@@ -142,13 +144,34 @@ afterEach(async () => {
 	shown = undefined;
 });
 
+/** The entry of the run, as a transcript draws it. */
+function Entry() {
+	const Render = useRegistry(EntryRenderers)?.get(RunEntry.kind)?.value.component;
+
+	return Render === undefined ? null : (
+		<Render
+			entry={{ kind: RunEntry.kind, data: { key: KEY } }}
+			committed={undefined}
+			session={session}
+			conversation={"main" as ConversationKey}
+		/>
+	);
+}
+
 /** The page with the view of the run, whose `show` answers `detail` first. `opened` gets each conversation opened. */
 async function opened(detail: RunDetail, opened: string[] = []): Promise<{ page: PageStandIns; shown: Shown }> {
 	shown = new Shown(detail);
-	page = await pageStandIns({ serve: [runsStandIn(shown)], builtIns: ["things"] }, context);
+	page = await pageStandIns(
+		{
+			serve: [runsStandIn(shown)],
+			builtIns: ["things", "transcript", "preferences"],
+			facets: [{ name: "vzlentin.thermoloop", facet: roamWeb }],
+		},
+		context,
+	);
 	page.render(
 		<OpenConversationProvider value={(conversation) => opened.push(conversation)}>
-			<RunScreen session={session} run={KEY} />
+			<Entry />
 		</OpenConversationProvider>,
 	);
 
@@ -164,57 +187,52 @@ function control(on: PageStandIns, label: string) {
 	return on.screen.queryByRole("button", { name: named }) ?? on.screen.queryByRole("link", { name: named });
 }
 
-it("shows the title, the state, the phase, each step with the time it took, and the open question", async () => {
+it("says that the run needs an answer, and leaves the question and its commands to others", async () => {
 	const { page: on } = await opened(DETAIL);
 
 	await on.screen.findByText(RUN.title);
 	const text = bodyText();
 
-	assert.match(text, /review/);
-	assert.match(text, /wait/i, "the state");
-
-	for (const { label } of DETAIL.steps) assert.ok(text.includes(label), `the step ${label}`);
-	assert.match(text, /2\s?m(in)?\s?5\s?s|2:05/, "the time of the agent step");
-	assert.ok(text.includes("May I merge?"), "the question");
+	assert.match(text, /needs your answer/i, "the state");
+	assert.match(text, /review/, "the phase that works");
+	assert.match(text, /Review the diff\s*2m 5s/, "the agent and its time");
+	assert.ok(!text.includes("May I merge?"), "the card shows the question");
+	assert.ok(!text.includes("git fetch origin"), "no command that is done");
 	assert.deepEqual(on.errors, []);
 });
 
-it("opens an agent step and a child run, and keeps a command quieter than an agent", async () => {
+it("opens an agent and a child run", async () => {
 	const conversations: string[] = [];
 	const { page: on } = await opened(DETAIL, conversations);
 
-	await on.screen.findByText(RUN.title);
-	assert.ok(control(on, "git fetch origin") === null, "a command opens nothing");
-	assert.ok(
-		on.screen.getByText(/git fetch origin/).closest("h1, h2, h3, h4, h5, h6") === null,
-		"a command is no heading",
-	);
+	await on.user.click(await on.screen.findByRole("button", { name: /Review the diff/ }));
+	assert.deepEqual(conversations, ["conv-review"]);
 
-	const moves = on.log.moves.length;
-	const agent = control(on, "Review the diff");
-
-	assert.ok(agent !== null, "an agent step opens");
-	await on.user.click(agent);
+	await on.user.click(on.screen.getByRole("button", { name: /land calibre#12/ }));
 	await waitFor(() =>
 		assert.ok(
-			conversations.includes("conv-review") || on.log.moves.slice(moves).some(({ to }) => to.includes("conv-review")),
-			"the conversation of the agent opens",
+			on.log.calls.some(({ method, args }) => method === "show" && (args as { key: string }).key === "land-12"),
 		),
 	);
+	assert.deepEqual(on.errors, []);
+});
 
-	const child = control(on, "land calibre#12");
+it("shows each phase that is done as one line, which opens on its steps", async () => {
+	const { page: on } = await opened({
+		...DETAIL,
+		steps: [
+			...DETAIL.steps.slice(0, 2),
+			{ id: 5, kind: "agent", label: "Fix it", phase: "fix", state: "running", startedAt: T0 + 130_000 },
+		],
+	});
+	const phase = await on.screen.findByRole("button", { name: /review/ });
 
-	assert.ok(child !== null, "a child run opens");
-	const before = on.log.moves.length;
-
-	await on.user.click(child);
-	await waitFor(() =>
-		assert.ok(
-			on.log.moves.length > before ||
-				on.log.calls.some(({ method, args }) => method === "show" && (args as { key: string }).key === "land-12"),
-			"the child run opens",
-		),
-	);
+	assert.ok(bodyText().includes("Fix it"), "the phase that works is open");
+	assert.ok(!bodyText().includes("Review the diff"), "a phase that is done is closed");
+	await on.user.click(phase);
+	await on.screen.findByText(/Review the diff/);
+	await on.user.click(on.screen.getByRole("button", { name: /1 command/ }));
+	await on.screen.findByText(/git fetch origin/);
 	assert.deepEqual(on.errors, []);
 });
 
@@ -225,10 +243,14 @@ it("follows the run live, and stops it while it goes on", async () => {
 	const { page: on, shown: run } = await opened(RUNNING);
 
 	await on.screen.findByText(RUN.title);
-	run.set({ ...RUNNING, run: { ...RUNNING.run, phase: "fix the findings" } });
+	run.set({ ...RUNNING, steps: [{ ...DETAIL.steps[1]!, phase: "fix the findings" }] });
 	await on.screen.findByText(/fix the findings/);
 
-	await on.user.click(await on.screen.findByRole("button", { name: /stop/i }));
+	await on.user.click(await on.screen.findByRole("button", { name: "Stop" }));
+	assert.ok(!on.log.calls.some(({ method }) => method === "stop"), "Stop asks first");
+	const question = within(await on.screen.findByRole("dialog"));
+
+	await on.user.click(question.getByRole("button", { name: "Stop" }));
 	await waitFor(() =>
 		assert.ok(
 			on.log.calls.some(({ method, args }) => method === "stop" && (args as { key: string }).key === KEY),
@@ -253,13 +275,28 @@ it("says the result of a run that ends, and no more Stop", async () => {
 	assert.deepEqual(on.errors, []);
 });
 
-it("says the report of a result", async () => {
-	const result = { status: "pass", report: ["Merged calibre#12", "Two findings fixed"] };
+it("says the report of a result, with its list", async () => {
+	const result = { status: "done", report: ["judge 0.71", "  the first finding", "  the second one", "branch feat/x"] };
 	const { page: on } = await opened({ ...RUNNING, run: { ...RUNNING.run, state: "completed", endedAt: T0, result } });
 
-	// Markdown keeps the last words of a line together in an element of their own.
-	await waitFor(() => assert.match(bodyText(), /Merged calibre#12\s*Two findings fixed/));
+	await waitFor(() => assert.equal(document.querySelectorAll("li").length, 2));
+	assert.deepEqual(
+		[...document.querySelectorAll("li")].map(({ textContent }) => textContent?.trim()),
+		["the first finding", "the second one"],
+	);
+	assert.match(bodyText(), /Done/);
+	assert.match(bodyText(), /branch feat\/x/);
 	assert.ok(!bodyText().includes('"status"'), "the report, not the JSON of the result");
+	assert.deepEqual(on.errors, []);
+});
+
+it("does not say Done when the exit code of the result says no", async () => {
+	const result = { status: "rejected", report: ["judge 0.71"] };
+	const run = { ...RUNNING.run, state: "completed", endedAt: T0, result, exit: 1 } as const;
+	const { page: on } = await opened({ ...RUNNING, run });
+
+	await on.screen.findByText("Rejected");
+	assert.ok(!bodyText().includes("Done"));
 	assert.deepEqual(on.errors, []);
 });
 
@@ -269,7 +306,7 @@ it("says the error of a run that failed, without Stop", async () => {
 		run: { ...RUNNING.run, state: "failed", endedAt: T0 + 300_000, error: "the checks failed" },
 	});
 
-	await on.screen.findByText(/the checks failed/);
+	await waitFor(() => assert.match(bodyText(), /Failed.*the checks failed/));
 	assert.ok(on.screen.queryByRole("button", { name: /stop/i }) === null, "no Stop after a failure");
 	assert.deepEqual(on.errors, []);
 });

@@ -121,7 +121,6 @@ export const RunQuestion = thermoloopPlugin.request("question", {
 	title: messages.message("questionTitle"),
 	// For agents. The page shows `QuestionTitle` in its place.
 	describe: ({ text }) => text,
-	waiting: "The workflow waits for a person",
 });
 
 /** The `report` of a completed run's result, else the result: a string as it is, any other value as JSON. */
