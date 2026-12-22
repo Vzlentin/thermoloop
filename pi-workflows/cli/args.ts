@@ -1,7 +1,6 @@
 // The command line of one workflow, from the `meta` of its script.
 import { compile } from "@earendil-works/pi-schema";
-import type { Role, Roles } from "../../workflows/config.ts";
-import { ModelName } from "../../workflows/host.ts";
+import { ModelName, type Role, type Roles } from "../../workflows/host.ts";
 import { ARG_VALUES, type ArgSpec, type Meta, PLACEMENT_ARGS } from "../../workflows/meta.ts";
 import type { Shell } from "./shell.ts";
 import { parseFlags, UsageError } from "./usage.ts";

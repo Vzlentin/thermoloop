@@ -643,3 +643,10 @@ it("says no more that a run waits once its question was answered or declined", (
 			assert.equal(view?.type, RunQuestion.name);
 		}
 	}));
+
+// `pi-roam plugin check` only reads the files, and the page stand-ins run in Node, where a Node builtin works.
+it("builds for every host, the page of a browser too", () =>
+	onRoam(async ({ server }) => {
+		await server.apply(context);
+		assert.deepEqual(server.errors, []);
+	}));

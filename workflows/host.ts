@@ -6,6 +6,13 @@ import { map, obj, opt, type Static, str, unknown } from "@earendil-works/pi-sch
 /** A model as `<provider>/<id>`, the way config.json writes it. A host maps it to its own model reference. */
 export const ModelName = str({ pattern: "^[^/]+/.+$" });
 
+const Role = obj({ model: opt(ModelName), thinking: opt(str({ minLength: 1 })) });
+export type Role = Static<typeof Role>;
+
+/** The roles by name. `"*"` gives the fields that a name does not give. */
+export const Roles = map(Role);
+export type Roles = Static<typeof Roles>;
+
 /** One turn of one agent. The host's agent tool takes it. */
 export const AgentCall = obj({
 	/** Shown to people. */

@@ -1,16 +1,9 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { arr, compile, int, map, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
-import { ModelName } from "./host.ts";
+import { arr, compile, int, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
+import { type Role, Roles } from "./host.ts";
 import { messageOf } from "./text.ts";
-
-const Role = obj({ model: opt(ModelName), thinking: opt(str({ minLength: 1 })) });
-export type Role = Static<typeof Role>;
-
-/** The roles by name. `"*"` gives the fields that a name does not give. */
-export const Roles = map(Role);
-export type Roles = Static<typeof Roles>;
 
 /** What config.json holds, and what the global one and the project's one give together. */
 const Config = obj({

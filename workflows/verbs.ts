@@ -1,8 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { Harness } from "@earendil-works/pi-durable";
 import { arr, int, map, obj, oneOf, opt, type Static, str, unknown } from "@earendil-works/pi-schema";
-import { Roles } from "./config.ts";
-import { ModelName } from "./host.ts";
+import { ModelName, Roles } from "./host.ts";
 
 const Key = str({ minLength: 1, maxLength: 200, description: "The run's key. The same key is the same run." });
 
