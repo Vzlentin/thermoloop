@@ -1,0 +1,16 @@
+{
+	"name": "pi-workflows",
+	"keywords": [
+		"pi-package"
+	],
+	"license": "MIT",
+	"type": "module",
+	"pi": {
+		"extensions": [
+			"./extension.ts"
+		],
+		"skills": [
+			"./skills"
+		]
+	}
+}

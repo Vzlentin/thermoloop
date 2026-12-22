@@ -67,6 +67,7 @@ export function onHarness(name: string, run: (host: HarnessHost) => Promise<void
 			await run({
 				cwd,
 				configDir,
+				defaultModel: `${PROVIDER}/${MODELS[0]}`,
 				otherModel: `${PROVIDER}/${MODELS[1]}`,
 				turns(next) {
 					answer = next;

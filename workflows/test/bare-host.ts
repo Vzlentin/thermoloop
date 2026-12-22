@@ -108,6 +108,7 @@ export async function openBareHost(env: Readonly<Record<string, string>> = {}): 
 	return {
 		cwd,
 		configDir,
+		defaultModel: `${PROVIDER}/${MODELS[0]}`,
 		otherModel: `${PROVIDER}/${MODELS[1]}`,
 		questions,
 		hidden,

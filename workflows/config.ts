@@ -9,7 +9,7 @@ const Role = obj({ model: opt(ModelName), thinking: opt(str({ minLength: 1 })) }
 export type Role = Static<typeof Role>;
 
 /** The roles by name. `"*"` gives the fields that a name does not give. */
-const Roles = map(Role);
+export const Roles = map(Role);
 export type Roles = Static<typeof Roles>;
 
 /** What config.json holds, and what the global one and the project's one give together. */
@@ -70,7 +70,7 @@ export function roleOf(roles: Roles, name: string): Role {
 }
 
 /** For each name and field, `first` wins, also with its `"*"` over a name of `second`. */
-function mergeRoles(first: Roles, second: Roles): Roles {
+export function mergeRoles(first: Roles, second: Roles): Roles {
 	const names = new Set([...Object.keys(first), ...Object.keys(second)]);
 
 	return Object.fromEntries([...names].map((name) => [name, { ...roleOf(second, name), ...roleOf(first, name) }]));

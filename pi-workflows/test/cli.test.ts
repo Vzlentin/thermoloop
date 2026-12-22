@@ -36,6 +36,7 @@ return { status: args.status, report: ["one", "two"] };`,
 	outer: `phase("work"); log("hello"); await sh("true"); await run("inner"); return { status: "shipped" };`,
 	inner: `await sh("echo no >&2; false", { settle: true }); return 1;`,
 	clash: `export const meta = { args: { json: { type: "boolean" } } };`,
+	judged: `return agent("judge it", { as: "judge" });`,
 };
 
 let host: BareHost;
@@ -161,6 +162,14 @@ describe("the arguments of a workflow", () => {
 		[["answer", "key"], "missing <text>"],
 		[["answer", "key", " "], "the answer needs a text that is not blank"],
 		[["resume", "key"], "the answer needs a text that is not blank"],
+		[["echo", "a", "--agents", "judge"], "--agents 'judge' must be <name>=<provider>/<id>:<thinking>"],
+		[["echo", "a", "--agents", "=fake/other"], "--agents '=fake/other' must be <name>=<provider>/<id>:<thinking>"],
+		[["echo", "a", "--agents", "judge=:"], "--agents 'judge=:' must be <name>=<provider>/<id>:<thinking>"],
+		[
+			["echo", "a", "--agents", "judge=other:high"],
+			"--agents 'judge=other:high' has a model that is not <provider>/<id>",
+		],
+		[["echo", "a", "--agents", "judge=:low,judge=fake/other"], "--agents 'judge=fake/other' gives judge again"],
 	])("exits 2 with the usage for %j, and starts nothing", async (args, message) => {
 		const before = (await host.list()).length;
 		const { code, out, err } = await cli(args);
@@ -169,6 +178,19 @@ describe("the arguments of a workflow", () => {
 		expect(err[0]).toContain(message);
 		expect(err[1]).toMatch(/^usage: workflows/);
 		expect((await host.list()).length).toBe(before);
+	});
+
+	it("gives the agents of the run the model and thinking of --agents", async () => {
+		const models: (string | undefined)[] = [];
+
+		host.turns(({ model }) => {
+			models.push(model);
+
+			return { text: "judged" };
+		});
+		const { code, out } = await cli(["judged", "--agents", ` *=${host.otherModel}:high `]);
+
+		expect([code, out[1], models]).toEqual([0, "judged", [host.otherModel]]);
 	});
 
 	it("exits 1 for what the host refuses, and for a script that takes a flag of the command", async () => {
@@ -200,7 +222,7 @@ describe("the arguments of a workflow", () => {
 		expect(await cli(["echo", "--help"])).toEqual({
 			code: 0,
 			out: [
-				"usage: workflows echo [--note <file.md | text>] [--rounds <n>] [--mode <value>] [--deep] [<item.md | text>] [--detach] [--json]",
+				"usage: workflows echo [--note <file.md | text>] [--rounds <n>] [--mode <value>] [--deep] [<item.md | text>] [--agents <role>=<provider>/<id>:<thinking>,...] [--detach] [--json]",
 				"Gives its arguments.",
 			],
 			err: [],

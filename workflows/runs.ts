@@ -5,6 +5,7 @@ import type { Context } from "@earendil-works/chord/context";
 import type { Harness, TaskId, Tx } from "@earendil-works/pi-durable";
 import { loadBundle } from "./bundle.ts";
 import { TOOLS } from "./call.ts";
+import { mergeRoles } from "./config.ts";
 import { createRun } from "./create.ts";
 import type { Host } from "./host.ts";
 import { addRun, detailOf, type Records, type RunRecord, readRun, taskOf, viewOf } from "./record.ts";
@@ -90,11 +91,13 @@ export function verbsOf(host: Host, records: Records): Verbs {
 }
 
 /** The bundle and the record of a new run. */
-async function load(host: Host, { key, workflow, script, args = {}, cwd }: StartRequest) {
+async function load(host: Host, { key, workflow, script, args = {}, cwd, roles }: StartRequest) {
 	if (!isAbsolute(cwd)) throw new Error(`cwd must be an absolute path: ${cwd}`);
 
 	if (!(await stat(cwd).catch(() => undefined))?.isDirectory()) throw new Error(`cwd is not a folder: ${cwd}`);
 	const bundle = await loadBundle(host.kitDir, host.configDir, cwd);
+
+	if (roles !== undefined) bundle.config.roles = mergeRoles(roles, bundle.config.roles ?? {});
 
 	const run = await createRun(host, bundle, {
 		key,

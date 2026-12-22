@@ -1,0 +1,187 @@
+import { join } from "node:path";
+import { type AssistantMessage, type Message, type TranscriptContext } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import {
+	type AgentSession,
+	createAgentSession,
+	DefaultResourceLoader,
+	type ExtensionUIContext,
+	ModelRuntime,
+	SessionManager,
+} from "@earendil-works/pi-coding-agent";
+import { root, textOf } from "../../harness/test/helpers.ts";
+import extension from "../extension.ts";
+
+/** The model of the chat itself, beside the fake model of the runs. */
+const CHAT = { provider: "chat", id: "chat-1" } as const;
+
+/** The methods of the UI that only show what they get. */
+const OTHERS = [
+	"notify",
+	"setWorkingMessage",
+	"setWorkingVisible",
+	"setWorkingIndicator",
+	"setHiddenThinkingLabel",
+	"setWidget",
+	"setFooter",
+	"setHeader",
+	"setTitle",
+	"pasteToEditor",
+	"setEditorText",
+	"addAutocompleteProvider",
+	"setEditorComponent",
+	"getEditorComponent",
+	"setToolsExpanded",
+];
+
+/** The last message of one request of the chat's model. */
+export type ChatTurn = { readonly role: Message["role"]; readonly text: string };
+
+/** What a select of the UI got. */
+export type Select = { readonly title: string; readonly options: readonly string[] };
+
+/** A Pi chat in the test process, with the extension of pi-workflows, in the folder of a harness host. */
+export interface Chat {
+	readonly session: AgentSession;
+	readonly file: string;
+	/** Each request of the chat's model, by its last message. */
+	readonly turns: readonly ChatTurn[];
+	/** The status texts of the UI, by key, without the cleared ones. */
+	readonly statuses: ReadonlyMap<string, string>;
+	/** The selects of the UI, in order. */
+	readonly selects: readonly Select[];
+	/** Each text that the UI got, in order. */
+	readonly shown: readonly string[];
+	/**
+	 * What the chat's model does on a request: the arguments of a call of the `workflow` tool, or nothing for a text
+	 * answer. A request after a tool result always gets a text answer.
+	 */
+	act(next: (turn: ChatTurn) => unknown | Promise<unknown>): void;
+	/** Which option a select of the UI takes. */
+	choose(next: (select: Select) => string | undefined): void;
+	/** The texts of the custom messages of the session. */
+	messages(): string[];
+	close(): Promise<void>;
+}
+
+/** Opens a chat on `file`, or on a new session file. */
+export async function openChat(cwd: string, file?: string): Promise<Chat> {
+	const turns: ChatTurn[] = [];
+	const statuses = new Map<string, string>();
+	const selects: Select[] = [];
+	const shown: string[] = [];
+	let act: (turn: ChatTurn) => unknown | Promise<unknown> = () => undefined;
+	let choose: (select: Select) => string | undefined = () => undefined;
+	const faux = fauxProvider({ provider: CHAT.provider, models: [{ id: CHAT.id }] });
+
+	const respond = async (context: TranscriptContext): Promise<AssistantMessage> => {
+		faux.appendResponses([respond]);
+		const last = context.messages.at(-1);
+		const turn: ChatTurn = { role: last?.role ?? "user", text: last === undefined ? "" : textOf(last) };
+
+		turns.push(turn);
+		const call = turn.role === "toolResult" ? undefined : await act(turn);
+
+		if (call === undefined) return fauxAssistantMessage("ok");
+
+		// SAFETY: the test gives the arguments of a tool call.
+		return fauxAssistantMessage(fauxToolCall("workflow", call as Record<string, never>), { stopReason: "toolUse" });
+	};
+
+	faux.appendResponses([respond]);
+	const agentDir = join(root, "agent");
+	const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json") });
+
+	modelRuntime.registerNativeProvider(faux.provider);
+	const resourceLoader = new DefaultResourceLoader({ cwd, agentDir, extensionFactories: [extension] });
+
+	await resourceLoader.reload();
+	const sessionManager =
+		file === undefined ? SessionManager.create(cwd, join(root, "sessions")) : SessionManager.open(file);
+	const { session } = await createAgentSession({
+		cwd,
+		agentDir,
+		modelRuntime,
+		model: faux.getModel(),
+		resourceLoader,
+		sessionManager,
+	});
+
+	const record = (...values: unknown[]) => {
+		for (const value of values.flat()) if (typeof value === "string") shown.push(value);
+	};
+
+	const shows = (...values: unknown[]): undefined => void record(...values);
+	const ui = {
+		...Object.fromEntries(OTHERS.map((name) => [name, shows])),
+		setStatus(key: string, text: string | undefined) {
+			if (text === undefined) statuses.delete(key);
+			else statuses.set(key, text);
+		},
+		async select(title: string, options: string[]) {
+			const select = { title, options };
+
+			selects.push(select);
+			record(title, options);
+
+			return choose(select);
+		},
+		confirm: async (...values: unknown[]) => (record(...values), false),
+		input: async (...values: unknown[]) => shows(...values),
+		editor: async (...values: unknown[]) => shows(...values),
+		custom: async () => undefined,
+		onTerminalInput: () => () => {},
+		getEditorText: () => "",
+		getAllThemes: () => [],
+		getTheme: () => undefined,
+		getToolsExpanded: () => false,
+		setTheme: () => ({ success: false }),
+		// SAFETY: a theme that colours nothing.
+		theme: new Proxy(
+			{},
+			{
+				get:
+					() =>
+					(...values: unknown[]) =>
+						values.at(-1),
+			},
+		),
+		// SAFETY: the UI of RPC mode, which shows texts and dialogs and draws no component.
+	} as unknown as ExtensionUIContext;
+
+	await session.bindExtensions({ uiContext: ui, mode: "rpc" });
+
+	return {
+		session,
+		get file() {
+			return session.sessionFile ?? "";
+		},
+		turns,
+		statuses,
+		selects,
+		shown,
+		act(next) {
+			act = next;
+		},
+		choose(next) {
+			choose = next;
+		},
+		messages: () =>
+			session.sessionManager
+				.getEntries()
+				.flatMap((entry) =>
+					entry.type === "custom_message"
+						? [
+								typeof entry.content === "string"
+									? entry.content
+									: textOf({ role: "user", content: entry.content, timestamp: 0 }),
+							]
+						: [],
+				),
+		async close() {
+			await session.abort();
+			await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+			session.dispose();
+		},
+	};
+}

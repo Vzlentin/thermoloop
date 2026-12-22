@@ -11,7 +11,7 @@ import { UsageError } from "./usage.ts";
 
 const USAGE = [
 	"workflows",
-	"workflows <name> [args] [--detach] [--json]",
+	"workflows <name> [args] [--agents <role>=<provider>/<id>:<thinking>,...] [--detach] [--json]",
 	"workflows <name> --help",
 	...Object.values(COMMANDS).map(({ usage }) => usage),
 ].join("\n       ");
@@ -78,11 +78,17 @@ async function start(workflow: string, argv: readonly string[], shell: Shell): P
 		return 0;
 	}
 
-	const { args, detach, json } = await parseStart(workflow, meta, argv, shell.stdin);
+	const { args, detach, json, roles } = await parseStart(workflow, meta, argv, shell.stdin);
 
 	// A Ctrl+C that also ends the writer of stdin arrives in the same turn as the end of stdin, after it.
 	await setImmediate(undefined, { signal: shell.interrupt });
-	const run = await door.call("start", { key: randomBytes(6).toString("hex"), workflow, args, cwd });
+	const run = await door.call("start", {
+		key: randomBytes(6).toString("hex"),
+		workflow,
+		args,
+		cwd,
+		...(roles === undefined ? {} : { roles }),
+	});
 
 	// With --json, stdout has only JSON. A person who follows the run still needs its key.
 	if (!json) stdout(`run ${run.key}`);
