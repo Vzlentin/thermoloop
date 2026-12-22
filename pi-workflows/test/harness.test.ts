@@ -1,4 +1,5 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +10,9 @@ import { git, repository, write } from "../../workflows/test/support.ts";
 import { onHarness, type Turn } from "./harness-host.ts";
 
 const BIN = fileURLToPath(new URL("../bin.ts", import.meta.url));
+
+const PIPED = `export const meta = { args: { item: { type: "text" } } };
+return args.item.length;`;
 
 /** Runs the `workflows` command in `cwd`, with an empty stdin. */
 function command(cwd: string, ...args: string[]): Promise<{ code: unknown; stdout: string; stderr: string }> {
@@ -44,6 +48,22 @@ describe("the workflows command", () => {
 			stdout: "",
 			stderr: "workflows: no run none\n",
 		});
+	});
+
+	onHarness("starts no run after Ctrl+C in the read of stdin", async (host) => {
+		await write(join(host.cwd, ".workflows/scripts/piped.js"), PIPED);
+		const child = spawn(process.execPath, [BIN, "piped"], { cwd: host.cwd, stdio: ["pipe", "ignore", "inherit"] });
+		const exited = once(child, "exit");
+
+		// More than a pipe holds, so the command reads it when the write ends.
+		await new Promise((resolve) => child.stdin.write("part ".repeat(100_000), resolve));
+		// Ctrl+C also ends the program that writes to the pipe, so the command can see both at once.
+		child.kill("SIGSTOP");
+		child.kill("SIGINT");
+		child.stdin.end();
+		child.kill("SIGCONT");
+		expect(await exited).toEqual([130, null]);
+		expect(await host.list()).toEqual([]);
 	});
 });
 

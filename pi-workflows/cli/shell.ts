@@ -14,7 +14,7 @@ export type Shell = {
 	/** Each prints one line. */
 	readonly stdout: (line: string) => void;
 	readonly stderr: (line: string) => void;
-	/** Aborted by Ctrl+C: the command leaves the run that it follows, and the run goes on. */
+	/** Aborted by Ctrl+C: the command starts no run, or leaves the run that it follows, and the run goes on. */
 	readonly interrupt: AbortSignal;
 };
 

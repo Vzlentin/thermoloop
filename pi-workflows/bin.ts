@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { addAbortSignal } from "node:stream";
 import { text } from "node:stream/consumers";
 import { main } from "./cli/main.ts";
 import { harnessDoor } from "./door.ts";
@@ -14,7 +15,7 @@ process.exitCode = await main(process.argv.slice(2), {
 	cwd: process.cwd(),
 	kitDir: KIT_DIR,
 	configDir: CONFIG_DIR,
-	stdin: async () => (process.stdin.isTTY ? undefined : text(process.stdin)),
+	stdin: async () => (process.stdin.isTTY ? undefined : text(addAbortSignal(interrupt.signal, process.stdin))),
 	stdout: (line) => process.stdout.write(`${line}\n`),
 	stderr: (line) => process.stderr.write(`${line}\n`),
 	interrupt: interrupt.signal,

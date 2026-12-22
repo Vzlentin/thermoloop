@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
 import { loadBundle } from "../../workflows/bundle.ts";
 import { readMeta } from "../../workflows/meta.ts";
 import { messageOf } from "../../workflows/text.ts";
 import { parseStart, usageOf } from "./args.ts";
 import { COMMANDS } from "./commands.ts";
 import { follow } from "./follow.ts";
-import type { Shell } from "./shell.ts";
+import { INTERRUPTED, type Shell } from "./shell.ts";
 import { UsageError } from "./usage.ts";
 
 const USAGE = [
@@ -33,6 +34,7 @@ export async function main([name, ...args]: readonly string[], shell: Shell): Pr
 
 		return await (command === undefined ? start(name, args, shell) : command.run(shell, args, command.usage));
 	} catch (error) {
+		if (error instanceof Error && error.name === "AbortError") return INTERRUPTED;
 		shell.stderr(`workflows: ${messageOf(error)}`);
 
 		// A door carries only the message of an error.
@@ -77,6 +79,9 @@ async function start(workflow: string, argv: readonly string[], shell: Shell): P
 	}
 
 	const { args, detach, json } = await parseStart(workflow, meta, argv, shell.stdin);
+
+	// A Ctrl+C that also ends the writer of stdin arrives in the same turn as the end of stdin, after it.
+	await setImmediate(undefined, { signal: shell.interrupt });
 	const run = await door.call("start", { key: randomBytes(6).toString("hex"), workflow, args, cwd });
 
 	// With --json, stdout has only JSON. A person who follows the run still needs its key.
