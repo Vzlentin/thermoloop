@@ -72,7 +72,7 @@ describe("session end", () => {
 			expect(await stateOf(handle)).toBe("busy");
 			gates.get("Task:\nReload me")?.resolve();
 			await until(() => second.deliveries.length === 1);
-			expect(second.deliveries[0]).toMatchObject({ source: "child", handle, failed: false });
+			expect(second.deliveries[0]).toMatchObject({ source: "child", handle, end: "answered" });
 		} finally {
 			second.listener.close();
 		}
@@ -95,8 +95,8 @@ describe("session end", () => {
 			await until(() => resumed.deliveries.length === 2);
 			expect(resumed.deliveries).toEqual(
 				expect.arrayContaining([
-					{ source: "child", handle: busy, text: `${busy} was aborted`, failed: true },
-					expect.objectContaining({ source: "child", handle: done, failed: false }),
+					{ source: "child", handle: busy, text: `${busy} was aborted`, end: "failed" },
+					expect.objectContaining({ source: "child", handle: done, end: "answered" }),
 				]),
 			);
 			await sleep(500);
@@ -181,7 +181,7 @@ describe("session end", () => {
 			expect(await stateOf(handle)).toBe("busy");
 			gates.get("Task:\nRestart keep")?.resolve();
 			await until(() => answers.deliveries.length === 1);
-			expect(answers.deliveries[0]).toMatchObject({ source: "child", handle, failed: false });
+			expect(answers.deliveries[0]).toMatchObject({ source: "child", handle, end: "answered" });
 		} finally {
 			answers.listener.close();
 		}

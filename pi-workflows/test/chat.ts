@@ -63,6 +63,8 @@ export interface Chat {
 	readonly selects: readonly Select[];
 	/** Each text that the UI got, in order. */
 	readonly shown: readonly string[];
+	/** How many times the UI was asked to draw a component of its own. */
+	readonly customs: number;
 	/**
 	 * What the chat's model does on a request: the arguments of a call of the `workflow` tool, or nothing for a text
 	 * answer. A request after a tool result always gets a text answer.
@@ -70,17 +72,27 @@ export interface Chat {
 	act(next: (turn: ChatTurn) => unknown | Promise<unknown>): void;
 	/** Which option a select of the UI takes. */
 	choose(next: (select: Select) => string | undefined): void;
+	/** Puts `text` in the editor, as the person types it. */
+	type(text: string): void;
 	/** The texts of the custom messages of the session. */
 	messages(): string[];
 	close(): Promise<void>;
 }
 
-/** Opens a chat on `file`, or on a new session file, that runs on `model`. */
-export async function openChat(cwd: string, file?: string, model: ChatModel = CHAT): Promise<Chat> {
+export type ChatOptions = { readonly model?: ChatModel; readonly mode?: "rpc" | "tui" };
+
+/** Opens a chat on `file`, or on a new session file, that runs on `model` in the mode `mode` of Pi. */
+export async function openChat(
+	cwd: string,
+	file?: string,
+	{ model = CHAT, mode = "rpc" }: ChatOptions = {},
+): Promise<Chat> {
 	const turns: ChatTurn[] = [];
 	const statuses = new Map<string, string>();
 	const selects: Select[] = [];
 	const shown: string[] = [];
+	let customs = 0;
+	let editor = "";
 	let act: (turn: ChatTurn) => unknown | Promise<unknown> = () => undefined;
 	let choose: (select: Select) => string | undefined = () => undefined;
 	const faux = fauxProvider({ provider: model.provider, models: [{ id: model.id, reasoning: true }] });
@@ -141,9 +153,9 @@ export async function openChat(cwd: string, file?: string, model: ChatModel = CH
 		confirm: async (...values: unknown[]) => (record(...values), false),
 		input: async (...values: unknown[]) => shows(...values),
 		editor: async (...values: unknown[]) => shows(...values),
-		custom: async () => undefined,
+		custom: async () => void (customs += 1),
 		onTerminalInput: () => () => {},
-		getEditorText: () => "",
+		getEditorText: () => editor,
 		getAllThemes: () => [],
 		getTheme: () => undefined,
 		getToolsExpanded: () => false,
@@ -158,10 +170,10 @@ export async function openChat(cwd: string, file?: string, model: ChatModel = CH
 						values.at(-1),
 			},
 		),
-		// SAFETY: the UI of RPC mode, which shows texts and dialogs and draws no component.
+		// SAFETY: a UI that shows texts and dialogs and draws no component.
 	} as unknown as ExtensionUIContext;
 
-	await session.bindExtensions({ uiContext: ui, mode: "rpc" });
+	await session.bindExtensions({ uiContext: ui, mode });
 
 	return {
 		session,
@@ -172,11 +184,17 @@ export async function openChat(cwd: string, file?: string, model: ChatModel = CH
 		statuses,
 		selects,
 		shown,
+		get customs() {
+			return customs;
+		},
 		act(next) {
 			act = next;
 		},
 		choose(next) {
 			choose = next;
+		},
+		type(text) {
+			editor = text;
 		},
 		messages: () =>
 			session.sessionManager

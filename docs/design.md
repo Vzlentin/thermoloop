@@ -70,12 +70,14 @@ Each host has its own store. pi-agents and pi-workflows never use the store of P
 | **It gets a home** | The harness host of the project | A new session in the project |
 | **The engine runs the script** | The same | The same |
 | **A step needs an agent** | The host starts a conversation | The plugin starts a subagent |
-| **You watch** | `/subagent` or `harness attach` opens the TUI | The session of the run, on any device. It has the title of the run as its name, and an entry at the top of its chat shows the run live: its state, its result, its phases and a Stop button |
+| **You watch** | `/workflows` or `workflows attach <key>` opens an agent of the run in the TUI | The session of the run, on any device. It has the title of the run as its name, and an entry at the top of its chat shows the run live: its state, its result, its phases and a Stop button |
 | **It asks you something** | The chat that started it, or the CLI | The Inbox, also on the phone, and a message to the chat whose agent started it |
 | **It waits** | No process | No process |
 | **It ends** | The result comes back to the chat that started it | A message with the result comes to the chat whose agent started it |
 
-In Pi, the extension of the chat that started a run follows it with the verbs `show` and `wait`. It posts the end of the run and each question as a message in the chat, once each. Those messages in the session mark what the chat has, so a reload of Pi gives nothing twice, and a run that ended while Pi was closed comes back when the session starts.
+In Pi, the extension of the chat that started a run follows it with the verbs `show` and `wait`. It posts the end of the run and each question as a message in the chat, once each. Those messages in the session mark what the chat has, so a reload of Pi gives nothing twice, and a run that ended while Pi was closed comes back when the session starts. A message waits while the person types, by the same rule as the answers of subagents (`pi-agents/typing.ts`). The person sees only the question, or the end in a few lines: the state, the branch, the score or the reason, and the findings. The agent also gets how to answer.
+
+A view of a run gives `folder`, the folder that started it, beside `cwd`, the folder that it works in, which is its worktree when it has one. `/workflows` lists the runs whose `folder` is the folder of the chat. After the choice of a run, it shows its steps, state and question, then opens one of its agents, also those of its child runs, with the one that works first. `workflows attach <key>` opens the agent that works, else the last one. Both take the agents and their titles, as `implementer of ship slug-truncate`, from one function, `pi-workflows/cli/agents.ts`.
 
 Every start carries a key. The same key gives the same run, so a retry never starts a second one. The workflows keep the keys: a host does not know them. Every project without a host of its own shares one host, so a start with the key of a run of another folder is refused, and the error names that folder.
 
@@ -104,7 +106,7 @@ The shared part takes the pi-durable module from the host and imports only its t
 
 | Door | Calls |
 | --- | --- |
-| The `workflows` CLI and `/workflows` | The verbs, through the socket of the harness |
+| The `workflows` CLI and `/workflows` | The verbs, through the socket of the harness. To open an agent, `attach` of pi-agents |
 | The `workflow` tool in Pi and in Pi Roam | The verbs, with the same schema |
 | A button in Pi Roam, "Start" on a card | The verbs, through the plugin |
 
@@ -119,6 +121,7 @@ The functions that a script can call (`agent`, `session`, `sh`, `ok`, `input`, `
 | The verbs and their schemas | workflows | a door |
 | The config: its shape and its reading | workflows | a host |
 | What `ship` or `land` does | kit | anywhere else |
+| What a workflow is for, and its arguments | the `meta` of its script. A start with an unknown workflow lists them, and one with a wrong argument gives those of its workflow. A script without a description is a part of others, and is not in the list | a door, a skill |
 | How an agent runs on a machine with Pi | harness, for `/subagent` and for the workflows | workflows |
 | How a conversation looks in a terminal | tui | pi-agents, pi-workflows |
 | The words of the `harness` command | harness, and `attach` in pi-agents, which joins it with the tui | pi-workflows |

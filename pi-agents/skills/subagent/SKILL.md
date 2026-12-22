@@ -37,7 +37,7 @@ Spawn prints `Spawned <name> (<handle>)`. The handle is the short hex ID in pare
 
 ## Answers and wait
 
-When a child finishes, its answer comes to you as a message that starts a turn. Use `wait` only when you need the answer in this turn. `notify: false` on `spawn` or `send` turns off this message; then get the answers with `wait`.
+When a child finishes, its answer comes to you as a message that starts a turn. When the user stopped its turn, the message says that it was stopped. Use `wait` only when you need the answer in this turn. `notify: false` on `spawn` or `send` turns off this message; then get the answers with `wait`.
 
 ```json
 { "action": "status", "handle": "<handle>" }
@@ -47,7 +47,7 @@ When a child finishes, its answer comes to you as a message that starts a turn. 
 
 Use `list` at any time to find the subagents of this session again, with their handles, names, and current states.
 
-`wait` waits until the subagent answers its last message, up to `timeout` seconds (default 1800), and gives its answer. If an earlier answer of the spawn or a `send` was never given by a `wait`, it gives those answers first, oldest first, each under a `--- Answer <i> of <n> ---` line. It fails when the last turn failed, and the error still includes the earlier answers. When a message already gave the answer, `wait` gives `No new answers: the last answer came as a message.` `subagent` tool calls in one message run in message order, so a `wait` after a `send` in the same message waits for the answer to that message.
+`wait` waits until the subagent answers its last message, up to `timeout` seconds (default 1800), and gives its answer. If an earlier answer of the spawn or a `send` was never given by a `wait`, it gives those answers first, oldest first, each under a `--- Answer <i> of <n> ---` line. It fails when the last turn failed, and the error still includes the earlier answers. It says `<handle> was stopped` when the user stopped the last turn. When a message already gave the answer, `wait` gives `No new answers: the last answer came as a message.` `subagent` tool calls in one message run in message order, so a `wait` after a `send` in the same message waits for the answer to that message.
 
 ## Query
 
@@ -81,7 +81,7 @@ The host puts the line `[from <name> (<handle>)]` before each message that an ag
 
 Stop every subagent when you no longer need it; do not leave completed subagents idle. This stops its work and the work of its own children. The subagent keeps its conversation: `list` and `status` show it as `ended`, `wait` on it fails, and a `send` resumes it with its history. The end of your Pi session ends your subagents the same way, and a resumed session gets their waiting answers. Keep an idle subagent only when you expect concrete follow-up work, then stop it afterward.
 
-For humans, not for you: the interactive `/subagent` command lists the subagents of the session. It shows the chosen one in the terminal, where the user can write to it, until `/quit`. In a terminal, `harness attach [--host <name>] <handle>` does the same.
+For humans, not for you: the interactive `/subagent` command lists the subagents of the session. It shows the chosen one in the terminal, where the user can write to it. Esc or `/quit` leaves the view, and the subagent goes on. Only `/abort` stops its turn. In a terminal, `harness attach [--host <name>] <handle>` does the same.
 
 ## CLI
 

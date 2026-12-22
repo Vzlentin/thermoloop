@@ -8,7 +8,6 @@
 // `message`, so that a caller can squash the change with it. Every Git step is safe to repeat: a resume runs a step
 // again when its result was not saved.
 export const meta = {
-	description: "Implement a plan in the current directory, and commit the change.",
 	args: {
 		plan: { type: "text", positional: true, label: "plan", required: true },
 		message: { type: "string" },

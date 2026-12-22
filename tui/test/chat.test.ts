@@ -204,32 +204,56 @@ describe("the composer", () => {
 		await vi.waitFor(() => expect(chat.sent).toEqual(["plan the change"]));
 	});
 
-	it("aborts a busy agent on escape, and does not abort an idle one", async () => {
-		const idle = showChat(view([user(1, "Hello"), assistant(2, "Hi.")]));
+	for (const columns of [50, 120]) {
+		const terminal = { columns };
 
-		await untilShown(idle, "Hi.");
-		idle.send(ESC);
-		await idle.quiet();
-		expect(idle.aborts()).toBe(0);
+		it(`leaves the view on escape with an empty draft, and does not abort a busy agent, at ${columns} columns`, async () => {
+			const chat = showChat(view([user(1, "Work")], { "pi.live": live() }), { terminal });
+			let left = false;
+			void chat.closed.then(() => (left = true));
 
-		const busy = showChat(view([user(1, "Work")], { "pi.live": live() }));
+			await untilShown(chat, "Work");
+			chat.send(ESC);
 
-		await untilShown(busy, "Work");
-		busy.send(ESC);
+			await vi.waitFor(() => expect(left).toBe(true), { timeout: 10_000 });
+			expect(chat.aborts()).toBe(0);
+		});
 
-		await vi.waitFor(() => expect(busy.aborts()).toBe(1));
-	});
+		it(`clears the draft on escape and keeps the view, at ${columns} columns`, async () => {
+			const chat = showChat(view([user(1, "Work")], { "pi.live": live() }), { terminal });
+			let left = false;
+			void chat.closed.then(() => (left = true));
 
-	it("aborts on /abort, and sends nothing", async () => {
-		const chat = showChat(view([user(1, "Work")], { "pi.live": live() }));
+			await untilShown(chat, "Work");
+			chat.type("my draft");
+			await untilShown(chat, "my draft");
+			chat.send(ESC);
 
-		await untilShown(chat, "Work");
-		chat.type("/abort");
-		chat.send(ENTER);
+			await vi.waitFor(() => expect(text(chat)).not.toContain("my draft"));
+			await chat.quiet();
+			expect(left).toBe(false);
+			expect(chat.aborts()).toBe(0);
+			expect(chat.sent).toEqual([]);
+		});
 
-		await vi.waitFor(() => expect(chat.aborts()).toBe(1));
-		expect(chat.sent).toEqual([]);
-	});
+		it(`aborts on /abort, and sends nothing, at ${columns} columns`, async () => {
+			const chat = showChat(view([user(1, "Work")], { "pi.live": live() }), { terminal });
+
+			await untilShown(chat, "Work");
+			chat.type("/abort");
+			chat.send(ENTER);
+
+			await vi.waitFor(() => expect(chat.aborts()).toBe(1));
+			expect(chat.sent).toEqual([]);
+		});
+
+		it(`shows how to leave and how to stop the agent, at ${columns} columns`, async () => {
+			const chat = showChat(view([user(1, "Work")], { "pi.live": live() }), { terminal });
+
+			await untilShown(chat, /\besc\b/);
+			await untilShown(chat, /\/abort\b/);
+		});
+	}
 
 	it("quits on ctrl+c in an empty composer, and ends the watch", async () => {
 		const chat = showChat(view([user(1, "Hello")]));

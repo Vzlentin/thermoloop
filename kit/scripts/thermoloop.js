@@ -16,7 +16,7 @@
 // `--repo <path>` runs it in the checkout of that local repository, as from its directory, and commits there.
 // Every Git step is safe to repeat: a resume runs a step again when its result was not saved.
 export const meta = {
-	description: "Review a change (the current branch, a PR, a ref or a range), and fix it in rounds until the reviewer answers SHIP.",
+	description: "Review a change (a PR number, a branch, a ref or a range A..B, else the current branch), and fix it in rounds until the reviewer answers SHIP.",
 	args: {
 		change: { type: "string", positional: true },
 		item: { type: "text", label: "work item" },

@@ -123,6 +123,27 @@ export const CONFORMANCE: readonly ConformanceCase[] = [
 		},
 	},
 	{
+		name: "answers a start of an unknown workflow with those of the project and of the kit, and their arguments",
+		async run(host) {
+			const scripts = join(host.cwd, ".workflows", "scripts");
+			const mine = `{ description: "Mine.", args: { item: { type: "text", required: true }, n: { type: "number", default: 2 } } }`;
+
+			await mkdir(scripts, { recursive: true });
+			await writeFile(join(scripts, "mine.js"), `export const meta = ${mine};\nreturn 1;`);
+			await assert.rejects(host.start({ key: "which", workflow: "?", cwd: host.cwd }), (error: Error) => {
+				assert.match(error.message, /\n- mine \{ item: text, n\?: number = 2 \}: Mine\.$/m);
+				assert.match(error.message, /\n- judge \{ change\?: string, .*\brepo\?: string \}: Judge /);
+
+				return true;
+			});
+			await assert.rejects(
+				host.start({ key: "which", workflow: "mine", args: { goal: "x" }, cwd: host.cwd }),
+				/mine: no argument goal\. Its args: \{ item: text, n\?: number = 2 \}/,
+			);
+			assert.deepEqual(await host.list(), []);
+		},
+	},
+	{
 		name: "refuses a key of a run in another folder, and names the key and the folder of that run",
 		async run(host) {
 			const request = script(host, "owned", `return 1;`);

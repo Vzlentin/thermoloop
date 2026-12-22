@@ -82,12 +82,17 @@ afterAll(async () => {
 	await tearDown();
 });
 
-/** Attaches a fake terminal to the child `handle` of the main host. */
-function attached(handle: string): FakeTerminal {
+/** Attaches a fake terminal to the child `handle` of the main host, with the title `title` when given. */
+function attached(handle: string, title?: string): { terminal: FakeTerminal; done: Promise<void> } {
 	const terminal = fakeTerminal();
-	screens.push({ terminal, done: attach(handle, { host: MAIN_HOST, terminal: terminal.terminal }) });
+	const done = attach(handle, {
+		host: MAIN_HOST,
+		terminal: terminal.terminal,
+		...(title === undefined ? {} : { title }),
+	});
+	screens.push({ terminal, done });
 
-	return terminal;
+	return { terminal, done };
 }
 
 /** What the `harness` command prints for `args`, in a process where `HARNESS_HOST` is `host`. */
@@ -138,7 +143,7 @@ describe("harness attach", () => {
 			cwd: root,
 			prompt: "Stream",
 		});
-		const terminal = attached(child.handle);
+		const { terminal } = attached(child.handle);
 
 		await vi.waitFor(() => expect(shown(terminal)).toMatch(/\bword1\b/), { timeout: 30_000 });
 		expect(shown(terminal)).not.toMatch(/\bword80\b/);
@@ -162,16 +167,32 @@ describe("harness attach", () => {
 		}
 	});
 
-	it("stops a busy child on escape", async () => {
-		gates.set("Hold", Promise.withResolvers());
+	it("leaves on escape, and the busy child keeps working", async () => {
+		const gate = Promise.withResolvers<void>();
+		gates.set("Hold", gate);
 		const child = await spawnAs("attach-test", "Hold", { notify: false });
 		await until(() => called("Hold") === 1);
-		const terminal = attached(child.handle);
+		const { terminal, done } = attached(child.handle);
+		let left = false;
+		void done.then(() => (left = true));
 
 		await vi.waitFor(() => expect(shown(terminal)).toContain("Hold"), { timeout: 30_000 });
 		terminal.send("\x1b");
 
+		await vi.waitFor(() => expect(left).toBe(true), { timeout: 10_000 });
+		expect(await stateOf(child.handle)).toBe("busy");
+		gate.resolve();
 		await untilState(child.handle, "idle");
-		expect(aborted.has("Hold")).toBe(true);
+		expect(aborted.has("Hold")).toBe(false);
+	});
+
+	it("shows the given title in the status line, in place of the name of the child", async () => {
+		const child = await spawnAs("attach-test", "Titled", { notify: false });
+		await untilState(child.handle, "idle");
+		const { terminal } = attached(child.handle, "implementer of ship");
+		const status = () => terminal.screen().findLast((row) => row.trim().length > 0) ?? "";
+
+		await vi.waitFor(() => expect(status()).toContain("implementer of ship"), { timeout: 30_000 });
+		expect(status()).not.toContain(child.handle);
 	});
 });

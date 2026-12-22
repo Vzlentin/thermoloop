@@ -528,7 +528,7 @@ export class Push {
 
 		if (main === undefined) return undefined;
 		const answer = await child.settled(context, main);
-		const { text, failed, read } = await unreadAnswers(child, handle, record, main, answer, record.requests, context);
+		const { text, end, read } = await unreadAnswers(child, handle, record, main, answer, record.requests, context);
 
 		if (read <= record.read) return undefined;
 		const named = record.name === undefined ? { handle } : { handle, name: record.name };
@@ -536,7 +536,7 @@ export class Push {
 		return {
 			key: handle,
 			requestId: pushRequest(handle, read),
-			delivery: { source: "child", ...named, text, failed },
+			delivery: { source: "child", ...named, text, end },
 			steers: false,
 			stays: async (tx) => {
 				if (this.#active.has(handle)) return false;

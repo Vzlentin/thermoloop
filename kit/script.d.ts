@@ -14,7 +14,10 @@
  * after its leading comments. A script uses it with the JSDoc tag `@type {Meta}`.
  */
 type Meta = {
-	/** One line that says what the script does. */
+	/**
+	 * One line that says what the script does, for whoever starts it. A script without it is a part of others: a run can
+	 * start it, and no list offers it to an agent.
+	 */
 	description?: string;
 	/**
 	 * The arguments, by name: `args.<name>` in the script. `number` is a positive integer. The value of a `text` that is

@@ -4,6 +4,9 @@
 		"pi-package"
 	],
 	"license": "MIT",
+	"bin": {
+		"workflows": "./bin.ts"
+	},
 	"type": "module",
 	"pi": {
 		"extensions": [

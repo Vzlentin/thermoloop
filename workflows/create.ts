@@ -1,9 +1,11 @@
+import { realpath } from "node:fs/promises";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { type Bundle, checkPrompts } from "./bundle.ts";
 import type { Host } from "./host.ts";
-import { readMeta } from "./meta.ts";
+import { argsLine, readMeta } from "./meta.ts";
 import { placeChild, placeRoot } from "./place.ts";
 import type { RunRecord } from "./record.ts";
+import { messageOf } from "./text.ts";
 
 /** A run to create. */
 export type NewRun = {
@@ -27,16 +29,35 @@ export async function createRun(
 ): Promise<Omit<RunRecord, "owner">> {
 	const source = script ?? (Object.hasOwn(bundle.scripts, workflow) ? bundle.scripts[workflow] : undefined);
 
-	if (source === undefined) throw new Error(`no workflow ${workflow}`);
+	if (source === undefined) {
+		throw new Error(`no workflow ${workflow}${parent === undefined ? await offerOf(bundle.scripts) : ""}`);
+	}
+
 	checkPrompts(source, workflow, bundle.prompts);
 	const meta = await readMeta(source, workflow);
 	const unplaced = { workflow, meta, args, cwd, key, runsDir };
 	const exit = meta.exit === undefined ? {} : { exit: meta.exit };
-	const base = { workflow, source, ...exit, startedIn: cwd, startedAt, steps: [], log: [] };
+	const base = { workflow, source, ...exit, folder: await realpath(cwd), startedAt, steps: [], log: [] };
 
 	if (parent === undefined) return { ...base, ...(await placeRoot(unplaced)), root: key, prompts: {} };
 	const { prompts, ...placed } = await placeChild(unplaced, bundle);
 	const { root, prompts: inherited } = parent.run;
 
 	return { ...base, ...placed, root, parent: parent.key, prompts: { ...inherited, ...prompts } };
+}
+
+/** The workflows that a person or an agent can start, from the `meta` of each: those that have a description. */
+async function offerOf(scripts: Bundle["scripts"]): Promise<string> {
+	const lines = await Promise.all(
+		Object.entries(scripts).map(async ([name, source]) => {
+			const meta = await readMeta(source, name).catch(messageOf);
+
+			// One script that is wrong does not hide the others.
+			if (typeof meta === "string") return [meta];
+
+			return meta.description === undefined ? [] : [`${name} ${argsLine(meta)}: ${meta.description}`];
+		}),
+	);
+
+	return [". The workflows, with their args (a `text` can be the path of a .md file):", ...lines.flat()].join("\n- ");
 }

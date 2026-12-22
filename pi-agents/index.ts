@@ -12,6 +12,7 @@ import { displayName } from "../harness/protocol/handle.ts";
 import { type ChildInfo, type Delivery, deliveryText, errorMessage } from "../harness/protocol/requests.ts";
 import { runTool, TOOL_DESCRIPTION, ToolArgs, ToolOutput, type ToolScope } from "../harness/tool.ts";
 import { openConversation } from "./open.ts";
+import { Typing } from "./typing.ts";
 
 /** The type of the Pi message that brings deliveries to the session. */
 const CUSTOM_TYPE = "subagent-answer";
@@ -24,9 +25,6 @@ const SINGLE_RUN_MODES: ReadonlySet<ExtensionContext["mode"]> = new Set(["print"
 
 /** How often the live line reads the children, and a held answer looks at the editor again. */
 const TICK_MS = 1000;
-
-/** How long a submit of the user holds the answers, so that his message comes first, unless a run starts sooner. */
-const SUBMIT_HOLD_MS = 2000;
 
 /** The most children that the live line names. */
 const LIVE_LIMIT = 5;
@@ -67,34 +65,12 @@ type Session = {
 
 export default function piAgents(pi: ExtensionAPI): void {
 	let session: Session | undefined;
-	let idle = true;
-	let submittedAt = 0;
+	const typing = new Typing();
 	/**
 	 * The messages of the replies that are not in the transcript yet, and the function that says whether Pi took each.
 	 * A message is `armed` once a run of Pi can take it: the end of that run without it means that Pi dropped it.
 	 */
 	const unsettled = new Map<readonly Delivery[], { armed: boolean; settle: (taken: boolean) => void }>();
-	/** The replies that wait for the user to empty the editor or for a run to start, and whether they may go. */
-	const held = new Set<(go: boolean) => void>();
-
-	/** Whether an answer must wait: the session is idle, and the user types or has just submitted. */
-	const userTypes = (): boolean => {
-		const ctx = session?.ctx;
-
-		if (!idle || ctx === undefined || !ctx.hasUI) return false;
-
-		return ctx.ui.getEditorText() !== "" || Date.now() - submittedAt < SUBMIT_HOLD_MS;
-	};
-
-	const release = (go: boolean): void => {
-		for (const resolve of held) resolve(go);
-		held.clear();
-	};
-
-	const wake = (): void => {
-		if (!userTypes()) release(true);
-	};
-
 	/** Says to each message of `unsettled` that `which` gives whether Pi took it, and forgets it. */
 	const settle = (which: (details: readonly Delivery[]) => boolean, taken: boolean): void => {
 		for (const [details, { settle: settled }] of unsettled) {
@@ -109,11 +85,13 @@ export default function piAgents(pi: ExtensionAPI): void {
 	const deliver = async (deliveries: readonly Delivery[]): Promise<boolean> => {
 		// The host holds the answers of the children while Pi works, but a reply can cross the `busy` request that says
 		// so. A refusal makes the host give it again once the run settles.
-		if (!idle && session?.holdsWhileBusy && deliveries.some(({ source }) => source === "child")) return false;
+		if (!typing.idle && session?.holdsWhileBusy && deliveries.some(({ source }) => source === "child")) return false;
 
-		if (userTypes() && !(await new Promise<boolean>((resolve) => held.add(resolve)))) return false;
+		const handles = deliveries.flatMap((delivery) => (delivery.source === "child" ? [delivery.handle] : []));
+
+		if (!(await typing.hold(handles))) return false;
 		const { promise, resolve } = Promise.withResolvers<boolean>();
-		unsettled.set(deliveries, { armed: !idle, settle: resolve });
+		unsettled.set(deliveries, { armed: !typing.idle, settle: resolve });
 
 		pi.sendMessage(
 			{
@@ -130,7 +108,7 @@ export default function piAgents(pi: ExtensionAPI): void {
 
 	const showLive = (current: Session, children: readonly ChildInfo[] | undefined): void => {
 		if (session !== current) return;
-		const line = liveLine(current.ctx, children);
+		const line = liveLine(current.ctx, children, (handle) => typing.holds(handle));
 
 		if (line === current.shown) return;
 		current.shown = line;
@@ -138,7 +116,7 @@ export default function piAgents(pi: ExtensionAPI): void {
 	};
 
 	const tick = async (current: Session): Promise<void> => {
-		wake();
+		typing.wake();
 
 		if (!current.ctx.hasUI || current.reading) return;
 		current.reading = true;
@@ -153,7 +131,7 @@ export default function piAgents(pi: ExtensionAPI): void {
 	};
 
 	const end = (): void => {
-		release(false);
+		typing.end();
 		settle(() => true, false);
 
 		if (session === undefined) return;
@@ -205,7 +183,7 @@ export default function piAgents(pi: ExtensionAPI): void {
 			const options = children.map((child) => `${displayName(child)}  ${child.state}`);
 			const child = children[options.indexOf((await ctx.ui.select("Open a subagent", options)) ?? "")];
 
-			if (child !== undefined) await openConversation(ctx, child);
+			if (child !== undefined) await openConversation(ctx, child.handle);
 		},
 	});
 
@@ -235,12 +213,11 @@ export default function piAgents(pi: ExtensionAPI): void {
 			reading: false,
 		};
 		session = current;
+		typing.begin(ctx);
 		void tick(current);
 	});
 
-	pi.on("input", () => {
-		if (idle) submittedAt = Date.now();
-	});
+	pi.on("input", () => typing.input());
 
 	pi.on("session_info_changed", ({ name }) => {
 		if (session === undefined || name === undefined) return;
@@ -259,16 +236,14 @@ export default function piAgents(pi: ExtensionAPI): void {
 	});
 
 	pi.on("agent_start", () => {
-		idle = false;
-
 		for (const each of unsettled.values()) each.armed = true;
-		wake();
+		typing.start();
 
 		if (session?.holdsWhileBusy) void session.listener.busy(true);
 	});
 
 	pi.on("agent_settled", () => {
-		idle = true;
+		typing.settle();
 		settle((details) => unsettled.get(details)?.armed === true, false);
 		void session?.listener.busy(false);
 	});
@@ -276,13 +251,24 @@ export default function piAgents(pi: ExtensionAPI): void {
 	pi.on("session_shutdown", end);
 }
 
-/** The line of the children of `children` that have not ended: the first `LIVE_LIMIT`, then `+<n>`. Empty for none. */
-function liveLine(ctx: ExtensionContext, children: readonly ChildInfo[] | undefined): string {
+/**
+ * The line of the children of `children` that have not ended: the first `LIVE_LIMIT`, then `+<n>`. Empty for none. A
+ * child whose answer `held` holds for the typing of the user shows that its answer waits.
+ */
+function liveLine(
+	ctx: ExtensionContext,
+	children: readonly ChildInfo[] | undefined,
+	held: (handle: string) => boolean,
+): string {
 	const { theme } = ctx.ui;
 	const live = children?.filter(({ state }) => state !== "ended") ?? [];
 	const shown = live
 		.slice(0, LIVE_LIMIT)
-		.map(({ name, handle, state }) => theme.fg(STATE_COLORS[state], `${name ?? handle}:${state}`));
+		.map(({ name, handle, state }) =>
+			held(handle)
+				? theme.fg("warning", `${name ?? handle}:answer waits`)
+				: theme.fg(STATE_COLORS[state], `${name ?? handle}:${state}`),
+		);
 
 	if (live.length > shown.length) shown.push(theme.fg("muted", `+${live.length - shown.length}`));
 

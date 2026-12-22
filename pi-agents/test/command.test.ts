@@ -53,12 +53,13 @@ describe("/subagent", () => {
 	});
 
 	onPi(
-		"names the command that shows the chosen subagent, when Pi has no terminal",
+		"says that the view of the chosen subagent needs a terminal, and names no command, when Pi has no terminal",
 		async (pi) => {
 			const { handle, closed } = await openChild(pi);
 
 			await closed;
-			expect(pi.ui.notifications).toEqual([expect.stringContaining(`harness attach ${handle}`)]);
+			expect(pi.ui.notifications).toEqual([expect.stringMatching(new RegExp(`\\b${handle}\\b.*\\bterminal\\b`))]);
+			expect(pi.ui.notifications.join("\n")).not.toContain("harness");
 		},
 		{ mode: "rpc" },
 	);

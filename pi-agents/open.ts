@@ -1,14 +1,17 @@
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import type { ChildInfo } from "../harness/protocol/requests.ts";
 import { attach } from "./attach.ts";
 
 /**
- * Shows `child` in the terminal of Pi until the user quits the view, then gives the terminal back to the chat. Outside
- * the terminal mode of Pi, it gives the command that shows the child.
+ * Shows the agent `handle` in the terminal of Pi, with `title` when given, until the user leaves the view, then gives
+ * the terminal back to the chat. Outside the terminal mode of Pi, it says that the view needs that mode.
  */
-export async function openConversation({ mode, ui }: ExtensionCommandContext, { handle }: ChildInfo): Promise<void> {
+export async function openConversation(
+	{ mode, ui }: ExtensionCommandContext,
+	handle: string,
+	title?: string,
+): Promise<void> {
 	if (mode !== "tui") {
-		ui.notify(`Run in a terminal: harness attach ${handle}`, "info");
+		ui.notify(`The view of ${title ?? handle} needs the terminal mode of Pi`, "info");
 
 		return;
 	}
@@ -17,7 +20,7 @@ export async function openConversation({ mode, ui }: ExtensionCommandContext, { 
 		tui.stop({ preserveScreen: true });
 
 		try {
-			await attach(handle, { terminal: tui.terminal });
+			await attach(handle, { terminal: tui.terminal, ...(title === undefined ? {} : { title }) });
 		} finally {
 			tui.start();
 			tui.requestRender(true);

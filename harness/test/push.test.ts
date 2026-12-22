@@ -70,7 +70,7 @@ describe("push", () => {
 			gates.get("Task:\nTree leaf")?.resolve();
 			await until(() => answers.deliveries.length === 1);
 			const [delivery] = answers.deliveries;
-			expect(delivery).toMatchObject({ source: "child", handle: tree, failed: false });
+			expect(delivery).toMatchObject({ source: "child", handle: tree, end: "answered" });
 			expect(delivery?.text).toContain(`Answer to subagent nested (${branch}) finished`);
 			// The answer of the leaf went to the branch, and the branch's to the tree, each once. Pushes of earlier tests can
 			// still come, so only the pushes of this tree count.
@@ -116,7 +116,7 @@ describe("push", () => {
 		}
 	});
 
-	it("pushes a failed turn with the error of wait, and a turn that the user aborted as an answer", async () => {
+	it("pushes a failed turn with the error of wait, and a turn that the user aborted as stopped", async () => {
 		const caller = "fail-session";
 		gates.set("Task:\nAbort me", Promise.withResolvers());
 		const answers = listenAnswers(caller);
@@ -128,7 +128,7 @@ describe("push", () => {
 				source: "child",
 				handle: failed,
 				text: `${failed} failed: overloaded`,
-				failed: true,
+				end: "failed",
 			});
 			expect(answers.deliveries.map(deliveryText)).toEqual([
 				`subagent ${failed} failed\n\n${failed} failed: overloaded`,
@@ -140,12 +140,10 @@ describe("push", () => {
 			expect(answers.deliveries[1]).toEqual({
 				source: "child",
 				handle: aborted,
-				text: `The user aborted the turn of ${aborted}.`,
-				failed: false,
+				text: expect.stringContaining("stopped"),
+				end: "stopped",
 			});
-			expect(answers.deliveries.map(deliveryText)[1]).toBe(
-				`subagent ${aborted} finished\n\nThe user aborted the turn of ${aborted}.`,
-			);
+			expect(answers.deliveries.map(deliveryText)[1]).toMatch(new RegExp(`^subagent ${aborted} was stopped\n\n`));
 		} finally {
 			answers.listener.close();
 		}
@@ -176,7 +174,7 @@ describe("push", () => {
 			await until(() => answers.deliveries.length === 1);
 			await sleep(300);
 			expect(answers.deliveries).toEqual([
-				{ source: "child", handle, text: `The user aborted the turn of ${handle}.`, failed: false },
+				{ source: "child", handle, text: expect.stringContaining("stopped"), end: "stopped" },
 			]);
 		} finally {
 			answers.listener.close();
@@ -380,7 +378,7 @@ describe("push", () => {
 		const caller = "unacked-session";
 		const first = await openAnswers(caller);
 		const { handle } = await spawnAs(caller, "Task:\nUnacked", { notify: true });
-		const delivery = { source: "child", handle, text: "Answer to Task:\nUnacked", failed: false };
+		const delivery = { source: "child", handle, text: "Answer to Task:\nUnacked", end: "answered" };
 		expect(await first.reply).toEqual([delivery]);
 		first.client.close();
 		const next = await openAnswers(caller);
@@ -566,7 +564,7 @@ describe("push", () => {
 					source: "child",
 					handle,
 					text: `${handle} was aborted`,
-					failed: true,
+					end: "failed",
 				});
 			} finally {
 				resumed.listener.close();

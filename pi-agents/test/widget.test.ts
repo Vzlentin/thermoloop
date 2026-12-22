@@ -1,5 +1,6 @@
 import { describe, expect, vi } from "vite-plus/test";
-import { onPi, QUIET_MS, sleep, spawnedHandle } from "./pi-session.ts";
+import { untilState } from "../../harness/test/helpers.ts";
+import { onPi, QUIET_MS, sleep, spawnedHandle, untilAnswers } from "./pi-session.ts";
 
 describe("the live line", () => {
 	onPi("shows nothing without children", async (pi) => {
@@ -17,6 +18,21 @@ describe("the live line", () => {
 		await vi.waitFor(() => expect(pi.ui.widgetText()).toContain("kid:idle"), { timeout: 30_000 });
 		await pi.call({ action: "stop", handle });
 		await vi.waitFor(() => expect(pi.ui.widgetText()).toBe(""), { timeout: 30_000 });
+	});
+
+	onPi("shows that the answer of a child waits while the editor has text", async (pi) => {
+		const release = pi.holdChild("Task:\nWork");
+		const handle = spawnedHandle(await pi.call({ action: "spawn", name: "kid", prompts: ["Work"] }));
+
+		await vi.waitFor(() => expect(pi.ui.widgetText()).toContain("kid:busy"), { timeout: 30_000 });
+		pi.ui.type("A draft");
+		release();
+		await untilState(handle, "idle");
+
+		await vi.waitFor(() => expect(pi.ui.widgetText()).toMatch(/\bkid\b.*\bwait/), { timeout: 30_000 });
+		pi.ui.type("");
+		await untilAnswers(pi, 1);
+		await vi.waitFor(() => expect(pi.ui.widgetText()).not.toMatch(/wait/), { timeout: 30_000 });
 	});
 
 	onPi("names the first five children, then the count of the others", async (pi) => {

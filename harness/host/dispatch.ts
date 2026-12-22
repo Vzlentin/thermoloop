@@ -298,7 +298,7 @@ async function spawnChild(request: RequestOf<"spawn">, handler: Handler): Promis
 	return found.info();
 }
 
-async function waitChild(request: RequestOf<"wait">, handler: Handler): Promise<{ answer: string }> {
+async function waitChild(request: RequestOf<"wait">, handler: Handler): Promise<Replies["wait"]> {
 	const record = await childRecord(handler.harness, request.handle);
 	const child = await childOf(handler, record);
 	const timeout = AbortSignal.timeout(request.timeout * 1000);
@@ -325,9 +325,9 @@ async function waitChild(request: RequestOf<"wait">, handler: Handler): Promise<
 	}
 
 	// A failed last turn is an error that still gives the earlier answers.
-	if (text.failed) throw new Error(text.text);
+	if (text.end === "failed") throw new Error(text.text);
 
-	return { answer: text.text };
+	return text.end === "stopped" ? { answer: text.text, stopped: true } : { answer: text.text };
 }
 
 /** What Pi's global settings give a spawn. */

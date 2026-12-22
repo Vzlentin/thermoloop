@@ -16,18 +16,24 @@ costs model calls.
   comes to this chat.
 - Do not edit or commit in the worktree of a run while the run goes on.
 
+## Show a run to the person
+
+- `list` gives the runs of all folders, newest first. Each run has the `folder` that started it. The runs of this
+  project are those whose `folder` is the cwd.
+- To watch or steer an agent of a run, the person types `/workflows`. It lists the runs of this folder. After the
+  choice of a run, it shows the run, then opens one of its agents, also those of its child runs, in the terminal view.
+- Name no shell command to the person. Name `/workflows`.
+
 ## Choose the workflow
 
-| The user wants                                                                   | Workflow     | `args`                    |
-| -------------------------------------------------------------------------------- | ------------ | ------------------------- |
-| one change, from an idea, an issue or a file, on a new branch                    | `ship`       | `item`                    |
-| a larger goal, in parts, on one new branch                                       | `campaign`   | `goal`                    |
-| a review of a change that exists, then fixes of what the review finds, in rounds | `thermoloop` | `change`, optional `item` |
-| a score of a change that exists, with no edit                                    | `judge`      | `change`, optional `item` |
+| The user wants                                                                   | Workflow     |
+| -------------------------------------------------------------------------------- | ------------ |
+| one change, from an idea, an issue or a file, on a new branch                    | `ship`       |
+| a larger goal, in parts, on one new branch                                       | `campaign`   |
+| a review of a change that exists, then fixes of what the review finds, in rounds | `thermoloop` |
+| a score of a change that exists, with no edit                                    | `judge`      |
 
-- `item` and `goal` take the text itself, or the path of a `.md` file.
-- Leave out `change` for the current branch. Else give a pull request number, a branch, a ref or a range `A..B`.
-- Give only the args that the user asks for, such as `rounds` or `base`.
+A project can have more. Give only the args that the workflow needs or that the user asks for.
 
 ```json
 {
@@ -35,7 +41,7 @@ costs model calls.
 		"key": "<a new short name>",
 		"workflow": "ship",
 		"cwd": "<the absolute path of the project>",
-		"args": { "item": "<text or file.md>" }
+		"args": {}
 	}
 }
 ```

@@ -1,9 +1,13 @@
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import type { Theme } from "@earendil-works/pi-coding-agent";
+import type { Component } from "@earendil-works/pi-tui";
 import { describe, expect, vi } from "vite-plus/test";
+import { textOf } from "../../harness/test/helpers.ts";
 import type { FakeAnswer } from "../../workflows/test/conformance.ts";
 import { write } from "../../workflows/test/support.ts";
 import { VERBS } from "../../workflows/verbs.ts";
-import { type Chat, type ChatModel, openChat } from "./chat.ts";
+import { type Chat, type ChatModel, type ChatOptions, openChat } from "./chat.ts";
 import { type HarnessHost, onHarness, type Turn } from "./harness-host.ts";
 
 const SCRIPTS = {
@@ -12,7 +16,37 @@ const SCRIPTS = {
 	quick: `return "quick result";`,
 	asks: `await sh("echo ready"); const color = await input("Which color?"); return "took " + color;`,
 	gated: `phase("waiting"); while (!(await ok("test -e go"))) await sleep(200); return "late result";`,
+	staffed: `await agent("review it", { as: "reviewer" }); return run("inner");`,
+	inner: `return agent("build it", { as: "implementer" });`,
+	judged: `title("Build the long goal text");
+return { status: "rejected", change: { repository: "/repo", branch: "feat/the-branch" }, score: 0.5, findings: ["F1: the test is missing"] };`,
+	failing: `title("Broken goal text"); throw new Error("broken badly");`,
 };
+
+/** A shell command of the \`workflows\` CLI, which an install does not put on the PATH. */
+const COMMAND = /(?<![/\w-])workflows (?:answer|show|list|log|wait|stop|resume|attach)\b/;
+
+/** A theme that colours nothing: each method gives its text. */
+const PLAIN = new Proxy(
+	{},
+	{
+		get:
+			() =>
+			(...args: unknown[]) =>
+				args.findLast((arg) => typeof arg === "string") ?? "",
+	},
+) as Theme;
+
+/** The rows of `component` at 120 columns that are not blank, without colours. */
+function rowsOf(component: Component | undefined): string[] {
+	return (
+		component
+			?.render(120)
+			// oxlint-disable-next-line no-control-regex -- the colours of the terminal.
+			.map((row) => row.replace(/\x1b\[[0-9;]*m/g, "").trim())
+			.filter((row) => row !== "") ?? []
+	);
+}
 
 const WAIT = { timeout: 30_000, interval: 50 };
 
@@ -58,9 +92,9 @@ async function inChat(
 	host: HarnessHost,
 	test: (chat: Chat) => Promise<void>,
 	file?: string,
-	model?: ChatModel,
+	options?: ChatOptions,
 ): Promise<void> {
-	const chat = await openChat(host.cwd, file, model);
+	const chat = await openChat(host.cwd, file, options);
 
 	try {
 		await test(chat);
@@ -221,7 +255,7 @@ describe("the model of a run that a chat starts", () => {
 				expect((await host.show("k-solo", 30_000)).run.state).toBe("completed");
 			},
 			undefined,
-			CHAT_MODEL,
+			{ model: CHAT_MODEL },
 		);
 		expect(modelOf(turns, "solo turn")).toEqual({ model: host.otherModel, thinking: "high" });
 	});
@@ -248,7 +282,7 @@ describe("the model of a run that a chat starts", () => {
 				expect((await host.show("k-long", 30_000)).run.state).toBe("completed");
 			},
 			undefined,
-			CHAT_MODEL,
+			{ model: CHAT_MODEL },
 		);
 
 		for (const text of ["early turn", "late turn", "child turn"]) {
@@ -275,7 +309,7 @@ describe("the model of a run that a chat starts", () => {
 				expect((await host.show("k-roles", 30_000)).run.state).toBe("completed");
 			},
 			undefined,
-			CHAT_MODEL,
+			{ model: CHAT_MODEL },
 		);
 		const judge = modelOf(turns, "judge turn");
 
@@ -283,6 +317,148 @@ describe("the model of a run that a chat starts", () => {
 		expect(judge.thinking).not.toBe("high");
 		expect(modelOf(turns, "fixer turn")).toEqual({ model: host.otherModel, thinking: "high" });
 	});
+});
+
+describe("the messages of a run", () => {
+	onHarness("start no turn while the person types, and come once the editor is empty", async (host) => {
+		await project(host);
+
+		await inChat(host, async (chat) => {
+			starts(chat, host);
+			chat.type("a draft");
+			await chat.session.prompt("start k-draft-end quick");
+			await chat.session.prompt("start k-draft-asks asks");
+			await vi.waitFor(async () => {
+				expect((await host.show("k-draft-end")).run.state).toBe("completed");
+				expect((await host.show("k-draft-asks")).run.state).toBe("waiting");
+			}, WAIT);
+			const turns = chat.turns.length;
+
+			await pause(6000);
+			expect([...about(chat, "k-draft-end"), ...about(chat, "k-draft-asks")]).toEqual([]);
+			expect(chat.turns.length).toBe(turns);
+
+			chat.type("");
+			await vi.waitFor(() => {
+				expect(about(chat, "k-draft-end")).toHaveLength(1);
+				expect(about(chat, "k-draft-asks")).toHaveLength(1);
+			}, WAIT);
+			await vi.waitFor(() => {
+				for (const message of [...about(chat, "k-draft-end"), ...about(chat, "k-draft-asks")]) {
+					expect(chat.turns).toContainEqual({ role: "user", text: message });
+				}
+			}, WAIT);
+			await pause(1000);
+			expect([about(chat, "k-draft-end").length, about(chat, "k-draft-asks").length]).toEqual([1, 1]);
+		});
+	});
+
+	onHarness("show the person only the question, and give the agent the instructions too", async (host) => {
+		await project(host);
+
+		await inChat(host, async (chat) => {
+			starts(chat, host);
+			await chat.session.prompt("start k-shown asks");
+			await vi.waitFor(() => expect(about(chat, "k-shown")).toHaveLength(1), WAIT);
+			const [content = ""] = about(chat, "k-shown");
+			const message = chat.session.messages.findLast(
+				(each) => each.role === "custom" && each.customType === "workflow",
+			);
+
+			if (message?.role !== "custom") throw new Error("no message of the run");
+			const renderer = chat.session.extensionRunner.getMessageRenderer("workflow");
+			const shown = rowsOf(renderer?.(message, { expanded: false, outputPad: 0 } as never, PLAIN)).join("\n");
+
+			expect(shown).toContain("Which color?");
+			for (const line of content.split("\n").filter((each) => each.trim() !== "" && !each.includes("Which color?"))) {
+				expect(shown).not.toContain(line.trim());
+			}
+			expect(content).toContain("Which color?");
+			expect(content).toMatch(/\banswer\b/i);
+		});
+	});
+
+	onHarness(
+		"say how a run ended: its state, its branch, its score or reason and its findings, not its title",
+		async (host) => {
+			await project(host);
+
+			await inChat(host, async (chat) => {
+				starts(chat, host);
+				await chat.session.prompt("start k-judged judged");
+				await chat.session.prompt("start k-failing failing");
+				await vi.waitFor(() => {
+					expect(about(chat, "k-judged")).toHaveLength(1);
+					expect(about(chat, "k-failing")).toHaveLength(1);
+				}, WAIT);
+				const [judged = ""] = about(chat, "k-judged");
+				const [failing = ""] = about(chat, "k-failing");
+
+				expect(judged).toContain("rejected");
+				expect(judged).toContain("feat/the-branch");
+				expect(judged).toMatch(/0\.5|50 ?%/);
+				expect(judged).toContain("F1: the test is missing");
+				expect(judged).not.toContain("Build the long goal text");
+				expect(failing).toMatch(/failed/i);
+				expect(failing).toContain("broken badly");
+				expect(failing).not.toContain("Broken goal text");
+			});
+		},
+	);
+
+	onHarness(
+		"name no workflows command, and show one short line for the call and the result of the tool",
+		async (host) => {
+			await project(host);
+
+			await inChat(host, async (chat) => {
+				const args = start(host, "k-words", "asks");
+
+				chat.act(({ role, text }) => (role === "user" && text === "ask me" ? args : undefined));
+				await chat.session.prompt("ask me");
+				await vi.waitFor(() => expect(about(chat, "k-words")).toHaveLength(1), WAIT);
+				chat.choose(({ options }) => options.find((option) => option.includes("k-words")));
+				await chat.session.prompt("/workflows");
+
+				const result = chat.session.messages.find((each) => each.role === "toolResult" && each.toolName === "workflow");
+
+				if (result?.role !== "toolResult") throw new Error("no result of the workflow tool");
+				expect(JSON.parse(textOf(result))).toMatchObject({ key: "k-words" });
+				const tool = chat.session.getToolDefinition("workflow");
+				const context = {
+					args,
+					toolCallId: "call-1",
+					invalidate: () => {},
+					lastComponent: undefined,
+					state: {},
+					cwd: host.cwd,
+					executionStarted: true,
+					argsComplete: true,
+					isPartial: false,
+					expanded: false,
+					showImages: false,
+					isError: false,
+				} as never;
+				const call = rowsOf(tool?.renderCall?.(args, PLAIN, context));
+				const shown = rowsOf(
+					tool?.renderResult?.(
+						{ content: result.content, details: result.details },
+						{ expanded: false, isPartial: false },
+						PLAIN,
+						context,
+					),
+				);
+
+				for (const rows of [call, shown]) {
+					expect(rows).toHaveLength(1);
+					expect(rows[0]).not.toContain("{");
+				}
+				for (const text of [...chat.messages(), ...chat.shown, ...chat.turns.map(({ text }) => text)]) {
+					expect(text).not.toMatch(COMMAND);
+				}
+			});
+		},
+	);
 });
 
 describe("the status line", () => {
@@ -335,5 +511,65 @@ describe("/workflows", () => {
 			for (const { label } of steps) expect(shown).toContain(label);
 			expect(shown).toContain("Which color?");
 		});
+	});
+
+	onHarness("lists only the runs that started in the folder of the chat", async (host) => {
+		await project(host);
+		const other = join(host.cwd, "..", "other");
+
+		await mkdir(other);
+		await host.start({ key: "k-here", workflow: "quick", cwd: host.cwd });
+		await host.start({ key: "k-other", workflow: "other", script: "return 1;", cwd: other });
+		expect((await host.show("k-other", 30_000)).run.state).toBe("completed");
+
+		await inChat(host, async (chat) => {
+			await chat.session.prompt("/workflows");
+			const [list] = chat.selects;
+
+			expect(list?.options.some((option) => option.includes("k-here"))).toBe(true);
+			expect(list?.options.some((option) => option.includes("k-other"))).toBe(false);
+		});
+	});
+
+	onHarness("opens an agent of the chosen run or of its child runs, the working one first", async (host) => {
+		await project(host);
+		const asked = Promise.withResolvers<void>();
+		const held = Promise.withResolvers<void>();
+
+		host.turns(async ({ prompt }) => {
+			if (!prompt.includes("build it")) return { text: "reviewed" };
+			asked.resolve();
+			await held.promise;
+
+			return { text: "BUILT" };
+		});
+		await host.start({ key: "k-staffed", workflow: "staffed", cwd: host.cwd });
+		await asked.promise;
+
+		try {
+			await inChat(
+				host,
+				async (chat) => {
+					chat.choose(({ options }) =>
+						chat.selects.length === 1 ? options.find((option) => option.includes("k-staffed")) : options[0],
+					);
+					await chat.session.prompt("/workflows");
+					const agents = chat.selects[1];
+
+					expect(agents?.options).toHaveLength(2);
+					expect(agents?.options[0]).toContain("implementer");
+					expect(agents?.options[1]).toContain("reviewer");
+					const run = chat.shown.findIndex((text) => text.startsWith("run k-staffed"));
+
+					expect(run).toBeGreaterThan(chat.shown.indexOf(chat.selects[0]?.options.at(-1) ?? ""));
+					expect(run).toBeLessThan(chat.shown.indexOf("Open an agent"));
+					expect(chat.customs).toBe(1);
+				},
+				undefined,
+				{ mode: "tui" },
+			);
+		} finally {
+			held.resolve();
+		}
 	});
 });

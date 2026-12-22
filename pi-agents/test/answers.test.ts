@@ -85,6 +85,18 @@ describe("the answers of the children", () => {
 		expect(pi.answers()).toEqual([expect.stringContaining(ANSWER)]);
 	});
 
+	onPi("say that a child whose turn was aborted was stopped", async (pi) => {
+		pi.holdChild(TASK);
+		const handle = await spawnChild(pi);
+
+		await untilState(handle, "busy");
+		await request({ type: "abort", handle }, { start: false });
+		await untilAnswers(pi, 1);
+
+		expect(pi.answers()[0]).toMatch(/^subagent .* was stopped\n/);
+		expect(pi.answers()[0]).not.toContain("finished");
+	});
+
 	onPi("come when a reload finds no host, because a session that spawned starts it", async (pi) => {
 		const release = pi.holdChild(TASK);
 

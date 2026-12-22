@@ -5,11 +5,12 @@ import { type Conversation, show } from "../tui/index.ts";
 
 /**
  * Shows the agent `handle` of the harness host `host` on `terminal`, and steers it, until the user quits. Without
- * `host`, the host comes from `HARNESS_HOST` and the cwd. It starts the host when none runs.
+ * `host`, the host comes from `HARNESS_HOST` and the cwd. It starts the host when none runs. The view shows `title`,
+ * else the name or the handle of the agent.
  */
 export async function attach(
 	handle: string,
-	options: { readonly host?: string | undefined; readonly terminal?: Terminal },
+	options: { readonly host?: string | undefined; readonly terminal?: Terminal; readonly title?: string },
 ): Promise<void> {
 	const client = await connect({ start: true, host: options.host });
 
@@ -19,7 +20,7 @@ export async function attach(
 		const { view, child, lines } = await client.watch(handle);
 
 		const conversation: Conversation = {
-			title: child.name ?? child.handle,
+			title: options.title ?? child.name ?? child.handle,
 			async *watch(signal) {
 				signal.addEventListener("abort", () => client.close(), { once: true });
 				yield view;

@@ -102,7 +102,7 @@ export const ToolOutput = Type.Union([
 			}),
 		]),
 	),
-	result("wait", Type.Object({ answer: Type.String() })),
+	result("wait", Type.Object({ answer: Type.String(), stopped: Type.Optional(Type.Literal(true)) })),
 	result("status", child),
 	result("rename", child),
 	result("list", Type.Array(child)),
@@ -167,7 +167,9 @@ export async function runTool(args: ToolArgs, scope: ToolScope): Promise<ToolRes
 			const target = handle();
 			const waited = await send({ type: "wait", handle: target, timeout: args.timeout ?? 1800 }, signal);
 
-			return { text: `${target} finished\n\n${waited.answer}\n`, data: { action, value: waited } };
+			const ended = waited.stopped === true ? "was stopped" : "finished";
+
+			return { text: `${target} ${ended}\n\n${waited.answer}\n`, data: { action, value: waited } };
 		}
 
 		case "status": {

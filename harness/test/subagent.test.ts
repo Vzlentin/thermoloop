@@ -972,9 +972,7 @@ describe("subagent", () => {
 		const handle = handleOf({ code: 0, stdout: spawned.text, stderr: "" });
 		await until(() => called("Task:\nUser abort wait") === 1);
 		await request({ type: "abort", handle }, { start: false });
-		expect((await runTool({ action: "wait", handle }, scope)).text).toBe(
-			`${handle} finished\n\nThe user aborted the turn of ${handle}.\n`,
-		);
+		expect((await runTool({ action: "wait", handle }, scope)).text).toMatch(new RegExp(`^${handle} was stopped\n\n`));
 	});
 
 	it("waits longer before each new push of a child that fails, and tries again without a commit", async () => {

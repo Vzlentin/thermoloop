@@ -260,15 +260,26 @@ async function respond(
 	const gate = gates.get(prompt);
 
 	if (gate !== undefined) {
-		await Promise.race([
-			gate.promise,
-			new Promise((_, reject) =>
-				options?.signal?.addEventListener("abort", () => {
-					aborted.add(prompt);
-					reject(new Error("aborted"));
-				}),
-			),
-		]);
+		// Only an abort while the gate holds counts: the signal can also abort after the turn.
+		const passed = new AbortController();
+
+		try {
+			await Promise.race([
+				gate.promise,
+				new Promise((_, reject) =>
+					options?.signal?.addEventListener(
+						"abort",
+						() => {
+							aborted.add(prompt);
+							reject(new Error("aborted"));
+						},
+						{ signal: passed.signal },
+					),
+				),
+			]);
+		} finally {
+			passed.abort();
+		}
 	}
 
 	const [first] = script ?? [];

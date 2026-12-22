@@ -7,7 +7,11 @@ const Key = str({ minLength: 1, maxLength: 200, description: "The run's key. The
 
 export const StartRequest = obj({
 	key: Key,
-	workflow: str({ minLength: 1, description: "The name of a workflow of the project or of the kit" }),
+	workflow: str({
+		minLength: 1,
+		description:
+			"A workflow of the project or of the kit. An unknown name, such as `?`, starts nothing and lists them with their args",
+	}),
 	/** The program itself, for a workflow that is no file. */
 	script: opt(str({ minLength: 1 })),
 	args: opt(map(unknown())),
@@ -39,6 +43,9 @@ export const RunView = obj({
 	key: Key,
 	workflow: str(),
 	title: str(),
+	/** The real path of the folder that the run started from. */
+	folder: str(),
+	/** The folder that the run works in: its worktree, or `folder`. */
 	cwd: str(),
 	/** `waiting`: a question is open. `failed`: the script threw. A script that returned is `completed`, whatever its status. */
 	state: oneOf(["running", "waiting", "completed", "failed", "stopped"]),

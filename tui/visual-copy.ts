@@ -43,15 +43,15 @@ type Action =
 	| "copyRaw"
 	| "back";
 
-/** The keys and what they do, for the status line. */
+/** The keys and what they do, for the status line, most needed first: a narrow line drops them from the end. */
 const HINTS: ReadonlyArray<readonly [string, string]> = [
+	["y", "copy"],
+	["esc", "exit"],
 	["j/k", "block"],
 	["{/}", "msg"],
 	["v", "range"],
 	["V", "msg range"],
-	["y", "copy"],
 	["Y", "copy raw"],
-	["esc", "exit"],
 ];
 
 /** The rows that Visual Copy keeps between a selected block and the edge of the view. */
@@ -351,12 +351,12 @@ export class VisualCopy implements Component {
 		);
 
 		const left = `${label} ${place}`;
-
-		const right = HINTS.map(([key, does]) => ink(pen, key, pen.palette.marks.accent) + muted(pen, ` ${does}`)).join(
-			muted(pen, " · "),
-		);
-
 		const room = frame.contentWidth;
+		const hints = HINTS.map(([key, does]) => ink(pen, key, pen.palette.marks.accent) + muted(pen, ` ${does}`));
+		let count = hints.length;
+
+		while (count > 2 && visibleWidth(left) + 3 + visibleWidth(hints.slice(0, count).join(" · ")) > room) count -= 1;
+		const right = hints.slice(0, count).join(muted(pen, " · "));
 		const gap = " ".repeat(Math.max(2, room - visibleWidth(left) - visibleWidth(right) - 1));
 		const border = ink(pen, "─".repeat(room), pen.palette.marks.accent);
 

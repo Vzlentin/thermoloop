@@ -134,6 +134,21 @@ describe("the worktree of a run", () => {
 	});
 });
 
+describe("the view of a run", () => {
+	onHost("gives the folder that the run started from, also when the run works in a worktree", async (host) => {
+		await repository(host.cwd);
+		await host.start({ key: "placed-1", workflow: "test", script: WORK, cwd: host.cwd });
+		await host.start({ key: "here-1", workflow: "test", script: "return 1;", cwd: host.cwd });
+		const placed = (await host.show("placed-1", WAIT)).run;
+		const here = (await host.show("here-1", WAIT)).run;
+
+		expect(placed.state).toBe("completed");
+		expect(placed.folder).toBe(host.cwd);
+		expect(placed.cwd).not.toBe(host.cwd);
+		expect([here.folder, here.cwd]).toEqual([host.cwd, host.cwd]);
+	});
+});
+
 describe("two hosts with one repository", () => {
 	onHost("refuse the same key, and the second one leaves the work of the first alone", async (host) => {
 		const other = await openBareHost();
