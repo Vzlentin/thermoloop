@@ -4,22 +4,21 @@ import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/conte
 import type { CommitChange } from "@earendil-works/pi-durable";
 import { CHILD_DOC_KIND } from "../children/library.ts";
 import type { ChildInfo, Replies, WatchLine } from "../protocol/requests.ts";
-import type { Target } from "../protocol/target.ts";
 import type { WatchOptions } from "./connection.ts";
 import { ChildRecords } from "./records.ts";
-import { type TargetHost, target } from "./targets.ts";
+import { find, type TargetHost } from "./targets.ts";
 
 /**
- * Watches the conversation of `ref`: its view and its child as the state, then an event for each commit to the
+ * Watches the conversation of `handle`: its view and its child as the state, then an event for each commit to the
  * conversation, and one with no ops for each other change of the child, such as a rename or an end. While a slow client
  * drains, pi-durable folds the commits into one replacement of the view. The end of the conversation ends the watch.
  */
 export async function watchConversation(
 	host: TargetHost,
-	ref: Target,
+	handle: string,
 	{ emit, drained, end, signal }: WatchOptions<WatchLine>,
 ): Promise<Replies["watch"]> {
-	const found = await target(host, ref);
+	const found = await find(host, handle);
 	signal.throwIfAborted();
 	let last: ChildInfo | undefined;
 	// The events of the commits and of the child go one at a time, so no event has older info than the one before it.

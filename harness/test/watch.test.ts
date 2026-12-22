@@ -18,7 +18,7 @@ describe("watch", () => {
 	it("gives a line with the state ended after a stop, keeps the watch open, and gives the resume of a send", async () => {
 		const handle = handleOf(await cli(["spawn", "--name", "watched", "--prompt", "Watch the stop"]));
 		await cli(["wait", handle]);
-		const watched = await openWatch({ kind: "child", handle });
+		const watched = await openWatch(handle);
 		let closed = false;
 		void watched.ended.then(() => (closed = true));
 

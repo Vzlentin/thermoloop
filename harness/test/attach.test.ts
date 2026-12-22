@@ -52,7 +52,7 @@ describe("subagent", () => {
 		const handle = handleOf(await cli(["spawn", "--name", "watched", "--prompt", "Watched"]));
 		await until(() => called("Task:\nWatched") === 1);
 		const client = await hostClient();
-		const first = await client.watch({ kind: "child", handle });
+		const first = await client.watch(handle);
 		const lines: WatchLine[] = [];
 		void collect(first.lines, lines);
 
@@ -86,7 +86,7 @@ describe("subagent", () => {
 		const handle = handleOf(await cli(["spawn", "--prompt", "Rename me"]));
 		await cli(["wait", handle]);
 		const client = await hostClient();
-		const watched = await client.watch({ kind: "child", handle });
+		const watched = await client.watch(handle);
 		const lines: WatchLine[] = [];
 		void collect(watched.lines, lines);
 
@@ -104,7 +104,7 @@ describe("subagent", () => {
 		const handle = handleOf(await cli(["spawn", "--prompt", "Fail"]));
 		await until(() => called("Task:\nFail") === 1);
 		const client = await hostClient();
-		const watched = await client.watch({ kind: "child", handle });
+		const watched = await client.watch(handle);
 		const lines: WatchLine[] = [];
 		void collect(watched.lines, lines);
 
@@ -133,7 +133,7 @@ describe("subagent", () => {
 			socket.write(`${JSON.stringify({ type: "watch", handle })}\n`, () => socket.destroy());
 			await once(socket, "close");
 			const client = await hostClient();
-			const watched = await client.watch({ kind: "child", handle });
+			const watched = await client.watch(handle);
 			const lines: WatchLine[] = [];
 			void collect(watched.lines, lines);
 
@@ -156,7 +156,7 @@ describe("subagent", () => {
 		const client = await hostClient();
 
 		try {
-			const watched = await client.watch({ kind: "child", handle });
+			const watched = await client.watch(handle);
 			expect(watched.child.state).toBe("idle");
 			const lines: WatchLine[] = [];
 			void collect(watched.lines, lines);

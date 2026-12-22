@@ -1,14 +1,12 @@
 #!/usr/bin/env node
 
 import { randomUUID } from "node:crypto";
-import { resolve } from "node:path";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { request } from "./client/client.ts";
 import { cliCaller, HARNESS_HOST, PI_MODEL, PI_PROVIDER, PI_REASONING_LEVEL } from "./protocol/env.ts";
 import { addHost, checkHost, hostDir, MAIN_HOST, readHosts } from "./protocol/hosts.ts";
 import { errorMessage, isThinkingLevel } from "./protocol/requests.ts";
-import { parseHandle, type TargetRef } from "./protocol/target.ts";
-import { runQuery, runStop, runTool, type ToolArgs, type ToolScope } from "./tool.ts";
+import { runTool, type ToolArgs, type ToolScope } from "./tool.ts";
 
 function fail(message: string): never {
 	throw new Error(message);
@@ -114,8 +112,8 @@ function waitArgs(args: string[]): ToolArgs {
 	return { action: "wait", handle, timeout };
 }
 
-/** The arguments of `status`: one handle. */
-function handleArgs(action: "status", args: string[]): ToolArgs {
+/** The arguments of `status` and `stop`: one handle. */
+function handleArgs(action: "status" | "stop", args: string[]): ToolArgs {
 	const [handle] = args;
 
 	if (args.length !== 1 || handle === undefined) usage();
@@ -194,57 +192,19 @@ async function hostCommand(args: string[], name: string): Promise<void> {
 	process.exit(0);
 }
 
-/**
- * The target of `args`, `<handle>` or `--conversation <id>`, and the words after it. A first word that starts with
- * `--` is not a handle.
- */
-function commandTarget(args: string[]): { ref: TargetRef; rest: string[] } {
-	const [first, id, ...rest] = args;
+/** The arguments of `query`: a handle or `--file <path>`, then the question. */
+function queryArgs(args: string[]): ToolArgs {
+	const [first, ...rest] = args;
 
-	if (first === "--conversation" && id) return { ref: { conversation: id }, rest };
+	if (first === undefined) usage();
 
-	if (first === undefined || first.startsWith("--")) usage();
-
-	return { ref: { handle: first }, rest: args.slice(1) };
-}
-
-/**
- * What `harness query` reads, and the words after it: `--file <path>`, a Pi session file that resolves against the cwd
- * of this process, `conversation:<id>`, or what `commandTarget` takes.
- */
-function queryTarget(args: string[]) {
-	const [first, value, ...rest] = args;
-
-	if (first === "--file" && value) return { ref: { file: resolve(value) }, rest };
-	const handle = first === undefined ? undefined : parseHandle(first);
-
-	return handle?.kind === "conversation"
-		? { ref: { conversation: handle.id }, rest: args.slice(1) }
-		: commandTarget(args);
-}
-
-/**
- * Prints the answer of the query model to a question about a conversation of the host, by handle,
- * `conversation:<id>` or `--conversation <id>`, or about a Pi session file of the host directory with `--file <path>`.
- */
-async function queryCommand(args: string[], host: string | undefined): Promise<void> {
-	const { ref, rest } = queryTarget(args);
-	const question = rest.join(" ").trim();
+	const question = (first === "--file" ? rest.slice(1) : rest).join(" ").trim();
 
 	if (question === "") usage();
-	const { text } = await runQuery(ref, question, cliScope(host));
 
-	process.stdout.write(text);
-}
-
-/** Stops a child, or the child of the conversation `<id>` with `--conversation <id>`, and the children it spawned. */
-async function stopCommand(args: string[], host: string | undefined): Promise<void> {
-	const { ref, rest } = commandTarget(args);
-
-	if (rest.length > 0) usage();
-	const { text } = await runStop(ref, cliScope(host));
-
-	process.stdout.write(text);
+	return first === "--file"
+		? { action: "query", file: valueAfter(args, 0, first), question }
+		: { action: "query", handle: first, question };
 }
 
 /**
@@ -291,12 +251,9 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map(
 		rename: toolCommand(["  harness rename <handle> <name>"], renameArgs),
 		send: toolCommand(["  harness send <handle> [--follow-up] <message>"], sendArgs),
 		wait: toolCommand(["  harness wait <handle> [--timeout <seconds>]"], waitArgs),
-		stop: { usage: ["  harness stop (<handle> | --conversation <id>)"], run: stopCommand },
+		stop: toolCommand(["  harness stop <handle>"], (args) => handleArgs("stop", args)),
 		list: toolCommand(["  harness list"], listArgs),
-		query: {
-			usage: ["  harness query (<handle> | --conversation <id> | --file <path>) <question>"],
-			run: queryCommand,
-		},
+		query: toolCommand(["  harness query (<handle> | --file <path>) <question>"], queryArgs),
 		host: { usage: [], run: (args, host) => hostCommand(args, checkHost(host ?? MAIN_HOST)) },
 		create: { usage: ["  harness create <name> --cwd <dir>"], run: createCommand },
 		hosts: { usage: ["  harness hosts"], run: hostsCommand },

@@ -17,8 +17,8 @@ import {
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import type { Answer, Child } from "../children/library.ts";
-import { cutAnswer } from "../protocol/answer-cut.ts";
 import { boundedReplay } from "../protocol/checkpoint.ts";
+import { CUT_LINE, MAX_TEXT } from "../protocol/requests.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -57,15 +57,6 @@ export async function childRecord(harness: Harness, handle: string): Promise<Chi
 	const record = recordOf(state, handle);
 
 	if (record === undefined) throw new Error(`Unknown subagent: ${handle}`);
-
-	return record;
-}
-
-/** The record of `handle`, which must belong to `caller`. */
-export async function ownRecord(harness: Harness, handle: string, caller: string): Promise<ChildRecord> {
-	const record = await childRecord(harness, handle);
-
-	if (record.caller !== caller) throw new Error(`Subagent ${handle} belongs to another session`);
 
 	return record;
 }
@@ -280,6 +271,19 @@ export async function unreadAnswers(
 	const text = texts.length === 0 ? lastText : `${all.length} unread answers, oldest first.\n\n${parts.join("\n\n")}`;
 
 	return { text, failed: last.kind === "failure", read: unread.read };
+}
+
+/** `text`, or for one over `MAX_TEXT`, its longest start in that size that ends on a character, then `CUT_LINE`. */
+function cutAnswer(text: string): string {
+	const encoded = Buffer.from(text, "utf8");
+
+	if (encoded.length <= MAX_TEXT.bytes) return text;
+	// A UTF-8 continuation byte (`10xxxxxx`) at the cut means that a character starts before the cut and ends after it.
+	let end = MAX_TEXT.bytes;
+
+	while (end > 0 && ((encoded[end] ?? 0) & 0xc0) === 0x80) end -= 1;
+
+	return `${encoded.toString("utf8", 0, end)}\n${CUT_LINE}`;
 }
 
 /** The requests whose answers a wait gives before its own, and the new `read` of the child record. */

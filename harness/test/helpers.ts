@@ -38,7 +38,6 @@ import { type Client, connect, request } from "../client/client.ts";
 import { type Host, runHost } from "../host/run.ts";
 import { MAIN_HOST, hostDir } from "../protocol/hosts.ts";
 import type { ChildInfo, Delivery, Replies, Request, WatchLine } from "../protocol/requests.ts";
-import type { Target } from "../protocol/target.ts";
 import type { Send } from "../tool.ts";
 
 export const CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "cli.ts");
@@ -515,10 +514,10 @@ export async function setSettings(settings: TestSettings = {}): Promise<void> {
 }
 
 /**
- * A watch of `target` in the running host, on a connection of its own: the reply, the lines that came so far, and the
+ * A watch of `handle` in the running host, on a connection of its own: the reply, the lines that came so far, and the
  * end of the lines.
  */
-export async function openWatch(target: Target): Promise<{
+export async function openWatch(handle: string): Promise<{
 	client: Client;
 	view: ConversationView;
 	child: ChildInfo;
@@ -528,7 +527,7 @@ export async function openWatch(target: Target): Promise<{
 	const client = await connect({ start: false });
 
 	if (client === undefined) throw new Error("no host");
-	const watched = await client.watch(target);
+	const watched = await client.watch(handle);
 	const lines: WatchLine[] = [];
 
 	const ended = (async () => {

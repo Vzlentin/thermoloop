@@ -1,129 +1,61 @@
-/**
- * The request lines of the socket: the types that the host owns, which of them keep the host from its idle exit, and
- * the check of a line, with the error that names the field that is wrong.
- */
-import { IsUnion, type TSchema, Type } from "typebox";
-import type { TLocalizedValidationError } from "typebox/error";
-import { Pointer, Value } from "typebox/value";
-import { type Request, RequestLine } from "../protocol/requests.ts";
+/** The check of a request line of the socket, against the protocol of the host or the schema of an entry. */
+import type { TSchema } from "typebox";
+import { Value } from "typebox/value";
+import { type Request, REQUESTS } from "../protocol/requests.ts";
 import { EntryLine, type EntryRequest } from "./entries.ts";
 
-/**
- * Whether a request of each core type does not count as activity for the idle exit. Its keys are the request types that
- * the host owns.
- */
-const CORE_PASSIVE: Readonly<Record<Request["type"], boolean>> = {
-	hello: true,
-	list: true,
-	status: true,
-	answers: true,
-	busy: true,
-	spawn: false,
-	send: false,
-	input: false,
-	wait: false,
-	abort: false,
-	query: false,
-	watch: false,
-	rename: false,
-	stop: false,
-};
-
 /** The request types that the host owns. */
-export const CORE_TYPES: ReadonlySet<string> = new Set(Object.keys(CORE_PASSIVE));
+export const CORE_TYPES: ReadonlySet<string> = new Set(Object.keys(REQUESTS));
+
+/** The core types that do not count as activity for the idle exit: a program polls them, or keeps them open. */
+const PASSIVE: ReadonlySet<string> = new Set<Request["type"]>(["hello", "list", "status", "answers", "busy"]);
 
 /** A request line: a core request, or a line of a type that an entry serves, with that type. */
 export type Line =
 	| { readonly kind: "core"; readonly request: Request }
 	| { readonly kind: "entry"; readonly request: EntryLine; readonly served: EntryRequest };
 
-/**
- * Whether `line` does not count as activity for the idle exit: by its core type, or by the `passive` rule
- * of the entry that serves it.
- */
+/** Whether `line` does not count as activity for the idle exit. */
 export function isPassive(line: Line): boolean {
-	return line.kind === "entry" ? line.served.passive(line.request) : CORE_PASSIVE[line.request.type];
+	return line.kind === "entry" ? line.served.passive(line.request) : PASSIVE.has(line.request.type);
 }
 
-/**
- * The request of a line from a client, checked against the protocol of the host, or against the schema of the entry
- * that serves its type (see `entryLine`).
- */
+/** The request of a line from a client. An error names the type, and the path and the rule of the first wrong field. */
 export function parseLine(line: string, served: ReadonlyMap<string, EntryRequest>): Line {
 	const request: unknown = JSON.parse(line);
 
-	if (Value.Check(RequestLine, request)) return { kind: "core", request };
-
 	if (!Value.Check(EntryLine, request)) throw new Error("Invalid request");
-
-	return entryLine(request, served);
-}
-
-/**
- * The line of `request`, of a type that the host does not serve, or that fails the protocol of the host. A line of a
- * type that an entry serves is checked against its schema. A line that fails names its request type, and the path and
- * the rule of the first field that is wrong. A line of a type that neither the host nor an entry serves fails with
- * `no loaded entry serves request type "<type>"`.
- */
-function entryLine(request: EntryLine, served: ReadonlyMap<string, EntryRequest>): Extract<Line, { kind: "entry" }> {
 	const { type } = request;
 
-	// No entry serves a type that the host owns.
-	if (CORE_TYPES.has(type)) throw new Error(`Invalid ${type} request: ${branchError(RequestLine.anyOf, request)}`);
+	if (isCoreType(type)) {
+		check(type, REQUESTS[type], request);
+
+		// SAFETY: the schema of its type just took it.
+		return { kind: "core", request: request as Request };
+	}
+
 	const entry = served.get(type);
 
 	if (entry === undefined) throw new Error(`no loaded entry serves request type "${type}"`);
-
-	if (!Value.Check(entry.schema, request)) {
-		throw new Error(`Invalid ${type} request: ${branchError(branches(entry.schema), request)}`);
-	}
+	check(type, entry.schema, request);
 
 	return { kind: "entry", request, served: entry };
 }
 
-/** The branches of `schema`: those of a union, else the schema alone. */
-function branches(schema: TSchema): readonly TSchema[] {
-	return IsUnion(schema) ? schema.anyOf : [schema];
+function isCoreType(type: string): type is Request["type"] {
+	return CORE_TYPES.has(type);
 }
 
-/**
- * The `<path>: <rule>` of the error of `request` against the branch of `schemas` that names the field: the branch of
- * the request's type, and of its action when a branch has it, with the fewest errors; on a tie, the first one wins.
- */
-function branchError(schemas: readonly TSchema[], request: EntryLine): string {
-	const all = schemas.map((schema) => ({ schema, errors: [...Value.Errors(schema, request)] }));
-	const ofType = all.filter(({ errors }) => errors.every((error) => error.instancePath !== "/type"));
-	const ofAction = ofType.filter(({ errors }) => errors.every((error) => error.instancePath !== "/action"));
-	const candidates = ofAction.length > 0 ? ofAction : ofType;
-	const [best] = candidates.sort((a, b) => a.errors.length - b.errors.length);
-	const [error] = best?.errors ?? [];
+/** Throws the first error of `request`, of the type `type`, against `schema`. */
+function check(type: string, schema: TSchema, request: EntryLine): void {
+	if (Value.Check(schema, request)) return;
+	const [error] = Value.Errors(schema, request);
+	const path = error?.instancePath.slice(1);
 
-	if (best === undefined || error === undefined) throw new Error(`Invalid ${request.type} request`);
+	const reason =
+		error?.keyword === "required"
+			? `${[path, error.params.requiredProperties[0]].filter((part) => part).join("/")}: required`
+			: [path, error?.message].filter((part) => part).join(": ");
 
-	return requestError(best.schema, error);
+	throw new Error(`Invalid ${type} request: ${reason}`);
 }
-
-/**
- * The `<path>: <rule>` of a request error from the `schema` of its request branch. The path has no leading slash. The
- * rule is `required` or `not allowed` for these keywords, else the description of the failing schema, else the
- * message of typebox.
- */
-function requestError(schema: TSchema, error: TLocalizedValidationError): string {
-	const path = error.instancePath.slice(1);
-
-	if (error.keyword === "required") {
-		const property = error.params.requiredProperties[0];
-
-		return `${path === "" ? property : `${path}/${property}`}: required`;
-	}
-
-	if (error.keyword === "not") return `${path}: not allowed`;
-
-	const failing: unknown = Pointer.Get(schema, error.schemaPath.slice(1));
-	const description = Value.Check(Described, failing) ? failing.description : error.message;
-
-	return `${path}: ${description}`;
-}
-
-/** A schema with a description. */
-const Described = Type.Object({ description: Type.String() });

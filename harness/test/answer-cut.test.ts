@@ -86,7 +86,7 @@ describe("answer cut", () => {
 	it("keeps the whole answer in the conversation of the child", async () => {
 		const child = await spawnAs("cut-watch", LONG, { notify: false });
 		await answerOf(child.handle);
-		const watched = await openWatch({ kind: "child", handle: child.handle });
+		const watched = await openWatch(child.handle);
 		watched.client.close();
 
 		const assistant = watched.view.entries.flatMap((entry) => {

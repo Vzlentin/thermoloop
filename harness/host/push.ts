@@ -8,8 +8,7 @@ import { setImmediate } from "node:timers/promises";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { CommitChange, CommitObservation, Conversation, Tx } from "@earendil-works/pi-durable";
 import type { Answer, Child, Input } from "../children/library.ts";
-import { deliveryText } from "../protocol/labels.ts";
-import { type Delivery, HOST_CLOSING } from "../protocol/requests.ts";
+import { type Delivery, deliveryText, HOST_CLOSING } from "../protocol/requests.ts";
 import type { Connection } from "./connection.ts";
 import { DELIVERIES_KIND, type QueuedDelivery, readDeliveries, removeDelivery, waitsDelivery } from "./deliveries.ts";
 import {

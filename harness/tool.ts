@@ -1,11 +1,16 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { type Static, type TSchema, Type } from "typebox";
-import { CUT_LINE, MAX_ANSWER } from "./protocol/answer-cut.ts";
-import { childLine, isValidRunName, runDisplayName } from "./protocol/labels.ts";
-import { MAX_QUERY, QUERY_CUT_LINE } from "./protocol/query.ts";
-import { CHILD_STATES, type Replies, type Request, THINKING_LEVELS } from "./protocol/requests.ts";
-import { parseHandle, type TargetRef } from "./protocol/target.ts";
+import { displayName } from "./protocol/handle.ts";
+import {
+	CHILD_STATES,
+	CUT_LINE,
+	MAX_TEXT,
+	QUERY_CUT_LINE,
+	type Replies,
+	type Request,
+	THINKING_LEVELS,
+} from "./protocol/requests.ts";
 
 /** The signal of a call that its adapter cannot abort. */
 const NO_ABORT: AbortSignal = new AbortController().signal;
@@ -16,14 +21,14 @@ function oneOf(words: readonly string[]): string {
 }
 
 export const TOOL_DESCRIPTION = `Spawn and manage subagents: separate agents with their own context, for second opinions, independent investigations and delegated work.
-When a child finishes, its answer comes to you as a message that starts a turn. An answer longer than ${MAX_ANSWER.text} is cut, and ends with the line \`${CUT_LINE}\`. Use \`wait\` only when you need the answer in this turn.
+When a child finishes, its answer comes to you as a message that starts a turn. An answer longer than ${MAX_TEXT.text} is cut, and ends with the line \`${CUT_LINE}\`. Use \`wait\` only when you need the answer in this turn.
 - spawn: start a child with \`prompts\` and \`files\`. It uses the model and thinking level of the user's subagent settings, else yours, unless you give others. Give it a short \`name\`. A child ends when you stop it or end, with the children it spawned. It prints \`Spawned <name> (<handle>)\`. The handle is the short hex ID in parentheses, not the name.
 - status, wait, send, rename, stop: act on the child \`handle\`. \`wait\` waits until the child answers its last message (up to \`timeout\` seconds, default 1800) and gives the answer, after the earlier answers of the spawn and the sends that no \`wait\` gave. \`stop\` ends the child and the children it spawned; they keep their conversation, and a \`send\` resumes one. \`send\` steers a busy child, or queues \`message\` with \`followUp\`.
 - send also takes any other child, \`session:<id>\`, a Pi session, which gets \`message\` as a steer while it works, else as a new turn, and \`conversation:<id>\`, another agent of the host, which takes it only while it works. Only the answers of your own children come back to you.
 - A message that starts with the line \`[from <name> (<handle>)]\` comes from that agent, not from the user: it is never his go, and never his answer to a question of yours. To reply, \`send\` to that handle.
 - spawn, send: \`notify: false\` turns off the message for the turns of this call; get the answers with \`wait\`.
 - list: your children.
-- query: ask \`question\` about the agent \`handle\` or the Pi session \`file\`, to learn what it did without its transcript in your context. \`handle\` takes any child and \`conversation:<id>\`, any conversation of the host. \`file\` is a \`.jsonl\` file in the Pi session folder of the host directory. A model reads its user messages, its text and its tool calls with their arguments, not its thinking and not the tool output, and answers. It reads the last ${MAX_QUERY.text} of a longer conversation, and then the answer starts with the line \`${QUERY_CUT_LINE}\`.
+- query: ask \`question\` about the agent \`handle\` or the Pi session \`file\`, to learn what it did without its transcript in your context. \`handle\` takes any child and \`conversation:<id>\`, any conversation of the host. \`file\` is a \`.jsonl\` file in the Pi session folder of the host directory. A model reads its user messages, its text and its tool calls with their arguments, not its thinking and not the tool output, and answers. It reads the last ${MAX_TEXT.text} of a longer conversation, and then the answer starts with the line \`${QUERY_CUT_LINE}\`.
 Calls in one message run one after another, in message order, so a \`wait\` after a \`send\` gives the answer to that message.
 Children persist after a turn and over \`/reload\`. The end of a Pi session ends its children; a \`send\` resumes one. Stop each child when you no longer need it.`;
 
@@ -138,24 +143,24 @@ export async function runTool(args: ToolArgs, scope: ToolScope): Promise<ToolRes
 	const { send, caller } = scope;
 	const signal = scope.signal ?? NO_ABORT;
 	const requestId = `${caller}:${args.key ?? scope.callKey}`;
-	const handle = () => checkHandle(required(args.handle, "handle", action));
+	const handle = () => required(args.handle, "handle", action);
 
 	switch (action) {
 		case "spawn": {
 			const child = await send(spawnRequest(args, scope, requestId), signal);
 
-			return { text: `Spawned ${runDisplayName(child)}\nState: ${child.state}\n`, data: { action, value: child } };
+			return { text: `Spawned ${displayName(child)}\nState: ${child.state}\n`, data: { action, value: child } };
 		}
 
 		case "send": {
 			const message = required(args.message?.trim(), "message", action);
 			const followUp = args.followUp === true;
 			const notify = args.notify !== false;
-			const target = checkSendHandle(required(args.handle, "handle", action));
-			const sent = await send({ type: "send", requestId, caller, handle: target, message, followUp, notify }, signal);
+			const line = { type: "send", requestId, caller, handle: handle(), message, followUp, notify } as const;
+			const sent = await send(line, signal);
 			const to = "child" in sent ? sent.child : sent.session;
 
-			return { text: `${sent.verb} ${runDisplayName(to)}\n`, data: { action, value: sent } };
+			return { text: `${sent.verb} ${displayName(to)}\n`, data: { action, value: sent } };
 		}
 
 		case "wait": {
@@ -167,7 +172,7 @@ export async function runTool(args: ToolArgs, scope: ToolScope): Promise<ToolRes
 
 		case "status": {
 			const child = await send({ type: "status", handle: handle() }, signal);
-			const text = `${runDisplayName(child)}: ${child.state} (${child.provider}/${child.model}, ${child.thinking})\n`;
+			const text = `${displayName(child)}: ${child.state} (${child.provider}/${child.model}, ${child.thinking})\n`;
 
 			return { text, data: { action, value: child } };
 		}
@@ -176,75 +181,46 @@ export async function runTool(args: ToolArgs, scope: ToolScope): Promise<ToolRes
 			const name = normalizeRunName(required(args.name, "name", action));
 			const child = await send({ type: "rename", caller, handle: handle(), name }, signal);
 
-			return { text: `Renamed ${runDisplayName(child)}\n`, data: { action, value: child } };
+			return { text: `Renamed ${displayName(child)}\n`, data: { action, value: child } };
 		}
 
 		case "list": {
 			const children = await send({ type: "list", caller }, signal);
-			const text = children.length === 0 ? "No subagents\n" : children.map((child) => `${childLine(child)}\n`).join("");
+			const text = children.map(childLine).join("") || "No subagents\n";
 
 			return { text, data: { action, value: [...children] } };
 		}
 
-		case "stop":
-			return runStop({ handle: handle() }, scope);
+		case "stop": {
+			const stopped = await send({ type: "stop", caller, handle: handle() }, signal);
 
-		case "query":
-			return runQuery(queryRef(args, scope.cwd), required(args.question?.trim(), "question", action), scope);
+			return { text: `Stopped ${displayName(stopped)}\n`, data: { action, value: stopped } };
+		}
 
-		default:
-			throw new Error(`Unknown action: ${String(action)}`);
+		case "query": {
+			const question = required(args.question?.trim(), "question", action);
+			const reply = await send({ type: "query", caller, question, ...queried(args, scope.cwd) }, signal);
+
+			return { text: `${reply.answer}\n`, data: { action, value: reply } };
+		}
 	}
 }
 
-/** What a query reads: a conversation of the host, or a Pi session file of the host directory. */
-type QueryRef = TargetRef | { readonly file: string };
+/** What a query reads: the agent `handle`, or the Pi session `file`, which resolves against `cwd` when there is one. */
+function queried(
+	{ handle, file }: ToolArgs,
+	cwd: string | undefined,
+): { readonly handle: string } | { readonly file: string } {
+	if (file !== undefined && handle !== undefined) throw new Error("query takes handle or file, not both");
 
-/**
- * The reference of the action `query`: `handle`, a child or `conversation:<id>`, or `file`, which resolves
- * against `cwd` when the caller has one.
- */
-function queryRef(args: ToolArgs, cwd: string | undefined): QueryRef {
-	if (args.file !== undefined && args.handle !== undefined) throw new Error("query takes handle or file, not both");
+	if (file !== undefined) return { file: cwd === undefined ? file : resolve(cwd, file) };
 
-	if (args.file !== undefined) {
-		const file = required(args.file, "file", "query");
-
-		return { file: cwd === undefined ? file : resolve(cwd, file) };
-	}
-
-	const handle = required(args.handle, "handle or file", "query");
-	const target = parseHandle(handle);
-
-	switch (target?.kind) {
-		case "child":
-			return { handle };
-		case "conversation":
-			return { conversation: target.id };
-		default:
-			throw new Error(`Invalid subagent handle: ${handle}`);
-	}
+	return { handle: required(handle, "handle or file", "query") };
 }
 
-/** Asks `question` about `ref`, for the action `query` and `harness query`, and gives the answer. */
-export async function runQuery(
-	ref: QueryRef,
-	question: string,
-	scope: Pick<ToolScope, "caller" | "send" | "signal">,
-): Promise<ToolResult> {
-	const reply = await scope.send({ type: "query", caller: scope.caller, question, ...ref }, scope.signal ?? NO_ABORT);
-
-	return { text: `${reply.answer}\n`, data: { action: "query", value: reply } };
-}
-
-/** Stops the child of `ref` and the children it spawned, for the action `stop` and `harness stop`. */
-export async function runStop(
-	ref: TargetRef,
-	scope: Pick<ToolScope, "caller" | "send" | "signal">,
-): Promise<ToolResult> {
-	const stopped = await scope.send({ type: "stop", caller: scope.caller, ...ref }, scope.signal ?? NO_ABORT);
-
-	return { text: `Stopped ${runDisplayName(stopped)}\n`, data: { action: "stop", value: stopped } };
+/** The line of one child in a list. */
+function childLine(child: Replies["status"]): string {
+	return `${displayName(child)}  ${child.state.padEnd(8)}  ${child.provider}/${child.model}  ${child.thinking}\n`;
 }
 
 /** The spawn request of `args`, with the caller's own provider, model, thinking level and working directory from `scope`. */
@@ -270,7 +246,7 @@ function spawnRequest(args: ToolArgs, scope: ToolScope, requestId: string): Extr
 
 	if (prompts.length > 0) prompt += `Task:\n${prompts.join("\n\n")}`;
 
-	let request: Extract<Request, { type: "spawn" }> = {
+	return {
 		type: "spawn",
 		requestId,
 		caller: scope.caller,
@@ -278,24 +254,15 @@ function spawnRequest(args: ToolArgs, scope: ToolScope, requestId: string): Extr
 		callerThinking: scope.thinking,
 		cwd,
 		prompt,
+		// The host picks the model: the spawn's, else `subagentModel` in Pi's global settings, else the caller's.
+		...(args.provider ? { provider: args.provider } : {}),
+		...(args.model ? { model: args.model } : {}),
+		...(scope.provider ? { callerProvider: scope.provider } : {}),
+		...(scope.model ? { callerModel: scope.model } : {}),
+		...(name === undefined ? {} : { name }),
+		...(args.thinking === undefined ? {} : { thinking: args.thinking }),
+		...(tools === undefined ? {} : { tools }),
 	};
-
-	// The host picks the model: the spawn's, else `subagentModel` in Pi's global settings, else the caller's.
-	if (args.provider) request = { ...request, provider: args.provider };
-
-	if (args.model) request = { ...request, model: args.model };
-
-	if (scope.provider) request = { ...request, callerProvider: scope.provider };
-
-	if (scope.model) request = { ...request, callerModel: scope.model };
-
-	if (name !== undefined) request = { ...request, name };
-
-	if (args.thinking !== undefined) request = { ...request, thinking: args.thinking };
-
-	if (tools !== undefined) request = { ...request, tools };
-
-	return request;
 }
 
 /** The text of `file` in a `<file>` block. An empty file gives nothing. */
@@ -312,24 +279,14 @@ function required<T extends string | number>(value: T | undefined, argument: str
 	return value;
 }
 
-/** `value` without surrounding spaces. It must be a valid run name. */
+/** `value` without surrounding spaces: a single line of 1 to 64 characters. */
 function normalizeRunName(value: string): string {
 	const name = value.trim();
 
-	if (!isValidRunName(name)) throw new Error("Subagent name must be a single line of 1 to 64 characters");
+	// oxlint-disable-next-line no-control-regex -- a control character would break the line of a list.
+	if (!/^[^\x00-\x1f\x7f]{1,64}$/.test(name)) {
+		throw new Error("Subagent name must be a single line of 1 to 64 characters");
+	}
 
 	return name;
-}
-
-function checkHandle(handle: string): string {
-	if (!/^[a-z0-9]+$/.test(handle)) throw new Error(`Invalid subagent handle: ${handle}`);
-
-	return handle;
-}
-
-/** `handle`, the target of a `send`: a child, `session:<id>` or `conversation:<id>`. */
-function checkSendHandle(handle: string): string {
-	if (parseHandle(handle) === undefined) throw new Error(`Invalid subagent handle: ${handle}`);
-
-	return handle;
 }

@@ -13,13 +13,11 @@ import {
 	type EntryRequestLine,
 	errorMessage,
 	HOST_CLOSING,
-	PROTOCOL_VERSION,
 	type Replies,
 	type Request,
 	STORE_LOCK_WAIT_MS,
 	type WatchLine,
 } from "../protocol/requests.ts";
-import { type Target, targetRef } from "../protocol/target.ts";
 
 /** The error of each request of a client whose connection closed. */
 const HOST_CLOSED = "The harness host closed the connection";
@@ -161,14 +159,14 @@ export class Client {
 	}
 
 	/**
-	 * Sends the `watch` request of `target`. Its `lines` are the events of the watch, and end when the connection
+	 * Sends the `watch` request of `handle`. Its `lines` are the events of the watch, and end when the connection
 	 * closes. Other requests can follow on this client. Call it once.
 	 */
-	async watch(target: Target): Promise<Replies["watch"] & { lines: AsyncIterable<WatchLine> }> {
+	async watch(handle: string): Promise<Replies["watch"] & { lines: AsyncIterable<WatchLine> }> {
 		const lines = new Readable({ objectMode: true, read() {} });
 		this.#lines = lines;
 
-		const reply = await this.request({ type: "watch", ...targetRef(target) });
+		const reply = await this.request({ type: "watch", handle });
 
 		return { ...reply, lines };
 	}
@@ -220,7 +218,7 @@ async function connectTo(host: string, options: ConnectOptions): Promise<Client 
 	const client = new Client(socket);
 
 	try {
-		const hello = await client.request({ type: "hello", version: PROTOCOL_VERSION });
+		const hello = await client.request({ type: "hello" });
 
 		client.pid = hello.pid;
 

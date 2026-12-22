@@ -6,8 +6,7 @@ import { Client, connect, HostUnreachableError, request } from "../client/client
 import { type Host, runHost } from "../host/run.ts";
 import { setEntry } from "../protocol/entries.ts";
 import { MAIN_HOST } from "../protocol/hosts.ts";
-import { deliveryText } from "../protocol/labels.ts";
-import type { Delivery } from "../protocol/requests.ts";
+import { type Delivery, deliveryText } from "../protocol/requests.ts";
 import { HOLD_MODULE, holdNext, holdShared } from "./fixtures/hold-entry.ts";
 import {
 	CLI,

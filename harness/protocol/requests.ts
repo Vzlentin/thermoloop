@@ -3,10 +3,16 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { ConversationView } from "@earendil-works/pi-durable";
 import { type Static, Type } from "typebox";
-import { withTarget } from "./target.ts";
+import { displayName } from "./handle.ts";
 
-/** The version of the protocol between a client and the host, for information only: no side refuses on it. */
-export const PROTOCOL_VERSION = 1;
+/** The UTF-8 size of an answer that a `wait` and a push give, and of the transcript that a query reads. */
+export const MAX_TEXT = { bytes: 256 * 1024, text: "256 KiB" } as const;
+
+/** The last line of an answer that was cut. */
+export const CUT_LINE = `[The answer was cut at ${MAX_TEXT.text}]`;
+
+/** The first line of the answer of a query that read only the last part of its conversation. */
+export const QUERY_CUT_LINE = `[The conversation is longer than ${MAX_TEXT.text}: this answer reads only its last ${MAX_TEXT.text}]`;
 
 /** What a Pi session says of itself in its `answers` requests: its name, which the sender line of its messages has. */
 export const SessionIdentity = Type.Object({ name: Type.String({ minLength: 1 }) });
@@ -47,12 +53,11 @@ export const CHILD_STATES = ["busy", "idle", "error", "ended"] as const;
 export type ChildState = (typeof CHILD_STATES)[number];
 
 /**
- * One child as the host reports it. Provider, model and thinking level come from the child's agent. For a `{
- * conversation }` target, `handle` and `conversation` are the conversation ID, and `name` is the child's lineage key.
+ * One agent as the host reports it. Provider, model and thinking level come from its agent. The `name` of a
+ * conversation that is not a child is its lineage key.
  */
 export type ChildInfo = {
 	readonly handle: string;
-	readonly conversation?: string;
 	readonly name?: string;
 	readonly state: ChildState;
 	readonly provider: string;
@@ -88,13 +93,12 @@ export const Json = Type.Cyclic(
 );
 
 /**
- * One request line of a type that the host owns, as the host checks it. The caller is `PI_SESSION_ID`, or `cli`
- * without one. Unknown extra keys are allowed.
+ * The fields of each request type that the host owns, beside `type`. A `caller` is `PI_SESSION_ID`, or `cli` without
+ * one. A `handle` names an agent, as `parseHandle` reads it. Unknown extra keys are allowed.
  */
-export const RequestLine = Type.Union([
-	Type.Object({ type: Type.Literal("hello"), version: Type.Number() }),
-	Type.Object({
-		type: Type.Literal("spawn"),
+export const REQUESTS = {
+	hello: Type.Object({}),
+	spawn: Type.Object({
 		requestId: Type.String(),
 		caller: Type.String(),
 		/** Whether the host pushes the answers of this request to the caller. */
@@ -120,8 +124,7 @@ export const RequestLine = Type.Union([
 		tools: Type.Optional(Type.Immutable(Type.Array(Type.String()))),
 		prompt: Type.String(),
 	}),
-	Type.Object({
-		type: Type.Literal("send"),
+	send: Type.Object({
 		requestId: Type.String(),
 		caller: Type.String(),
 		handle: Type.String(),
@@ -130,69 +133,60 @@ export const RequestLine = Type.Union([
 		/** As for `spawn`. */
 		notify: Type.Boolean(),
 	}),
-	Type.Object({ type: Type.Literal("wait"), handle: Type.String(), timeout: Type.Number() }),
-	Type.Object({ type: Type.Literal("status"), handle: Type.String() }),
-	Type.Object({ type: Type.Literal("list"), caller: Type.String() }),
+	wait: Type.Object({ handle: Type.String(), timeout: Type.Number() }),
+	status: Type.Object({ handle: Type.String() }),
+	list: Type.Object({ caller: Type.String() }),
 	/**
-	 * Waits until the host has answers of the children of `caller`, or deliveries to it, to push, and replies
-	 * with them. The answers of the children then become read, and the deliveries leave the queue. A newer request of
-	 * the same caller replaces this one, which then gets no reply. It needs a connection. The `session` of the newest
-	 * request wins.
+	 * Waits until the host has answers of the children of `caller`, or deliveries to it, to push, and replies with them.
+	 * The answers of the children then become read, and the deliveries leave the queue. A newer request of the same
+	 * caller replaces this one. It needs a connection. The `session` of the newest request wins.
 	 */
-	Type.Object({ type: Type.Literal("answers"), caller: Type.String(), session: Type.Optional(SessionIdentity) }),
+	answers: Type.Object({ caller: Type.String(), session: Type.Optional(SessionIdentity) }),
 	/**
 	 * Says whether `caller` works. While it works, the host does not reply to its open `answers` request, and its
 	 * answers stay unread, for a `wait` or for the reply after it stops to work.
 	 */
-	Type.Object({ type: Type.Literal("busy"), caller: Type.String(), busy: Type.Boolean() }),
-	Type.Object({ type: Type.Literal("rename"), caller: Type.String(), handle: Type.String(), name: Type.String() }),
+	busy: Type.Object({ caller: Type.String(), busy: Type.Boolean() }),
+	rename: Type.Object({ caller: Type.String(), handle: Type.String(), name: Type.String() }),
 	/**
-	 * Ends the child of the target and the children it spawned. The records stay, so a `send` resumes a child. The
-	 * caller `cli` can stop any child; another caller only its own children. For `cli`, a stop of a conversation with
-	 * no record aborts its turn, and the conversation stays.
+	 * Ends a child and the children it spawned. The records stay, so a `send` resumes a child. The caller `cli` can stop
+	 * any child; another caller only its own children. For `cli`, a stop of another conversation aborts its turn.
 	 */
-	...withTarget({ type: Type.Literal("stop"), caller: Type.String() }),
+	stop: Type.Object({ caller: Type.String(), handle: Type.String() }),
 	/**
-	 * The stream of a conversation, for a program that shows it: the reply, then one `{ event: WatchLine }` line after
-	 * each commit to the conversation and after each rename. Every other line on the connection stays a reply, in
-	 * request order. A connection carries one watch.
+	 * The stream of a conversation, for a program that shows it: the reply, then `{ event: WatchLine }` lines. Every
+	 * other line on the connection stays a reply, in request order. A connection carries one watch.
 	 */
-	...withTarget({ type: Type.Literal("watch") }),
+	watch: Type.Object({ handle: Type.String() }),
 	/** Stops the current turn of the conversation for the user. */
-	...withTarget({ type: Type.Literal("abort") }),
-	/**
-	 * Asks a model of Pi's settings `question` about the conversation of the target, and replies with its answer. The
-	 * model reads the messages of the user, the text of the assistant and the tool calls, at most `MAX_QUERY` of the
-	 * last part. It writes nothing and starts no turn. Any caller can query any conversation of the host: a child by
-	 * handle, or any conversation by ID.
-	 */
-	...withTarget({ type: Type.Literal("query"), caller: Type.String(), question: Type.String({ minLength: 1 }) }),
-	/**
-	 * The same question about the Pi session file `file`: the messages of its current branch. The file must be a
-	 * `.jsonl` file in the Pi session folder of the host directory, after the links are followed. A relative path is in
-	 * that folder.
-	 */
-	Type.Object({
-		type: Type.Literal("query"),
-		caller: Type.String(),
-		question: Type.String({ minLength: 1 }),
-		file: Type.String({ minLength: 1 }),
-		handle: Type.Optional(Type.Never()),
-		conversation: Type.Optional(Type.Never()),
-	}),
-	/**
-	 * A message of the user to the conversation, which has no caller. A conversation takes it only while it works, as a
-	 * steer.
-	 */
-	...withTarget({
-		type: Type.Literal("input"),
+	abort: Type.Object({ handle: Type.String() }),
+	/** A message of the user, with no caller. A conversation that is not a child takes it only while it works. */
+	input: Type.Object({
 		requestId: Type.String(),
+		handle: Type.String(),
 		message: Type.String(),
 		followUp: Type.Boolean(),
 	}),
-]);
+	/**
+	 * Asks a model of Pi's settings `question` about any conversation of the host, or about the current branch of a Pi
+	 * session `file`: a `.jsonl` file in the Pi session folder of the host directory, after the links are followed. The
+	 * model reads the messages of the user, the text of the assistant and the tool calls, at most `MAX_TEXT` of the last
+	 * part. It writes nothing and starts no turn.
+	 */
+	query: Type.Object({
+		caller: Type.String(),
+		question: Type.String({ minLength: 1 }),
+		handle: Type.Optional(Type.String()),
+		file: Type.Optional(Type.String({ minLength: 1 })),
+	}),
+};
 
-export type Request = Static<typeof RequestLine>;
+type RequestType = keyof typeof REQUESTS;
+
+/** A request of a type that the host owns. */
+export type Request = {
+	[T in RequestType]: { readonly type: T } & Static<(typeof REQUESTS)[T]>;
+}[RequestType];
 
 /** A request line of a type that an entry serves: its type, and its other fields as JSON. */
 export type EntryRequestLine = Readonly<Record<string, JsonValue>> & { readonly type: string };
@@ -202,7 +196,7 @@ type InputReply = { readonly verb: string; readonly child: ChildInfo };
 
 /** The value of the reply to each request type. */
 export type Replies = {
-	readonly hello: { readonly version: number; readonly pid: number };
+	readonly hello: { readonly pid: number };
 	readonly spawn: ChildInfo;
 	/** The verb and the child, or `Queued for` and the Pi session of a `session:<caller>` handle. */
 	readonly send:
@@ -240,6 +234,13 @@ export type Delivery =
 			readonly failed: boolean;
 	  }
 	| { readonly source: "entry"; readonly key: string; readonly text: string };
+
+/** The text of the message that brings `delivery` to its caller. */
+export function deliveryText(delivery: Delivery): string {
+	if (delivery.source === "entry") return delivery.text;
+
+	return `subagent ${displayName(delivery)} ${delivery.failed ? "failed" : "finished"}\n\n${delivery.text}`;
+}
 
 /** One reply line. */
 export type Reply = { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly error: string };

@@ -35,7 +35,7 @@ export default function tasksEntry({ durable, children, place }: EntryHandles) {
 				const model = input.noModel === true ? {} : { provider: "faux", model: "faux-1" };
 				const spec = { root: "fixture", ...model, cwd: input.cwd };
 				const child = await children.open(place, owner, `fixture:${runtime.taskId}`, spec, context);
-				childOf(runtime.taskId).resolve(String(child.id));
+				childOf(runtime.taskId).resolve(`conversation:${child.id}`);
 				const answer = await child.ask({ type: "input", content: input.prompt, requestId: "q" }, context);
 
 				await runtime.commit(
@@ -97,7 +97,7 @@ export default function tasksEntry({ durable, children, place }: EntryHandles) {
 			),
 			request("fixture.child", ById, async (line: { id: TaskId }) => ({
 				child: await childOf(line.id).promise,
-				root: String(root.id),
+				root: `conversation:${root.id}`,
 			})),
 			request("fixture.state", ById, async (line: { id: TaskId }) => {
 				return (await harness.getTask(line.id, BACKGROUND_CONTEXT))?.state ?? null;

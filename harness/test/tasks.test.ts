@@ -60,7 +60,7 @@ async function statusOf(id: number, name?: HostName): Promise<string> {
 	return (await fixture(Type.Object({ status: Type.String() }), { type: "fixture.state", id }, name)).status;
 }
 
-/** Starts a gated task with `prompt`, and gives its ID, the conversation ID of its child and that of the root. */
+/** Starts a gated task with `prompt`, and gives its ID, the handle of its child and that of the root. */
 async function startGated(prompt: string): Promise<{ id: number; child: string; root: string }> {
 	gates.set(prompt, Promise.withResolvers());
 	const id = await start(prompt);
@@ -154,7 +154,7 @@ describe("the tasks of an entry", () => {
 		if (client === undefined) throw new Error("no host");
 
 		try {
-			const watched = await client.watch({ kind: "conversation", id: ids.child });
+			const watched = await client.watch(ids.child);
 			const lines: WatchLine[] = [];
 
 			void (async () => {
@@ -163,15 +163,14 @@ describe("the tasks of an entry", () => {
 
 			expect(watched.child).toMatchObject({
 				handle: ids.child,
-				conversation: ids.child,
 				name: `fixture:${ids.id}`,
 				state: "busy",
 			});
 
 			const input = { type: "input", requestId: "steer-1", message: "Fixture steer", followUp: true } as const;
-			expect(await request({ ...input, conversation: ids.child }, { start: false })).toMatchObject({
+			expect(await request({ ...input, handle: ids.child }, { start: false })).toMatchObject({
 				verb: "Steered",
-				child: { conversation: ids.child, state: "busy" },
+				child: { handle: ids.child, state: "busy" },
 			});
 			await until(() => lines.length > 0);
 			gates.get("Fixture watched")?.resolve();
@@ -179,9 +178,9 @@ describe("the tasks of an entry", () => {
 			await until(() => lines.some((line) => line.child.state === "idle"));
 			// The steer went into the gated turn, after the answer to the task's question.
 			expect(called("Fixture steer")).toBe(1);
-			await expect(
-				request({ ...input, requestId: "steer-2", conversation: ids.child }, { start: false }),
-			).rejects.toThrow(`fixture:${ids.id} takes input only while it works`);
+			await expect(request({ ...input, requestId: "steer-2", handle: ids.child }, { start: false })).rejects.toThrow(
+				`fixture:${ids.id} takes input only while it works`,
+			);
 		} finally {
 			client.close();
 			gates.delete("Fixture watched");
@@ -195,7 +194,7 @@ describe("the tasks of an entry", () => {
 			type: "send",
 			requestId: "conversation-send-1",
 			caller: "conversation-sender",
-			handle: `conversation:${ids.child}`,
+			handle: ids.child,
 			message: "Fixture send",
 			followUp: true,
 			notify: true,
@@ -204,7 +203,7 @@ describe("the tasks of an entry", () => {
 		try {
 			expect(await request(line, { start: false })).toMatchObject({
 				verb: "Steered",
-				child: { conversation: ids.child, state: "busy" },
+				child: { handle: ids.child, state: "busy" },
 			});
 			gates.get("Fixture sent")?.resolve();
 			await outcomeOf(ids.id);
@@ -231,7 +230,7 @@ describe("the tasks of an entry", () => {
 			vi.spyOn(harness, "conversation").mockImplementation(async (id, lookupContext) => {
 				const conversation = await lookup(id, lookupContext);
 
-				if (conversation === undefined || String(id) !== target) return conversation;
+				if (conversation === undefined || `conversation:${id}` !== target) return conversation;
 				const submit = conversation.submit.bind(conversation);
 
 				vi.spyOn(conversation, "submit").mockImplementation(async (draft, submitContext) => {
@@ -257,7 +256,7 @@ describe("the tasks of an entry", () => {
 			const ids = await startGated("Fixture late");
 			target = ids.child;
 			const input = { type: "input", requestId: "late-1", message: text, followUp: true } as const;
-			await expect(request({ ...input, conversation: ids.child }, { start: false })).rejects.toThrow(
+			await expect(request({ ...input, handle: ids.child }, { start: false })).rejects.toThrow(
 				`fixture:${ids.id} takes input only while it works`,
 			);
 			await outcomeOf(ids.id);
@@ -272,38 +271,34 @@ describe("the tasks of an entry", () => {
 		const ids = await startGated("Fixture stopped");
 		const stop = { type: "stop", caller: "cli" } as const;
 
-		expect(await request({ ...stop, conversation: ids.child }, { start: false })).toEqual({ handle: ids.child });
+		expect(await request({ ...stop, handle: ids.child }, { start: false })).toEqual({ handle: ids.child });
 		expect(aborted.has("Fixture stopped")).toBe(true);
 		expect(await outcomeOf(ids.id)).toMatchObject({ status: "failed" });
 		gates.delete("Fixture stopped");
 
-		await expect(request({ ...stop, conversation: ids.root }, { start: false })).rejects.toThrow(
-			`Unknown conversation: ${ids.root}`,
+		await expect(request({ ...stop, handle: ids.root }, { start: false })).rejects.toThrow(
+			`Unknown ${ids.root.replace(":", ": ")}`,
 		);
-		await expect(request({ type: "stop", caller: "pi-1", conversation: ids.child }, { start: false })).rejects.toThrow(
-			`The conversation ${ids.child} is not a child of this caller`,
+		await expect(request({ type: "stop", caller: "pi-1", handle: ids.child }, { start: false })).rejects.toThrow(
+			`Subagent ${ids.child} belongs to another session`,
 		);
 	});
 
 	it("aborts a task's child by conversation, and refuses other conversation IDs", async () => {
 		const ids = await startGated("Fixture aborted");
-		expect(await request({ type: "abort", conversation: ids.child }, { start: false })).toMatchObject({
-			conversation: ids.child,
+		expect(await request({ type: "abort", handle: ids.child }, { start: false })).toMatchObject({
+			handle: ids.child,
 			state: "idle",
 		});
 		expect(aborted.has("Fixture aborted")).toBe(true);
 		expect(await outcomeOf(ids.id)).toMatchObject({ status: "failed" });
 		gates.delete("Fixture aborted");
 
-		for (const conversation of [ids.root, "999999", "abc"]) {
-			await expect(request({ type: "watch", conversation }, { start: false })).rejects.toThrow(
-				`Unknown conversation: ${conversation}`,
+		for (const id of [ids.root.replace("conversation:", ""), "999999", "abc"]) {
+			await expect(request({ type: "watch", handle: `conversation:${id}` }, { start: false })).rejects.toThrow(
+				`Unknown conversation: ${id}`,
 			);
 		}
-
-		// Both targets at once: the type refuses it, so the line goes through JSON.
-		const both = JSON.parse(JSON.stringify({ type: "watch", handle: "abc123", conversation: ids.child }));
-		await expect(request(both, { start: false })).rejects.toThrow("Invalid watch request: conversation: not allowed");
 	});
 
 	it("resumes a task after a host restart", async () => {

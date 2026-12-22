@@ -27,7 +27,6 @@ import { subagentTool } from "../host/tools.ts";
 import { entriesPath, setEntry } from "../protocol/entries.ts";
 import { onLines } from "../protocol/lines.ts";
 import { statePaths } from "../protocol/paths.ts";
-import { PROTOCOL_VERSION } from "../protocol/requests.ts";
 import { runTool, type Send, type ToolArgs } from "../tool.ts";
 import {
 	aborted,
@@ -587,20 +586,16 @@ describe("subagent", () => {
 	it("stops a child by conversation ID, for its caller and for a terminal that is not an agent", async () => {
 		const other = await spawnWithId("other-session");
 		const third = { PI_SESSION_ID: "third" };
-		expect((await cli(["stop", "--conversation", other.id], third)).stderr).toBe(
-			`The conversation ${other.id} is not a child of this caller\n`,
+		expect((await cli(["stop", `conversation:${other.id}`], third)).stderr).toBe(
+			`Subagent ${other.handle} belongs to another session\n`,
 		);
-		expect((await cli(["stop", "--conversation", other.id])).stdout).toBe(`Stopped ${other.handle}\n`);
+		expect((await cli(["stop", `conversation:${other.id}`])).stdout).toBe(`Stopped ${other.handle}\n`);
 		expect((await cli(["status", other.handle])).stdout).toBe(`${other.handle}: ended (faux/faux-1, medium)\n`);
 
 		const own = await spawnWithId("third");
-		expect((await cli(["stop", "--conversation", own.id], third)).stdout).toBe(`Stopped ${own.handle}\n`);
-		expect((await cli(["stop", "--conversation", "999999"])).stderr).toBe("Unknown conversation: 999999\n");
-		expect((await cli(["stop", "--conversation", own.id, "extra"])).stderr).toContain("Usage:");
-
-		// Both targets at once: the type refuses it, so the line goes through JSON.
-		const both = JSON.parse(JSON.stringify({ type: "stop", caller: "cli", handle: own.handle, conversation: own.id }));
-		await expect(request(both, { start: false })).rejects.toThrow("Invalid stop request: conversation: not allowed");
+		expect((await cli(["stop", `conversation:${own.id}`], third)).stdout).toBe(`Stopped ${own.handle}\n`);
+		expect((await cli(["stop", "conversation:999999"])).stderr).toBe("Unknown conversation: 999999\n");
+		expect((await cli(["stop", `conversation:${own.id}`, "extra"])).stderr).toContain("Usage:");
 	});
 
 	it("lets a child spawn a child, but not a third level, with agentDepthLimit 2", async () => {
@@ -1498,20 +1493,6 @@ describe("subagent", () => {
 		expect((await cli(["wait", handle])).stdout).toBe(
 			`${handle} finished\n\nTool said: ${nested} finished\n\nAnswer to Task:\nResume wait child\n`,
 		);
-	});
-
-	it("answers a hello of any protocol version, and serves the connection", async () => {
-		const { pid } = process;
-
-		for (const hello of [
-			{ type: "hello", version: 1 },
-			{ type: "hello", version: PROTOCOL_VERSION + 1 },
-		]) {
-			const [reply, list] = await rawReplies([JSON.stringify(hello), JSON.stringify({ type: "list", caller: "cli" })]);
-
-			expect(reply).toEqual({ ok: true, value: { version: PROTOCOL_VERSION, pid } });
-			expect(list).toMatchObject({ ok: true });
-		}
 	});
 
 	it("warns about an entry whose module does not exist, and skips it", async () => {
