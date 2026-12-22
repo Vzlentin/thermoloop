@@ -3,6 +3,8 @@
 Runs workflows in Pi Roam: durable scripts whose steps are agents, commands and questions to a person. A run goes on
 after a restart. It needs no process while it waits for a person.
 
+A plugin source that is a folder needs `npm install` in that folder first.
+
 ## What it adds
 
 - **A session for each run.** It is in the project or place that the run starts from, and it works in the folder of the
