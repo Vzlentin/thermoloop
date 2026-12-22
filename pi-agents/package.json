@@ -1,0 +1,15 @@
+{
+	"name": "@vzlentin/pi-agents",
+	"keywords": [
+		"pi-package"
+	],
+	"type": "module",
+	"pi": {
+		"extensions": [
+			"./index.ts"
+		],
+		"skills": [
+			"./skills"
+		]
+	}
+}
