@@ -16,6 +16,7 @@ import {
 	withRequestInvocation,
 } from "@earendil-works/pi-roam/v1/worker";
 import type { Question } from "../workflows/host.ts";
+import { messageOf } from "../workflows/text.ts";
 import { RunQuestion } from "./contract.ts";
 import type { SharedFlows } from "./flows.ts";
 import { thermoloopPlugin } from "./plugin.ts";
@@ -24,13 +25,19 @@ import type { Sources } from "./sources.ts";
 
 type Asked = { run: string; id: number; text: string };
 
-/** `after` is the request that closed while the question stayed open. */
-type State = { phase: "raise"; after?: RequestId } | { phase: "asked"; request: RequestId };
+/** `after` is the request that closed while the question stayed open, and `failed` counts the tries since then. */
+type State = { phase: "raise"; failed: number; after?: RequestId } | { phase: "asked"; request: RequestId };
 
 type Runtime = TaskRuntime<Asked, State, null, object>;
 
 /** How long a question waits before it tries again to reach the server. */
 const RETRY_MS = 10_000;
+
+/**
+ * How often it tries. Pi Roam also refuses a request while the plugin loads again, so one refusal is not the end. Each
+ * wait keeps the worker of the session awake, so the tries have an end.
+ */
+const TRIES = 30;
 
 /** The task of each open question. */
 const Asks = defineDoc<{ tasks: { [question: string]: TaskId } }>({
@@ -66,10 +73,23 @@ export function questionsOf(sources: Sources, flows: () => SharedFlows) {
 		);
 	};
 
+	/** Gives the run the end of its question with `give`, and ends the task. */
+	const finish = async (runtime: Runtime, give: (harness: Harness) => Promise<unknown>, context: Context) => {
+		try {
+			// The harness is open while one of its tasks runs.
+			await give(sources.harness.value!.durable);
+		} catch (error) {
+			context.abortSignal?.throwIfAborted();
+			runtime.report(error);
+		}
+
+		await end(runtime, "completed", context);
+	};
+
 	const task = defineTask<Asked, State, null>({
 		name: thermoloopPlugin.id("ask"),
 		version: 1,
-		initial: () => ({ phase: "raise" }),
+		initial: () => ({ phase: "raise", failed: 0 }),
 		phases: {
 			async raise({ input, state: { checkpoint } }, runtime, context) {
 				try {
@@ -87,7 +107,18 @@ export function questionsOf(sources: Sources, flows: () => SharedFlows) {
 					context.abortSignal?.throwIfAborted();
 					// The run can also take its answer without a request.
 					runtime.report(error);
-					await runtime.sleepUntil(runtime.now() + RETRY_MS, checkpoint, context);
+					const failed = checkpoint.failed + 1;
+
+					if (failed < TRIES) {
+						return runtime.sleepUntil(runtime.now() + RETRY_MS, { ...checkpoint, failed }, context);
+					}
+
+					await finish(
+						runtime,
+						(harness) =>
+							flows().failQuestion(input, `the question was not shown: ${messageOf(error)}`, harness, context),
+						context,
+					);
 				}
 			},
 			async asked({ input, state: { checkpoint } }, runtime, context) {
@@ -98,30 +129,30 @@ export function questionsOf(sources: Sources, flows: () => SharedFlows) {
 				const { status, result } = settled.value;
 
 				if (status === "closed") {
-					return runtime.commit(() => ({ status: "running", checkpoint: { phase: "raise", after: request } }), context);
+					return runtime.commit(
+						() => ({ status: "running", checkpoint: { phase: "raise", failed: 0, after: request } }),
+						context,
+					);
 				}
 
 				const { verbs, failQuestion } = flows();
-				// The harness is open while one of its tasks runs.
-				const { durable } = sources.harness.value!;
 
-				try {
-					if (status === "resolved") {
-						// SAFETY: Pi Roam checked the answer against the schema of the request.
-						const { text } = result as { text: string };
+				await finish(
+					runtime,
+					(harness) => {
+						if (status === "resolved") {
+							// SAFETY: Pi Roam checked the answer against the schema of the request.
+							const { text } = result as { text: string };
 
-						await verbs.answer({ key: input.run, question: input.id, text }, durable, context);
-					} else {
+							return verbs.answer({ key: input.run, question: input.id, text }, harness, context);
+						}
+
 						const why = status === "declined" ? "the question was declined" : "the question expired";
 
-						await failQuestion(input, why, durable, context);
-					}
-				} catch (error) {
-					context.abortSignal?.throwIfAborted();
-					runtime.report(error);
-				}
-
-				await end(runtime, "completed", context);
+						return failQuestion(input, why, harness, context);
+					},
+					context,
+				);
 			},
 		},
 		async abort({ input, state: { checkpoint } }, runtime, context) {
