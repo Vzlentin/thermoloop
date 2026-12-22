@@ -1,7 +1,9 @@
 /** The process of a host: its lock, its store, its socket, its idle exit and its close when its install changes. */
+import { once } from "node:events";
 import { mkdirSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai/models";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
@@ -20,7 +22,7 @@ import type { Send } from "../tool.ts";
 import { type Connection, serveWatch, type WatchOptions } from "./connection.ts";
 import { deliver } from "./deliveries.ts";
 import { type Base, handleRequest } from "./dispatch.ts";
-import { loadEntries } from "./entries.ts";
+import { loadEntries, type LoadedEntries } from "./entries.ts";
 import { ConversationEnvs } from "./envs.ts";
 import { HARNESS_INSTALL, watchInstall } from "./install.ts";
 import { takeLock } from "./lock.ts";
@@ -68,7 +70,7 @@ export async function runHost(options: {
 }): Promise<Host | undefined> {
 	const {
 		host,
-		cwd: hostCwd,
+		cwd,
 		models,
 		idleExitMs = IDLE_EXIT_MS,
 		bashTimeoutSeconds = BASH_TIMEOUT_SECONDS,
@@ -83,72 +85,83 @@ export async function runHost(options: {
 	if (lock === undefined) return undefined;
 	rmSync(socketPath, { force: true });
 
+	const warn = (cause: unknown) => process.stderr.write(`warning: ${errorMessage(cause)}\n`);
 	const registry = createRegistry();
 	const agentDir = getAgentDir();
-
-	// The settings and the packages of the host directory, as a Pi session there with the saved trust has them.
-	const projectTrusted = savedTrust(hostCwd);
-	const settings = SettingsManager.create(hostCwd, agentDir, { projectTrusted });
-
-	const warn = (cause: unknown) => process.stderr.write(`warning: ${errorMessage(cause)}\n`);
-
-	// The store is there once the harness is open; entries get `place` before, and use the store in their tasks.
-	let harness: Harness | undefined;
-
-	const place: Place = {
-		get store() {
-			if (harness === undefined) throw new Error("The host is not open yet");
-
-			return harness;
-		},
-		models,
-		get registry() {
-			return registry.snapshot();
-		},
-		defaults: () => piDefaults(models, settings, hostCwd),
-	};
-
-	let base: Base;
-
-	// A child calls the host in this process, not through the socket, so a long `wait` cannot hold up the requests of a
-	// connection.
-	const send: Send = (request, signal) => handleRequest(request, { ...base, signal });
-
-	const entries = await loadEntries(agentDir, CORE_TYPES, {
-		durable,
-		children: library,
-		place,
-		stateDir,
-		cwd: hostCwd,
-		settings,
-		events: createEventBus(),
-		deliver,
-		warn,
-	}).catch((cause: unknown) => {
-		lock.close();
-		throw cause;
-	});
-
 	const envs = new ConversationEnvs(host);
-
 	// Each script runs in a worker thread, in a VM of at most 256 MB, as in Pi.
 	const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 });
+	let entries: LoadedEntries | undefined;
+	let mcp: HostMcp | undefined;
+	let harness: Harness | undefined;
+	let push: Push | undefined;
+	let sessions: Sessions | undefined;
 
-	// The MCP servers of the host, which connect once the harness is open.
-	const mcp = new HostMcp({ registry, sandbox, agentDir, cwd: hostCwd, trusted: projectTrusted, models, warn });
+	/** Closes what is open, in order, and gives the lock back. */
+	const closeOpened = async () => {
+		try {
+			// Entries close first: an entry may still need the open harness. The sandbox closes before the harness, so a
+			// script that runs gets no outcome and continues after a restart.
+			await entries?.close();
+			await sandbox.close();
+			await push?.close();
+			await sessions?.close();
+			await harness?.close(context);
+			await mcp?.close();
+			await envs.cleanup(context);
+		} finally {
+			rmSync(socketPath, { force: true });
+			lock.close();
+		}
+	};
 
-	const selected = [childContext(bashTimeoutSeconds), subagentTool(send), ...mcp.extensions, ...entries.extensions];
+	/** Opens the host up to its socket. */
+	const open = async () => {
+		// The settings and the packages of the host directory, as a Pi session there with the saved trust has them.
+		const trusted = savedTrust(cwd);
+		const settings = SettingsManager.create(cwd, agentDir, { projectTrusted: trusted });
 
-	try {
-		for (const extension of selected) registry.install(extension);
-		registry.install(library.extension);
-		registry.install(library.answerExtension);
+		// Entries get `place` before the harness is open, and use its store later.
+		const place: Place = {
+			get store() {
+				if (harness === undefined) throw new Error("The host is not open yet");
+
+				return harness;
+			},
+			models,
+			get registry() {
+				return registry.snapshot();
+			},
+			defaults: () => piDefaults(models, settings, cwd),
+		};
+
+		const loaded = await loadEntries(agentDir, CORE_TYPES, {
+			durable,
+			children: library,
+			place,
+			stateDir,
+			cwd,
+			settings,
+			events: createEventBus(),
+			deliver,
+			warn,
+		});
+
+		entries = loaded;
+		mcp = new HostMcp({ registry, sandbox, agentDir, cwd, trusted, models, warn });
+
+		// A child calls the host in this process, not through the socket, so a long `wait` cannot hold up the requests of
+		// a connection.
+		const send: Send = (request, signal) => handleRequest(request, { ...base, signal });
+		const selected = [childContext(bashTimeoutSeconds), subagentTool(send), ...mcp.extensions, ...loaded.extensions];
+
+		for (const extension of [...selected, library.extension, library.answerExtension]) registry.install(extension);
 		// A program that reads the store file can hold its lock, so wait longer than 5 s for it. node:sqlite waits
 		// synchronously, so such a wait stops the event loop for as long as it lasts.
 		const db = await openNodeSqliteDatabase(join(stateDir, "durable.sqlite"), { busyTimeoutMs: STORE_LOCK_WAIT_MS });
 
-		// The storage owns `db`: it closes it when its open fails and when it closes.
-		harness = await Harness.open(
+		const opened = await Harness.open(
+			// The storage owns `db`: it closes it when its open fails and when it closes.
 			await SqliteStorage.open(db),
 			{
 				models,
@@ -159,56 +172,57 @@ export async function runHost(options: {
 			},
 			context,
 		);
-	} catch (error) {
-		await entries.close();
-		lock.close();
-		throw error;
-	}
 
-	const opened = harness;
-	mcp.start();
+		harness = opened;
+		mcp.start();
+		await loaded.open(opened);
 
-	// The host's children outlive every request: each has an anchor task in the root conversation.
-	const root = await opened.root(context);
-	const owner = { kind: "detached", root } as const;
+		// The children outlive every request: each has an anchor task in the root conversation.
+		const owner = { kind: "detached", root: await opened.root(context) } as const;
+		const pushHost = { harness: opened, place, owner, warn };
+		push = new Push(pushHost);
+		sessions = await Sessions.open(pushHost, sessionEndMs);
+		const base: Base = { ...pushHost, settings, agentDir, push, sessions, cwd };
+		// The resumed tasks call the host, such as the tool of a child, so they resume only once `base` is set.
+		opened.resume();
 
-	/** Closes, in order, what the host opened before its socket, when the start fails. */
-	const closeOpened = async () => {
-		await entries.close();
-		await sandbox.close();
-		await opened.close(context);
-		await mcp.close();
-		lock.close();
+		return { base, entries: loaded };
 	};
 
-	// The entries open before any task resumes.
-	try {
-		await entries.open(opened);
-	} catch (error) {
+	const opened = await open().catch(async (cause: unknown) => {
 		await closeOpened();
-		throw error;
-	}
+		throw cause;
+	});
 
-	const push = new Push({ harness, place, owner, warn });
-	const sessions = await Sessions.open({ harness, place, owner, warn }, sessionEndMs);
+	const { base } = opened;
 
-	base = { harness, place, owner, settings, agentDir, push, sessions, cwd: hostCwd };
-	// The resumed tasks call the host, such as the tool of a child, so they resume only once `base` is set.
-	harness.resume();
-
-	const connections = new Set<Socket>();
-	const aborts = new Set<AbortController>();
+	/** The signal of each open connection. */
+	const connections = new Map<Socket, AbortController>();
 	/** The request chains in flight, which the close awaits. */
 	const inFlight = new Set<Promise<unknown>>();
 	/** The reply writes in flight, which the close awaits for at most `REPLY_WRITE_MS`. */
-	const writes = new Set<Promise<boolean>>();
+	const writes = new Set<Promise<unknown>>();
 	let lastActivity = Date.now();
 	let closing: Promise<void> | undefined;
 
-	const track = (promise: Promise<unknown>) => {
-		const settle = () => inFlight.delete(promise);
-		inFlight.add(promise);
+	const track = (set: Set<Promise<unknown>>, promise: Promise<unknown>) => {
+		const settle = () => set.delete(promise);
+		set.add(promise);
 		promise.then(settle, settle);
+	};
+
+	/** The reply to `line`. A line that comes while the host closes runs no handler. */
+	const answer = async (text: string, connection: Connection): Promise<Reply> => {
+		try {
+			if (closing !== undefined) throw new Error(HOST_CLOSING);
+			const line = parseLine(text, opened.entries.requests);
+
+			if (!isPassive(line)) lastActivity = Date.now();
+
+			return { ok: true, value: await serve(line, connection) };
+		} catch (error) {
+			return { ok: false, error: errorMessage(error) };
+		}
 	};
 
 	const serve = (line: Line, connection: Connection): Promise<unknown> => {
@@ -223,108 +237,54 @@ export async function runHost(options: {
 	};
 
 	const server = createServer((socket) => {
-		connections.add(socket);
 		const abort = new AbortController();
-		aborts.add(abort);
+		connections.set(socket, abort);
 		let queue = Promise.resolve();
 		onLines(socket, (line) => {
 			// The line acks the reply that waits on this socket when it arrives, before it waits in the queue.
-			push.lineOn(socket);
+			base.push.lineOn(socket);
 			queue = queue.then(async () => {
-				let reply: Reply;
 				let afterReply: ((written: Promise<boolean>) => void) | undefined;
-				const { signal } = abort;
-				const connection: Connection = { socket, signal, afterReply: (run) => (afterReply = run) };
-
-				try {
-					// A line that comes while the host closes runs no handler.
-					if (closing !== undefined) throw new Error(HOST_CLOSING);
-					const parsed = parseLine(line, entries.requests);
-
-					if (!isPassive(parsed)) lastActivity = Date.now();
-
-					reply = { ok: true, value: await serve(parsed, connection) };
-				} catch (error) {
-					reply = { ok: false, error: errorMessage(error) };
-				}
-
-				// A client that does not read never takes the reply, so the close bounds this wait, and a destroyed socket
-				// ends it.
-				const written = new Promise<boolean>((resolve) => {
-					if (!socket.writable) return resolve(false);
-					const onClose = () => resolve(false);
-					socket.once("close", onClose);
-					socket.write(`${JSON.stringify(reply)}\n`, (error) => {
-						socket.off("close", onClose);
-						resolve(error == null);
-					});
-				});
-
-				writes.add(written);
-				const settle = () => writes.delete(written);
-				written.then(settle, settle);
+				const reply = await answer(line, { socket, signal: abort.signal, afterReply: (run) => (afterReply = run) });
+				const written = writeLine(socket, reply);
+				track(writes, written);
 				afterReply?.(written);
 			});
-			track(queue);
+			track(inFlight, queue);
 		});
 		socket.on("error", () => socket.destroy());
 		socket.on("close", () => {
 			connections.delete(socket);
-			aborts.delete(abort);
 			abort.abort();
 		});
 	});
 
-	await new Promise<void>((resolveListen, rejectListen) => {
-		server.once("error", rejectListen);
-		server.listen(socketPath, () => {
-			server.off("error", rejectListen);
-			resolveListen();
-		});
-	}).catch(async (cause: unknown) => {
-		await push.close();
-		await sessions.close();
+	server.listen(socketPath);
+
+	// It rejects with the error of a server that cannot listen.
+	await once(server, "listening").catch(async (cause: unknown) => {
 		await closeOpened();
 		throw cause;
 	});
 
-	/**
-	 * Stops the requests with the error `The host is closing`, waits until their
-	 * replies are written, and then closes the sockets, the entries, the sandbox and the harness.
-	 */
+	/** Stops the requests with the error `The host is closing`, waits until their replies are written, then closes. */
 	const close = () => {
 		closing ??= (async () => {
 			clearInterval(timer);
 			stopWatch();
-			const pushClosed = push.close();
-			// The socket closes that follow are not session ends.
-			const sessionsClosed = sessions.close();
+			// The waits of the push end, and the socket closes that follow are not session ends.
+			void base.push.close();
+			void base.sessions.close();
 			server.close();
-			const reason = new Error(HOST_CLOSING);
 
-			for (const abort of aborts) abort.abort(reason);
+			for (const abort of connections.values()) abort.abort(new Error(HOST_CLOSING));
 
-			try {
-				// Each handler reads its signal or ends once the push closes, so this needs no timeout.
-				while (inFlight.size > 0) await Promise.allSettled(inFlight);
-				await waitAtMost(Promise.allSettled(writes), REPLY_WRITE_MS);
+			// Each handler reads its signal or ends once the push closes, so this needs no timeout.
+			while (inFlight.size > 0) await Promise.allSettled(inFlight);
+			await Promise.race([Promise.allSettled(writes), sleep(REPLY_WRITE_MS, undefined, { ref: false })]);
 
-				for (const socket of connections) socket.destroy();
-
-				// Entries close first: an entry may still need the open harness. The sandbox closes before the harness, so a
-				// script that runs gets no outcome and continues after a restart.
-				await entries.close();
-				await sandbox.close();
-				await pushClosed;
-				await sessionsClosed;
-				await opened.close(context);
-				await mcp.close();
-
-				await envs.cleanup(context);
-			} finally {
-				rmSync(socketPath, { force: true });
-				lock.close();
-			}
+			for (const socket of connections.keys()) socket.destroy();
+			await closeOpened();
 		})();
 
 		return closing;
@@ -334,14 +294,14 @@ export async function runHost(options: {
 		() => {
 			// A connection with an open `answers` request alone does not keep the host running, and neither does a task that
 			// waits for a signal, such as the answer of a person: the request that brings the signal starts a host.
-			const { active, at } = opened.wake();
+			const { active, at } = base.harness.wake();
 
 			const busy =
 				active ||
 				at !== undefined ||
-				[...connections].some((socket) => !push.listens(socket)) ||
-				push.delivering() ||
-				entries.busy();
+				[...connections.keys()].some((socket) => !base.push.listens(socket)) ||
+				base.push.delivering() ||
+				opened.entries.busy();
 
 			if (!busy && Date.now() - lastActivity >= idleExitMs) close().catch(warn);
 		},
@@ -352,23 +312,28 @@ export async function runHost(options: {
 
 	// An update of the harness or of an entry closes the host at once, and the next command that starts a host runs the
 	// new code. The close does not wait for the turns: a call that runs ends as interrupted at the next start.
-	const stopWatch = watchInstall([join(install, "package.json"), ...entries.files], (path) => {
+	const stopWatch = watchInstall([join(install, "package.json"), ...opened.entries.files], (path) => {
 		if (closing === undefined) process.stderr.write(`The host closes: ${path} changed\n`);
 		void close();
 	});
 
 	// A store failure closes the harness; the host then closes too.
-	const closed = opened.closed.then(() => close());
+	const closed = base.harness.closed.then(() => close());
 
 	return { closed, close };
 }
 
-/** Waits for `promise`, or for `ms` at most. */
-async function waitAtMost(promise: Promise<unknown>, ms: number): Promise<void> {
-	let timer: NodeJS.Timeout | undefined;
-
-	await Promise.race([promise, new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)))]);
-	clearTimeout(timer);
+/** Writes `reply` to `socket`: true once it went, and false when the write failed or the socket closed first. */
+function writeLine(socket: Socket, reply: Reply): Promise<boolean> {
+	return new Promise((resolve) => {
+		if (!socket.writable) return resolve(false);
+		const onClose = () => resolve(false);
+		socket.once("close", onClose);
+		socket.write(`${JSON.stringify(reply)}\n`, (error) => {
+			socket.off("close", onClose);
+			resolve(error == null);
+		});
+	});
 }
 
 /** Pi's run settings from `settings`, read at every use, with `extensions` as the default selection. */
