@@ -64,7 +64,7 @@ Each host has its own store. pi-agents and pi-workflows never use the store of P
 
 In Pi, the extension of the chat that started a run follows it with the verbs `show` and `wait`. It posts the end of the run and each question as a message in the chat, once each. Those messages in the session mark what the chat has, so a reload of Pi gives nothing twice, and a run that ended while Pi was closed comes back when the session starts.
 
-Every start carries a key. The same key gives the same run, so a retry never starts a second one. The workflows keep the keys: a host does not know them.
+Every start carries a key. The same key gives the same run, so a retry never starts a second one. The workflows keep the keys: a host does not know them. Every project without a host of its own shares one host, so a start with the key of a run of another folder is refused, and the error names that folder.
 
 ## 4. The seam between the workflows and a host
 
@@ -147,6 +147,7 @@ One file name, two places. The project wins over the global one, key by key.
 - Both hosts read the same files. Pi Roam reads the global file of the machine that it runs on.
 - `roles` takes the place of `agents.json`, with the same content. When an old `agents.json` is there, a run stops and says to move it.
 - A start can give `roles` of its own, as `--agents` of the command does. They win over `config.json` field by field, and their `"*"` wins over a name of the config.
+- The agents of a run use, in this order, the roles of the start, the roles of `config.json`, the model and thinking level of the chat that started the run, then the default of the host. The run keeps them, also after a restart, and its child runs use them too.
 - A project's own scripts and prompts stay beside it, in `.workflows/scripts` and `.workflows/prompts`.
 - A run that edits a protected path is stopped by the check of its diff, and `.workflows/` is protected.
 
@@ -238,9 +239,9 @@ tlh and the published OG packages stay as they are until step 4.
 ## 14. What is proven, and what is not
 
 - Proven with a fake model: the same shared folder (222 lines, a prototype) was installed on bare pi-durable and in Pi Roam. Both ran the same review loop to the same result, after a hard kill and after a worker restart. In both, a second start with the same key gave the same run. The part that installs it in Pi Roam is 9 lines. A run started by code in a new Pi Roam session. The CLI signed in to a local Pi Roam and started a run.
-- Proven on bare pi-durable, by the conformance suite: a run that sleeps or waits for a person needs no process, and completes after eight kills in a row. This needs pi-durable 1.11.0, which parks code mode.
+- Proven on bare pi-durable, by the conformance suite: a run that sleeps or waits for a person needs no process, and completes after eight kills in a row. This needs pi-durable 1.11.0, which parks code mode. A start with the key of a run of another folder is refused, and the same key in the same folder still gives the same run.
 - Proven on a process of the harness host with a fake model, by the same suite: the entry of `pi-workflows` runs the workflows there, and the `workflows` command runs `judge` to its end.
-- Proven on a harness host with a fake model and a Pi chat in the test process: the `workflow` tool calls the five verbs, and a `start` answers at once. A run of the chat gives its end once, and its question once, which the tool then answers. After a reload, nothing comes twice, and a run that ended while Pi was closed gives its end. A run of the CLI or of another chat gives nothing. The status line shows the workflow, the phase and `running for <n>m` of a step over 10 minutes, and clears when no run is open. `/workflows` shows the runs, and the steps and the question of one.
+- Proven on a harness host with a fake model and a Pi chat in the test process: the `workflow` tool calls the five verbs, and a `start` answers at once. A run of the chat gives its end once, and its question once, which the tool then answers. After a reload, nothing comes twice, and a run that ended while Pi was closed gives its end. A run of the CLI or of another chat gives nothing. The status line shows the workflow, the phase and `running for <n>m` of a step over 10 minutes, and clears when no run is open. `/workflows` shows the runs, and the steps and the question of one. A run that a chat starts without a role in `config.json` uses the model and thinking level of the chat, also after a restart of the host and in its child runs, and a role of the config wins for that role only.
 - Proven on a fake terminal, with a harness host and a fake model: `/subagent` shows a subagent in the terminal of Pi, takes a message for it, and gives the terminal back to the chat, with nothing written to its main screen.
 - Proven in a process of the pinned Pi in RPC mode, with temporary folders and no model: `pi install` of `pi-workflows` gives the `workflow` and `subagent` tools, `/workflows`, `/subagent` and both skills, each once, also when `pi-agents` is installed too. The `workflow` tool of the installed package then runs a workflow, with no `entries.json`.
 - Proven with a real model on calibre: `workflows judge` on an open pull request, also with the host killed while the agent worked.

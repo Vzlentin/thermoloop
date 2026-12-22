@@ -29,7 +29,10 @@ export type RunEnd = { at: number; result: JsonValue; error?: never } | { at: nu
 export type RunRecord = {
 	workflow: string;
 	title: string;
+	/** The folder that the run works in. */
 	cwd: string;
+	/** The folder of the start. Its key belongs to this folder. */
+	startedIn: string;
 	startedAt: number;
 	parent?: string;
 	/** The run that a person or an agent started, whose bundle this run uses. */

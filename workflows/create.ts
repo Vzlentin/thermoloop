@@ -32,7 +32,7 @@ export async function createRun(
 	const meta = await readMeta(source, workflow);
 	const unplaced = { workflow, meta, args, cwd, key, runsDir };
 	const exit = meta.exit === undefined ? {} : { exit: meta.exit };
-	const base = { workflow, source, ...exit, startedAt, steps: [], log: [] };
+	const base = { workflow, source, ...exit, startedIn: cwd, startedAt, steps: [], log: [] };
 
 	if (parent === undefined) return { ...base, ...(await placeRoot(unplaced)), root: key, prompts: {} };
 	const { prompts, ...placed } = await placeChild(unplaced, bundle);

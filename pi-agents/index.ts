@@ -294,7 +294,10 @@ function liveLine(ctx: ExtensionContext, children: readonly ChildInfo[] | undefi
  * virtual model names no model that the host can run, so then it is the model and thinking level of the latest response
  * after the latest model change of the branch, or none, and the host picks its default.
  */
-function inheritedModel(pi: ExtensionAPI, ctx: ExtensionContext): Pick<ToolScope, "provider" | "model" | "thinking"> {
+export function inheritedModel(
+	pi: ExtensionAPI,
+	ctx: ExtensionContext,
+): Pick<ToolScope, "provider" | "model" | "thinking"> {
 	if (ctx.model?.api !== VIRTUAL_MODEL_API) {
 		return { provider: ctx.model?.provider, model: ctx.model?.id, thinking: pi.getThinkingLevel() };
 	}

@@ -12,7 +12,7 @@ import { toJson } from "../../../workflows/text.ts";
 import type { Turn } from "../harness-host.ts";
 
 export default function fakeModel({ place }: EntryHandles): Entry {
-	const faux = fauxProvider({ provider: PROVIDER, models: MODELS.map((id) => ({ id })) });
+	const faux = fauxProvider({ provider: PROVIDER, models: MODELS.map((id) => ({ id, reasoning: true })) });
 	let harness: Harness | undefined;
 
 	const expectTurn = () =>
@@ -25,6 +25,7 @@ export default function fakeModel({ place }: EntryHandles): Entry {
 				const turn: Turn = {
 					prompt: user === undefined ? "" : textOf(user),
 					model: `${PROVIDER}/${id}`,
+					...(options?.reasoning === undefined ? {} : { thinking: options.reasoning }),
 					users: messages.filter(({ role }) => role === "user").length,
 					system: system?.role === "system" ? getSystemMessageText(system) : "",
 					tools: system?.role === "system" ? (system.toolsAdded ?? []).map(({ name }) => name) : [],

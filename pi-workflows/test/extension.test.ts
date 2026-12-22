@@ -3,8 +3,8 @@ import { describe, expect, vi } from "vite-plus/test";
 import type { FakeAnswer } from "../../workflows/test/conformance.ts";
 import { write } from "../../workflows/test/support.ts";
 import { VERBS } from "../../workflows/verbs.ts";
-import { type Chat, openChat } from "./chat.ts";
-import { type HarnessHost, onHarness } from "./harness-host.ts";
+import { type Chat, type ChatModel, openChat } from "./chat.ts";
+import { type HarnessHost, onHarness, type Turn } from "./harness-host.ts";
 
 const SCRIPTS = {
 	built: `phase("building"); return agent("build it");`,
@@ -54,8 +54,13 @@ function heldTurn(host: HarnessHost) {
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Runs `test` with a chat in the folder of `host`, and closes the chat. */
-async function inChat(host: HarnessHost, test: (chat: Chat) => Promise<void>, file?: string): Promise<void> {
-	const chat = await openChat(host.cwd, file);
+async function inChat(
+	host: HarnessHost,
+	test: (chat: Chat) => Promise<void>,
+	file?: string,
+	model?: ChatModel,
+): Promise<void> {
+	const chat = await openChat(host.cwd, file, model);
 
 	try {
 		await test(chat);
@@ -177,6 +182,106 @@ describe("the workflow tool", () => {
 			await pause(1000);
 			expect(mine.messages()).toEqual(about(mine, "k-mine"));
 		});
+	});
+});
+
+/** A model of the host that is not its default, at a thinking level that is not the host's default. */
+const CHAT_MODEL: ChatModel = { provider: "fake", id: "other", thinking: "high" };
+
+/** Answers each turn of an agent with "ok", and keeps the turns. */
+function keptTurns(host: HarnessHost): Turn[] {
+	const turns: Turn[] = [];
+
+	host.turns((turn) => {
+		turns.push(turn);
+
+		return { text: "ok" };
+	});
+
+	return turns;
+}
+
+/** The model and the thinking level of the turn whose prompt has `text`. */
+function modelOf(turns: readonly Turn[], text: string) {
+	const turn = turns.find(({ prompt }) => prompt.includes(text));
+
+	return { model: turn?.model, thinking: turn?.thinking };
+}
+
+describe("the model of a run that a chat starts", () => {
+	onHarness("is the model and the thinking level of the chat, without a config", async (host) => {
+		await write(join(host.cwd, ".workflows/scripts/solo.js"), `return agent("solo turn");`);
+		const turns = keptTurns(host);
+
+		await inChat(
+			host,
+			async (chat) => {
+				starts(chat, host);
+				await chat.session.prompt("start k-solo solo");
+				expect((await host.show("k-solo", 30_000)).run.state).toBe("completed");
+			},
+			undefined,
+			CHAT_MODEL,
+		);
+		expect(modelOf(turns, "solo turn")).toEqual({ model: host.otherModel, thinking: "high" });
+	});
+
+	onHarness("stays after a restart of the host, and goes to a child run", async (host) => {
+		await write(
+			join(host.cwd, ".workflows/scripts/long.js"),
+			`await agent("early turn"); await sleep(1500); await agent("late turn"); return run("child");`,
+		);
+		await write(join(host.cwd, ".workflows/scripts/child.js"), `return agent("child turn");`);
+		const turns = keptTurns(host);
+
+		await inChat(
+			host,
+			async (chat) => {
+				starts(chat, host);
+				await chat.session.prompt("start k-long long");
+				await vi.waitFor(async () => {
+					const { steps } = await host.show("k-long");
+
+					expect(steps.some(({ kind }) => kind === "sleep")).toBe(true);
+				}, WAIT);
+				await host.restart();
+				expect((await host.show("k-long", 30_000)).run.state).toBe("completed");
+			},
+			undefined,
+			CHAT_MODEL,
+		);
+
+		for (const text of ["early turn", "late turn", "child turn"]) {
+			expect(modelOf(turns, text)).toEqual({ model: host.otherModel, thinking: "high" });
+		}
+	});
+
+	onHarness("gives way to a role of the config, for that role only", async (host) => {
+		await write(
+			join(host.cwd, ".workflows/scripts/roles.js"),
+			`await agent("judge turn", { as: "judge" }); return agent("fixer turn", { as: "fixer" });`,
+		);
+		await write(
+			join(host.cwd, ".workflows/config.json"),
+			JSON.stringify({ roles: { judge: { model: host.defaultModel } } }),
+		);
+		const turns = keptTurns(host);
+
+		await inChat(
+			host,
+			async (chat) => {
+				starts(chat, host);
+				await chat.session.prompt("start k-roles roles");
+				expect((await host.show("k-roles", 30_000)).run.state).toBe("completed");
+			},
+			undefined,
+			CHAT_MODEL,
+		);
+		const judge = modelOf(turns, "judge turn");
+
+		expect(judge.model).toBe(host.defaultModel);
+		expect(judge.thinking).not.toBe("high");
+		expect(modelOf(turns, "fixer turn")).toEqual({ model: host.otherModel, thinking: "high" });
 	});
 });
 

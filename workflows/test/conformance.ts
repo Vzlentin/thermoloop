@@ -123,6 +123,24 @@ export const CONFORMANCE: readonly ConformanceCase[] = [
 		},
 	},
 	{
+		name: "refuses a key of a run in another folder, and names the key and the folder of that run",
+		async run(host) {
+			const request = script(host, "owned", `return 1;`);
+			const first = await host.start(request);
+			const other = join(host.cwd, "other");
+
+			await mkdir(other);
+			await assert.rejects(host.start({ ...request, cwd: other }), (error: Error) => {
+				assert.match(error.message, /owned/);
+				assert.ok(error.message.replaceAll(other, "").includes(host.cwd), error.message);
+
+				return true;
+			});
+			assert.equal((await host.start(request)).startedAt, first.startedAt);
+			assert.equal((await host.list()).filter(({ key }) => key === "owned").length, 1);
+		},
+	},
+	{
 		name: "runs agents in parallel and gives each its own answer",
 		async run(host) {
 			host.turns(({ prompt }) => ({ text: prompt.includes("left") ? "L" : "R" }));

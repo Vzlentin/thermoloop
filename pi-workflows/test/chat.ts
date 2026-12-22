@@ -1,5 +1,10 @@
 import { join } from "node:path";
-import { type AssistantMessage, type Message, type TranscriptContext } from "@earendil-works/pi-ai";
+import {
+	type AssistantMessage,
+	type Message,
+	type ModelThinkingLevel,
+	type TranscriptContext,
+} from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import {
 	type AgentSession,
@@ -10,9 +15,16 @@ import {
 	SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { root, textOf } from "../../harness/test/helpers.ts";
+import { MODELS, PROVIDER } from "../../workflows/test/protocol.ts";
 
-/** The model of the chat itself, beside the fake model of the runs. */
-const CHAT = { provider: "chat", id: "chat-1" } as const;
+/**
+ * The provider, the model and the thinking level of a chat. The test process serves the chat's model, and the harness
+ * host serves a model of the same name to the runs of the chat.
+ */
+export type ChatModel = { readonly provider: string; readonly id: string; readonly thinking: ModelThinkingLevel };
+
+/** The model of the chat: the default model of the harness host. */
+const CHAT: ChatModel = { provider: PROVIDER, id: MODELS[0], thinking: "off" };
 
 /** The methods of the UI that only show what they get. */
 const OTHERS = [
@@ -63,15 +75,15 @@ export interface Chat {
 	close(): Promise<void>;
 }
 
-/** Opens a chat on `file`, or on a new session file. */
-export async function openChat(cwd: string, file?: string): Promise<Chat> {
+/** Opens a chat on `file`, or on a new session file, that runs on `model`. */
+export async function openChat(cwd: string, file?: string, model: ChatModel = CHAT): Promise<Chat> {
 	const turns: ChatTurn[] = [];
 	const statuses = new Map<string, string>();
 	const selects: Select[] = [];
 	const shown: string[] = [];
 	let act: (turn: ChatTurn) => unknown | Promise<unknown> = () => undefined;
 	let choose: (select: Select) => string | undefined = () => undefined;
-	const faux = fauxProvider({ provider: CHAT.provider, models: [{ id: CHAT.id }] });
+	const faux = fauxProvider({ provider: model.provider, models: [{ id: model.id, reasoning: true }] });
 
 	const respond = async (context: TranscriptContext): Promise<AssistantMessage> => {
 		faux.appendResponses([respond]);
@@ -102,6 +114,7 @@ export async function openChat(cwd: string, file?: string): Promise<Chat> {
 		agentDir,
 		modelRuntime,
 		model: faux.getModel(),
+		thinkingLevel: model.thinking,
 		resourceLoader,
 		sessionManager,
 	});

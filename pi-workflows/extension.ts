@@ -1,7 +1,8 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { compile, obj, opt, type Static, str } from "@earendil-works/pi-schema";
-import { type RunDetail, type RunView, VERBS, type VerbName } from "../workflows/verbs.ts";
+import { inheritedModel } from "../pi-agents/index.ts";
+import { type RunDetail, type RunView, type StartRequest, VERBS, type VerbName } from "../workflows/verbs.ts";
 import { outcomeOf, runLine, showLines } from "./cli/print.ts";
 import { harnessDoor } from "./door.ts";
 
@@ -55,13 +56,14 @@ export default function workflowsExtension(pi: ExtensionAPI): void {
 		label: "Workflow",
 		description: DESCRIPTION,
 		parameters: Parameters,
-		async execute(_id, params: Static<typeof Parameters>) {
+		async execute(_id, params: Static<typeof Parameters>, _signal, _onUpdate, ctx) {
 			const verbs = VERB_NAMES.filter((verb) => params[verb] !== undefined);
 			const [verb] = verbs;
 
 			if (verb === undefined || verbs.length > 1) throw new Error(`give exactly one of ${VERB_NAMES.join(", ")}`);
+			const input = params.start === undefined ? params[verb] : startOf(params.start, pi, ctx);
 			// SAFETY: Pi checked the input of the verb against its schema.
-			const output = await harnessDoor.call(verb, params[verb] as never);
+			const output = await harnessDoor.call(verb, input as never);
 
 			if (params.start !== undefined) chat?.start(params.start.key);
 
@@ -183,6 +185,15 @@ class ChatRuns {
 
 		this.#ctx.ui.setStatus("workflows", runs.length === 0 ? undefined : runs.join(" · "));
 	}
+}
+
+/** `start` with the model and thinking level of the chat as its caller, in place of a caller that the agent gave. */
+function startOf({ caller: _given, ...start }: StartRequest, pi: ExtensionAPI, ctx: ExtensionContext): StartRequest {
+	const { provider, model, thinking } = inheritedModel(pi, ctx);
+
+	return provider === undefined || model === undefined
+		? start
+		: { ...start, caller: { model: `${provider}/${model}`, thinking } };
 }
 
 function questionText(run: RunView, id: number, text: string): string {

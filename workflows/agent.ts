@@ -71,15 +71,20 @@ export function agentWrap({ agentTool }: Host, { Run }: Records): Wrap {
 	};
 }
 
-/** One turn of an agent, with the model of its role. */
-export function agentCall({ host: { agentTool }, run: { cwd }, bundle: { config } }: Caller): Call {
+/**
+ * One turn of an agent, with the model of the call, else of its role, else of the agent that started the run, else of
+ * the host. The model and thinking level of that agent go together.
+ */
+export function agentCall({ host: { agentTool }, run: { cwd }, bundle: { config, caller } }: Caller): Call {
 	return {
 		step([given]) {
 			const [options] = parse("agent", agentArgs, [given]);
 			const { as = "default", prompt, schema, conversation } = options;
 			const role = roleOf(config.roles ?? {}, as);
-			const thinking = options.thinking ?? role.thinking;
-			const model = modelOf(role.model, options.provider, options.model);
+			const own = modelOf(role.model, options.provider, options.model);
+			const starter = own === undefined ? caller : undefined;
+			const model = own ?? starter?.model;
+			const thinking = options.thinking ?? role.thinking ?? starter?.thinking;
 
 			const call: AgentCall = {
 				name: as,
