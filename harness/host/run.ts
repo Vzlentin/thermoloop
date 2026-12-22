@@ -133,13 +133,12 @@ export async function runHost(options: {
 			defaults: () => piDefaults(models, settings, cwd),
 		};
 
-		const loaded = await loadEntries(agentDir, CORE_TYPES, {
+		const loaded = await loadEntries(agentDir, settings, CORE_TYPES, {
 			durable,
 			children: library,
 			place,
 			stateDir,
 			cwd,
-			settings,
 			events: createEventBus(),
 			deliver,
 			warn,

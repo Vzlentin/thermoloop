@@ -101,8 +101,6 @@ export type EntryHandles = {
 	readonly stateDir: string;
 	/** The working directory of the host. */
 	readonly cwd: string;
-	/** Pi's settings for the host directory, as the host reads them. */
-	readonly settings: SettingsManager;
 	/** The event bus of the entries, which pi-ipython needs: it emits its kernels and its cells on it. */
 	readonly events: EventBus;
 	/**
@@ -131,10 +129,11 @@ const Manifest = Type.Object({
  */
 export async function loadEntries(
 	agentDir: string,
+	settings: SettingsManager,
 	coreTypes: ReadonlySet<string>,
 	handles: EntryHandles,
 ): Promise<LoadedEntries> {
-	const { warn, cwd, settings } = handles;
+	const { warn, cwd } = handles;
 	const options = readEntryOptions();
 	/** The options of each module. */
 	const modules = new Map<string, EntryOptions | undefined>();

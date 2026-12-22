@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { Readable } from "node:stream";
@@ -276,9 +276,9 @@ function tryConnect(path: string): Promise<Socket | undefined> {
 }
 
 /**
- * Starts the host `name`, detached, with its output in `host.log`, and connects to it, for 10 s, or until `signal`
- * aborts. A started host that exits with code 0 found the lock held, such as by a host that closes on idle and has not
- * released its lock yet, so it starts a host again, at most once per second. Another exit fails at once.
+ * Starts the host `name` and connects to it, for 10 s, or until `signal` aborts. A started host that exits with code 0
+ * found the lock held, such as by a host that closes on idle and has not released its lock yet, so it starts a host
+ * again, at most once per second. Another exit fails at once.
  */
 async function startAndConnect(
 	name: string,
@@ -286,82 +286,57 @@ async function startAndConnect(
 	signal: AbortSignal | undefined,
 ): Promise<Socket> {
 	const deadline = Date.now() + START_TIMEOUT_MS;
-	const hostArgs = ["--host", name, "host"];
-	let host = startDetached(hostArgs, paths.dir, paths.log);
+	let startedAt = Date.now();
+	let host = startDetached(name, paths);
 
 	for (;;) {
 		signal?.throwIfAborted();
 		const socket = await tryConnect(paths.socket);
 
 		if (socket !== undefined) return socket;
-		const { exited } = host;
+		const { exitCode, signalCode } = host;
+		const exited = exitCode ?? signalCode;
 
-		if (exited !== undefined && !("code" in exited && exited.code === 0)) {
-			throw new Error(`The harness host exited with ${exitText(exited)}; see ${paths.log}`);
-		}
-
-		if (exited !== undefined && Date.now() - host.startedAt >= RESTART_INTERVAL_MS) {
-			host = startDetached(hostArgs, paths.dir, paths.log);
+		if (exited !== null && exited !== 0) {
+			const how = exitCode === null ? "signal" : "code";
+			throw new Error(`The harness host exited with ${how} ${exited}; see ${paths.log}`);
 		}
 
 		if (Date.now() > deadline) {
 			// A host that runs and does not listen yet is still in its start, such as in the wait for its store's lock.
 			throw new Error(
-				host.exited === undefined
+				exited === null
 					? `The harness host (pid ${host.pid}) is still starting: it can wait up to ${STORE_LOCK_WAIT_MS / 1000} s for the lock of durable.sqlite. Run the command again soon; see ${paths.log}`
 					: `Could not start the harness host; see ${paths.log}`,
 			);
+		}
+
+		if (exited === 0 && Date.now() - startedAt >= RESTART_INTERVAL_MS) {
+			startedAt = Date.now();
+			host = startDetached(name, paths);
 		}
 
 		await sleep(100);
 	}
 }
 
-/** A process that `startDetached` started. */
-type StartedProcess = {
-	readonly pid: number | undefined;
-	readonly startedAt: number;
-	/** How the process ended, or undefined while it runs. */
-	exited: ProcessExit | undefined;
-};
-
-/** The end of a started process: its exit code or signal, or the error that kept it from running. */
-type ProcessExit =
-	| { readonly code: number | null; readonly signal: NodeJS.Signals | null }
-	| { readonly error: string };
-
-function exitText(exited: ProcessExit): string {
-	if ("error" in exited) return `error ${exited.error}`;
-
-	return exited.code === null ? `signal ${exited.signal}` : `code ${exited.code}`;
-}
-
-/**
- * Starts the CLI of this install with `args` and this Node, detached, in the folder `dir`, which it creates, with its
- * output appended to `log`.
- */
-function startDetached(args: readonly string[], dir: string, log: string): StartedProcess {
+/** Starts the host `name` with the CLI of this install and this Node, detached, with its output in its log. */
+function startDetached(name: string, { dir, log }: ReturnType<typeof statePaths>): ChildProcess {
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	const output = openSync(log, "a", 0o600);
 
 	try {
-		const child = spawn(process.execPath, [cliPath(), ...args], {
+		const child = spawn(process.execPath, [cliPath(), "--host", name, "host"], {
 			cwd: dir,
 			detached: true,
 			stdio: ["ignore", output, output],
 		});
 
 		child.unref();
-		const started: StartedProcess = { pid: child.pid, startedAt: Date.now(), exited: undefined };
+		// `exitCode` has it too.
+		child.once("error", () => undefined);
 
-		child.once("exit", (code, signal) => {
-			started.exited = { code, signal };
-		});
-		child.once("error", (error) => {
-			started.exited = { error: error.message };
-		});
-
-		return started;
+		return child;
 	} finally {
 		closeSync(output);
 	}

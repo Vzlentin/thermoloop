@@ -62,7 +62,7 @@ Each host has its own store. pi-agents and pi-workflows never use the store of P
 | **It waits** | No process | No process |
 | **It ends** | The result comes back to the chat | The same |
 
-Every start carries a key. The same key gives the same run, so a retry never starts a second one. The harness host already works this way.
+Every start carries a key. The same key gives the same run, so a retry never starts a second one. The workflows keep the keys: a host does not know them.
 
 ## 4. The seam between the workflows and a host
 
@@ -71,7 +71,7 @@ Every start carries a key. The same key gives the same run, so a retry never sta
 | | In Pi | In Pi Roam |
 | --- | --- | --- |
 | `agent`: a tool that runs one turn of an agent and gives its answer | A child of the harness | A subagent |
-| Show a question to a person, and take it back when it ends | An ask of the harness | A Pi request |
+| Show a question to a person, and take it back when it ends | A delivery of the harness to the chat that started the run, and the CLI | A Pi request |
 
 The `agent` tool publishes its conversation as soon as it has one, so a person can open an agent that works, and a session goes on after a failed turn.
 

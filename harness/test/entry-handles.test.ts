@@ -92,10 +92,9 @@ function deliver(key: string, to: string, text: string, fail = false): Promise<b
 }
 
 describe("the handles of an entry", () => {
-	it("have the state directory, the directory and the settings of the host", () => {
-		const { stateDir, cwd, settings } = handles();
+	it("have the state directory and the directory of the host", () => {
+		const { stateDir, cwd } = handles();
 		expect({ stateDir, cwd }).toEqual({ stateDir: statePaths("main").dir, cwd: join(root, "home") });
-		expect(settings.getGlobalSettings()).toMatchObject({ retry: { enabled: false } });
 	});
 });
 

@@ -77,6 +77,6 @@ Name it in one of two ways:
 | `busy()`            | Work of its own that keeps the host running                                                                                      |
 | `close()`           | A step before the store closes                                                                                                   |
 
-`EntryHandles` in `host/entries.ts` says what each handle does: `durable`, `children`, `place`, `stateDir`, `cwd`, `settings`, `events`, `deliver` and `warn`.
+`EntryHandles` in `host/entries.ts` says what each handle does: `durable`, `children`, `place`, `stateDir`, `cwd`, `events`, `deliver` and `warn`.
 
 A client sends the requests of an entry with `requestEntry` of `client/client.ts`.
