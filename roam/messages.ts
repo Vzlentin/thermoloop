@@ -14,6 +14,7 @@ export const messages = thermoloopPlugin.messages({
 		questionTitle: "A workflow asks",
 		answerLabel: "Your answer",
 		answerSend: "Answer",
+		answerDecline: "Decline",
 		answerFailed: "The answer was not sent. Try again.",
 	},
 });

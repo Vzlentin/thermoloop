@@ -7,7 +7,7 @@ import { messages } from "./messages.ts";
 
 type Props = RequestFormProps<Static<typeof RunQuestion.input>, Static<typeof RunQuestion.answer>>;
 
-/** It has no button to decline: the run would wait on. */
+/** A decline fails the step that asks, so it needs no text. */
 export function QuestionForm({
 	compact,
 	status,
@@ -16,6 +16,7 @@ export function QuestionForm({
 	setDraft,
 	canAnswer,
 	answer,
+	decline,
 	pending,
 	failed,
 	refreshing,
@@ -27,7 +28,8 @@ export function QuestionForm({
 	// The field keeps its words while the card reads the request again.
 	if (!canAnswer && !refreshing) return null;
 	const text = draft?.text ?? "";
-	const ready = canAnswer && !pending && text.trim() !== "";
+	const open = canAnswer && !pending;
+	const ready = open && text.trim() !== "";
 
 	return (
 		<Form
@@ -47,9 +49,16 @@ export function QuestionForm({
 					/>
 				</Field.Root>
 				{failed ? <ErrorLine text={t("answerFailed")} /> : null}
-				<Button disabled={!ready} pending={pending} type="submit">
-					{t("answerSend")}
-				</Button>
+				<Stack align="end">
+					<Stack align="center" direction="row" gap="small">
+						<Button disabled={!open} hierarchy="tertiary" onClick={() => void decline()} type="button">
+							{t("answerDecline")}
+						</Button>
+						<Button disabled={!ready} pending={pending} type="submit">
+							{t("answerSend")}
+						</Button>
+					</Stack>
+				</Stack>
 			</Stack>
 		</Form>
 	);
