@@ -9,7 +9,19 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { library, type Owner, type Place, type Spec } from "../children/library.ts";
 import type { Defaults } from "../children/model.ts";
 import { REMINDER } from "../children/respond.ts";
-import { called, contexts, gates, models, requests, root, SCHEMA_ANSWER, setUp, tearDown, until } from "./helpers.ts";
+import {
+	called,
+	contexts,
+	gates,
+	models,
+	requests,
+	root,
+	SCHEMA_ANSWER,
+	scripts,
+	setUp,
+	tearDown,
+	until,
+} from "./helpers.ts";
 
 const faux = { provider: "faux", model: "faux-1" } as const;
 
@@ -426,6 +438,33 @@ describe("children library", () => {
 		const child = await library.open(place, owner, "t:text", { root: "test", ...faux, cwd: root }, context);
 		const input = { type: "input", content: "Schema text", requestId: "r1" } as const;
 		expect(await child.ask(input, context, { schema })).toMatchObject({ status: "ok", value: SCHEMA_ANSWER });
+	});
+
+	it.each([
+		["boolean", null, true],
+		["number", null, 3],
+		["string", null, "yes"],
+		["number", "3", 4],
+	])("refuses a respond answer of another type than %s, such as %j", async (type, wrong, right) => {
+		const id = `t:strict:${type}:${wrong}`;
+		const child = await library.open(place, owner, id, { root: "test", ...faux, cwd: root }, context);
+		scripts.set(
+			id,
+			[wrong, right].map((answer) => ({ name: "respond", arguments: { answer } })),
+		);
+		const input = { type: "input", content: id, requestId: "r1" } as const;
+		expect(await child.ask(input, context, { schema: { type } })).toMatchObject({ status: "ok", value: right });
+	});
+
+	it("takes a respond answer whose schema refers to its own definitions", async () => {
+		const child = await library.open(place, owner, "t:ref", { root: "test", ...faux, cwd: root }, context);
+		const input = { type: "input", content: "Schema", requestId: "r1" } as const;
+		const properties = { verdict: { $ref: "#/$defs/verdict" } };
+		const referring = { type: "object", properties, $defs: { verdict: { enum: ["yes", "no"] } } };
+		expect(await child.ask(input, context, { schema: referring })).toMatchObject({
+			status: "ok",
+			value: SCHEMA_ANSWER,
+		});
 	});
 
 	it("reminds a schema ask without respond twice, then gives no-respond", async () => {
