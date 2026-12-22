@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "fake.model",
+	"version": "0.1.0",
+	"title": "Fake model",
+	"description": "The model of the tests of Thermoloop: the test process gives each answer."
+}

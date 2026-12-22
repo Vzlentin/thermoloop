@@ -1,0 +1,39 @@
+# Thermoloop
+
+Runs workflows in Pi Roam: durable scripts whose steps are agents, commands and questions to a person. A run goes on
+after a restart. It needs no process while it waits for a person.
+
+## What it adds
+
+- **A session for each run.** It is in the project or place that the run starts from, and it works in the folder of the
+  request. The same key gives the same run and the same session.
+- **Agents as subagents.** Each agent of a run is in the Subagents bar of its session. A person can open it and write to
+  it.
+- **Questions as requests.** A question of a run is a card in its session and in the Inbox. The first answer goes to the
+  run. A question that got its answer elsewhere leaves the Inbox.
+- **Workflows** (`vzlentin.thermoloop.workflows`): the agent tools, with one switch per tool in the Settings of a place.
+
+## For agents
+
+The tools are in the namespace `vzlentin__thermoloop__workflows`:
+
+- `start({ key, workflow, args?, script?, cwd })` starts a run and answers at once.
+- `list({ limit? })` gives the runs of this Pi, the newest first.
+- `show({ key, wait? })` gives a run with its steps and its log. With `wait`, it waits until the run ends or asks.
+- `answer({ key, question, text })` answers the open question of a run.
+- `stop({ key })` stops a run with its agents and commands.
+
+An agent of any session can start a run. The agents of the run use the model of the agent that started it, unless a role
+in the config has another one.
+
+## Configuration
+
+- `~/.config/workflows/config.json` and `.workflows/config.json` of the project. The project wins.
+- A model is `<provider>/<id>`. The provider is the type of a model provider that the session may use, for example
+  `anthropic`.
+
+## Rules
+
+- The runs work on the machine of the server. The folder of a request is a folder of that machine.
+- A run keeps its clone of a repository in the private folder of its session. Pi Roam removes it with the session.
+- The index of the runs is on the server, so `list` starts no session.

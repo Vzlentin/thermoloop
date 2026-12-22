@@ -1,11 +1,13 @@
 {
 	"name": "thermoloop",
+	"version": "0.1.0",
 	"private": true,
 	"license": "MIT",
 	"type": "module",
 	"scripts": {
-		"check": "vp check --deny-warnings && tsc -p tsconfig.json",
-		"test": "vp test"
+		"check": "vp check --deny-warnings && tsc -p tsconfig.json && tsc -p roam/tsconfig.json && pi-roam plugin check .",
+		"test": "vp test",
+		"test:roam": "node --disable-warning=ExperimentalWarning --import @earendil-works/p4/v1/testing/register --test --test-timeout=120000 --test-concurrency=1 \"roam/test/*.test.ts\""
 	},
 	"dependencies": {
 		"@earendil-works/chord": "1.11.0",
@@ -16,9 +18,15 @@
 		"psychoscript": "0.19.0"
 	},
 	"devDependencies": {
+		"@earendil-works/elanor-react": "file:../../.local/share/pi/install/current/node_modules/@earendil-works/elanor-react",
+		"@earendil-works/p4": "file:../../.local/share/pi/install/current/node_modules/@earendil-works/p4",
 		"@types/node": "26.6.4",
+		"@types/react": "file:../../.local/share/pi/install/current/node_modules/@types/react",
 		"typescript": "7.0.2",
 		"vite-plus": "1.8.0"
+	},
+	"peerDependencies": {
+		"@earendil-works/p4": "^1.10.0"
 	},
 	"engines": {
 		"node": ">=24"

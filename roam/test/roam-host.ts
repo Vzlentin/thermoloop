@@ -1,0 +1,185 @@
+// Pi Roam's real server with the plugin, whose sessions run in real processes, so `restart` is a real kill. The verbs
+// go through the server, as for a person. The test answers the model.
+import { once } from "node:events";
+import { cp, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import {
+	BACKGROUND_CONTEXT as context,
+	type FolderPath,
+	type SessionId,
+	type WorkspaceId,
+} from "@earendil-works/p4/v1";
+import type { ModelChoice } from "@earendil-works/p4/v1/harness";
+import { ServerRuntime, Things } from "@earendil-works/p4/v1/server";
+import {
+	ids,
+	owner as ownerOf,
+	type PagePerson,
+	TEST_MODEL_PROVIDER,
+	type TestServer,
+	testModelProvider,
+	testServer,
+} from "@earendil-works/p4/v1/testing";
+import type { FakeTurn, HostUnderTest } from "../../workflows/test/conformance.ts";
+import type { RunView, StartRequest } from "../../workflows/verbs.ts";
+import { Runs } from "../contract.ts";
+import type { RootCtx } from "../principal.ts";
+import { ADDRESS, type ModelAnswer, type ModelRequest, Probe } from "./fake-model/contract.ts";
+
+/** The repository, whose package.json lists the plugin. */
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+
+const FAKE_MODEL = fileURLToPath(new URL("fake-model", import.meta.url));
+
+export interface RoamHost extends Omit<HostUnderTest, "turns"> {
+	/** Starts a run from `from`, or from Pi itself. */
+	start(request: StartRequest, from?: WorkspaceId): Promise<RunView>;
+	readonly server: TestServer;
+	readonly owner: PagePerson;
+	/** The place right below which the runs get their sessions. */
+	readonly pi: WorkspaceId;
+	readonly cwd: FolderPath;
+	readonly model: ModelChoice;
+	turns(answer: (turn: FakeTurn) => ModelAnswer | Promise<ModelAnswer>): void;
+	/** Runs `call` as the owner, over a link as a page has. */
+	asOwner<T>(call: (ctx: RootCtx) => Promise<T>): Promise<T>;
+	/** The sessions that have a process now. */
+	sessions(): Promise<SessionId[]>;
+	close(): Promise<void>;
+}
+
+export async function openRoamHost(): Promise<RoamHost> {
+	const folder = await realpath(await mkdtemp(join(tmpdir(), "thermoloop-roam-")));
+	const configDir = join(folder, "home", ".config", "workflows");
+	const cwd = join(folder, "work");
+	const environment = { HOME: process.env.HOME };
+	let answer: (turn: FakeTurn) => ModelAnswer | Promise<ModelAnswer> = () => ({ fail: "the test expects no turn" });
+
+	await mkdir(configDir, { recursive: true });
+	await mkdir(cwd);
+	// Pi Roam refuses a plugin inside another one.
+	await cp(FAKE_MODEL, join(folder, "fake-model"), { recursive: true });
+
+	const model = createServer(async (request, response) => {
+		const chunks: Buffer[] = [];
+
+		for await (const chunk of request) chunks.push(chunk);
+		const { prompt, model: id }: ModelRequest = JSON.parse(Buffer.concat(chunks).toString());
+
+		response.end(JSON.stringify(await answer({ prompt, model: `faux/${id}` })));
+	});
+
+	model.listen(0, "127.0.0.1");
+	await once(model, "listening");
+	// The processes of the sessions inherit the environment of the test.
+	process.env.HOME = join(folder, "home");
+	process.env[ADDRESS] = `http://127.0.0.1:${(model.address() as AddressInfo).port}`;
+
+	const closeModel = async () => {
+		model.closeAllConnections();
+		model.close();
+		Object.assign(process.env, environment);
+		await rm(folder, { recursive: true, force: true });
+	};
+
+	const server = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER, join(folder, "fake-model")] }, context).catch(
+		async (error: unknown) => {
+			await closeModel();
+			throw error;
+		},
+	);
+
+	const owner = await ownerOf(server, context);
+	const pi = await server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
+	const provider = await testModelProvider(server, { workspace: pi, by: owner }, context);
+	const page = await server.client(owner, context);
+	const choice = { provider, model: ids.model("faux-1"), thinking: "off" } as const;
+
+	const asOwner = <T>(call: (ctx: RootCtx) => Promise<T>) => page.root(call, context);
+
+	const processes = async () =>
+		Object.entries(await server.workers(context)).flatMap(([session, worker]) =>
+			"pid" in worker ? [{ session: session as SessionId, pid: worker.pid }] : [],
+		);
+
+	const active = (session: SessionId) =>
+		server.host.root(async (ctx) => (await ctx.get(Probe, { session })).active({}, ctx), context);
+
+	return {
+		server,
+		owner,
+		pi,
+		cwd: ids.folder(cwd),
+		configDir,
+		model: choice,
+		otherModel: "faux/faux-thinking",
+		asOwner,
+		turns(next) {
+			answer = next;
+		},
+		start: (request, from = pi) =>
+			asOwner(async (ctx) => (await ctx.get(Runs, { workspace: from })).start({ request, model: choice }, ctx)),
+		list: () => asOwner(async (ctx) => (await ctx.get(Runs, { workspace: pi })).list({}, ctx)),
+		show: (key, wait) =>
+			asOwner(async (ctx) =>
+				(await ctx.get(Runs, { workspace: pi })).show(wait === undefined ? { key } : { key, wait }, ctx),
+			),
+		answer: (key, question, text) =>
+			asOwner(async (ctx) => (await ctx.get(Runs, { workspace: pi })).answer({ key, question, text }, ctx)),
+		stop: (key) => asOwner(async (ctx) => (await ctx.get(Runs, { workspace: pi })).stop({ key }, ctx)),
+		sessions: async () => (await processes()).map(({ session }) => session),
+		async restart() {
+			const killed = await processes();
+			const runtime = await server.host.registry(ServerRuntime, context);
+			const runner = await runtime.value.runner(context);
+
+			for (const { pid } of killed) process.kill(pid, "SIGKILL");
+
+			for (const { session, pid } of killed) {
+				while ((await processes()).some((now) => now.pid === pid)) await delay(10);
+				// A session that crashed waits before it starts again, longer after each crash.
+				runner?.retry(session);
+			}
+
+			await Promise.all(killed.map(({ session }) => active(session)));
+		},
+		async idle() {
+			const states = await Promise.all((await processes()).map(({ session }) => active(session)));
+
+			return states.every((state) => !state);
+		},
+		async close() {
+			try {
+				await server.close(context);
+			} finally {
+				await closeModel();
+			}
+		},
+	};
+}
+
+/** Runs a test on a host of its own. */
+export async function onRoam(run: (host: RoamHost) => Promise<void>): Promise<void> {
+	const host = await openRoamHost();
+
+	try {
+		await run(host);
+	} finally {
+		await host.close();
+	}
+}
+
+/** Repeats `read` until `done` holds. The timeout of the test ends a wait that never does. */
+export async function eventually<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
+	for (;;) {
+		const value = await read();
+
+		if (done(value)) return value;
+		await delay(50);
+	}
+}

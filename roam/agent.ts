@@ -1,0 +1,328 @@
+// The agent tool of the workflows. An agent is a subagent of the session of the run, so people see it in the Subagents
+// bar and can write to it.
+//
+// The first turn is a call of the spawn tool. Pi Roam does not repeat that call after a restart, but the subagent goes
+// on, so a call that was cut off waits for the subagent itself. A later turn is an input to the conversation of the
+// subagent and not a call of the send tool, because an input that settles wakes this call also after a restart.
+import { BACKGROUND_CONTEXT, type Context, type JsonValue, until, withCancel } from "@earendil-works/p4/v1";
+import { type ConversationKey, conversationId, conversationKey, inputDraft } from "@earendil-works/p4/v1/harness";
+import {
+	AssistantEntry,
+	type EntryId,
+	type NestedToolExecutionResult,
+	SubmissionSettled,
+	type ToolExecutionApi,
+	type ToolExecutionResult,
+	type ToolPark,
+	type ToolRegistration,
+} from "@earendil-works/p4/v1/worker";
+import type { KnownSettings } from "@earendil-works/p4/v1/worker/harness";
+import { AgentAnswer, AgentCall } from "../workflows/host.ts";
+import { askForJson, type JsonObject, readJson, replySchema, replyValue } from "./answers.ts";
+import { modelOf } from "./models.ts";
+import type { Sources } from "./sources.ts";
+
+/** In the namespace of the workflows, whose tools only the engine calls. */
+export const AGENT_TOOL = "workflow__agent";
+
+const SPAWN = "pi__subagents__tools__spawn";
+const ANSWER = "pi__subagents__tools__answer";
+
+/** The reply tool that Pi Roam gives a subagent with a schema. */
+const REPLY = "reply";
+
+/** The key of the signal that ends a later turn. */
+const TURN = "turn";
+
+/** How long a stop waits for the name of a subagent whose spawn it cut off. */
+const REGISTER_MS = 2_000;
+
+type Details = { conversation: string };
+
+type Checkpoint = { conversation: string };
+
+type Api = ToolExecutionApi<Details, Checkpoint>;
+
+/** What a turn came to, as the subagent tools say it. */
+type Outcome = { readonly text?: string; readonly result?: JsonValue; readonly error?: string };
+
+export function agentTool(sources: Sources): ToolRegistration {
+	const tool: ToolRegistration<typeof AgentCall, Details, Checkpoint> = {
+		name: AGENT_TOOL,
+		description: "Runs one turn of an agent of a workflow script.",
+		replay: "safe",
+		parameters: AgentCall,
+		structuredOutputSchema: AgentAnswer,
+		async execute(args, api, context) {
+			const call = args as AgentCall;
+
+			return call.conversation === undefined
+				? new FirstTurn(sources, call, api, context).run()
+				: laterTurn(call, call.conversation, api, context);
+		},
+		async cancel(_call, { checkpoint }, context) {
+			if (checkpoint !== undefined) await stopAgent(sources, checkpoint.conversation as ConversationKey, context);
+		},
+	};
+
+	// SAFETY: a registry holds the tools without the types of their arguments.
+	return tool as unknown as ToolRegistration;
+}
+
+class FirstTurn {
+	readonly #sources: Sources;
+	readonly #call: AgentCall;
+	readonly #api: Api;
+	readonly #context: Context;
+	/** Unique in the session, so it finds the subagent also after a restart. */
+	readonly #name: string;
+	#spawning = false;
+
+	constructor(sources: Sources, call: AgentCall, api: Api, context: Context) {
+		this.#sources = sources;
+		this.#call = call;
+		this.#api = api;
+		this.#context = context;
+		this.#name = `${call.name.slice(0, 150)} ${api.taskId}`;
+	}
+
+	async run(): Promise<ToolExecutionResult<Details> | ToolPark<Checkpoint>> {
+		try {
+			return await this.#spawn(1);
+		} catch (error) {
+			await this.#stopWhenAborted();
+			throw error;
+		}
+	}
+
+	/** Starts the subagent, or finds the call that did. An `attempt` that a restart cut off can have left no subagent. */
+	async #spawn(attempt: number): Promise<ToolExecutionResult<Details> | ToolPark<Checkpoint>> {
+		const api = this.#api;
+		const args = await this.#spawnArgs();
+
+		this.#spawning = true;
+		const spawned = await api.executeTool(SPAWN, args, this.#context, { key: `spawn-${attempt}`, wait: false });
+
+		if ((await api.getTask(spawned.taskId, this.#context))?.state.status !== "terminal") {
+			const conversation = await this.#registered(spawned.result(this.#context));
+
+			if (conversation !== undefined) {
+				await api.details({ conversation }, this.#context);
+
+				return { kind: "wait", on: [spawned.taskId], policy: "any", checkpoint: { conversation } };
+			}
+		}
+
+		const result = await spawned.result(this.#context);
+		const conversation = conversationOf(await settingsOf(this.#sources, this.#context), this.#name);
+
+		if (conversation === undefined) {
+			if (wasCutOff(result)) return this.#spawn(attempt + 1);
+			throw new Error(errorOf(result));
+		}
+
+		await api.details({ conversation }, this.#context);
+
+		const outcome = result.isError
+			? await this.#outcomeOf(conversation)
+			: // SAFETY: the spawn tool with `wait` gives the outcome of the turn.
+				((result.structuredOutput ?? {}) as Outcome);
+
+		return answer(this.#call, conversation, outcome);
+	}
+
+	/** The arguments of the first attempt, which each repeat of the call must give again. */
+	async #spawnArgs(): Promise<JsonObject> {
+		const known = await this.#api.memo<JsonObject>("spawn", this.#context);
+
+		if (known !== undefined) return known;
+		const { prompt, cwd, tools, schema } = this.#call;
+		const model = await modelOf(this.#call, this.#sources, this.#api, this.#context);
+
+		const args = {
+			name: this.#name,
+			task: prompt,
+			wait: true,
+			location: { folder: cwd },
+			...(model === undefined ? {} : { model }),
+			...(tools === undefined ? {} : { tools }),
+			...(schema === undefined ? {} : { schema: replySchema(schema as JsonObject) }),
+		};
+
+		return this.#api.memo<JsonObject>("spawn", args, this.#context);
+	}
+
+	/** The conversation of the subagent once the session lists it, or undefined when the call ended before. */
+	async #registered(ended: Promise<unknown>): Promise<ConversationKey | undefined> {
+		const { context, cancel } = withCancel(this.#context);
+		const registration = this.#registration(context);
+
+		// The race can leave the wait, whose end is then of no interest.
+		registration.catch(() => undefined);
+
+		try {
+			return await Promise.race([registration, ended.then(() => undefined)]);
+		} finally {
+			cancel();
+		}
+	}
+
+	/** The outcome of the turn of a subagent whose spawn call was cut off: the task that owns it ends with the turn. */
+	async #outcomeOf(conversation: ConversationKey): Promise<Outcome> {
+		const id = conversationId(conversation);
+		const owner = (await this.#api.commit((tx) => tx.conversation(id), this.#context))?.owner;
+
+		if (owner !== undefined) await this.#api.waitForTask(owner.taskId, this.#context);
+
+		const read = await this.#api.executeTool(ANSWER, { name: this.#name }, this.#context, { key: "answer" });
+
+		if (read.isError) throw new Error(errorOf(read));
+		const { state, ...outcome } = read.structuredOutput as { state: string } & Outcome;
+
+		if (state === "idle" && outcome.text !== undefined) return outcome;
+
+		return { error: outcome.text ?? `the agent gave no answer: it is ${state}` };
+	}
+
+	/**
+	 * A stop can come before the call parks, and only a parked call gets `cancel`. The spawn call can have registered the
+	 * subagent at the server just before, so this waits a moment for its name.
+	 */
+	async #stopWhenAborted(): Promise<void> {
+		if (this.#context.abortSignal?.aborted !== true || !this.#spawning) return;
+		const open = this.#sources.harness.value;
+
+		// The end of the worker aborts the call too, but then the agent goes on after the restart.
+		if (open === undefined || open.closing) return;
+		const task = await open.durable.getTask(this.#api.taskId, BACKGROUND_CONTEXT).catch(() => undefined);
+
+		if (task?.abortRequested !== true) return;
+		const { context, cancel } = withCancel(BACKGROUND_CONTEXT);
+		const timer = setTimeout(cancel, REGISTER_MS);
+
+		try {
+			const conversation = await this.#registration(context).catch(() => undefined);
+
+			if (conversation !== undefined) await stopAgent(this.#sources, conversation, BACKGROUND_CONTEXT);
+		} finally {
+			clearTimeout(timer);
+			cancel();
+		}
+	}
+
+	/** The conversation of the subagent once the session lists it. */
+	async #registration(context: Context): Promise<ConversationKey | undefined> {
+		const listed = (now: Sources["settings"]["value"]) =>
+			now?.known === true ? conversationOf(now, this.#name) : undefined;
+
+		return listed(await until(this.#sources.settings, (now) => listed(now) !== undefined, context));
+	}
+}
+
+/** One more turn of a subagent, which keeps its model and its folder. A person can write to it, so the turn queues. */
+async function laterTurn(
+	{ prompt, schema }: AgentCall,
+	conversation: string,
+	api: Api,
+	context: Context,
+): Promise<ToolExecutionResult<Details> | ToolPark<Checkpoint>> {
+	const id = conversationId(conversation as ConversationKey);
+
+	if (api.checkpoint === undefined) {
+		const author = {
+			kind: "conversation",
+			conversation: conversationKey(api.conversationId),
+			name: "workflow",
+		} as const;
+		const agent = await api.conversation(id, context);
+
+		if (agent === undefined) throw new Error(`this session has no agent with the conversation ${conversation}`);
+		await api.details({ conversation }, context);
+
+		await agent.submit(
+			{
+				...inputDraft(author, schema === undefined ? prompt : `${prompt}\n\n${askForJson(schema as JsonObject)}`, []),
+				whenBusy: "followUp",
+				onAbort: "withdraw",
+				requestId: `workflow:${api.taskId}`,
+				notify: { taskId: api.taskId, key: TURN },
+			},
+			context,
+		);
+
+		return { kind: "sleep", signals: [SubmissionSettled.key(TURN)], checkpoint: { conversation } };
+	}
+
+	const settled = await api.readSignal(SubmissionSettled, TURN, context);
+
+	if (settled?.kind !== "value") throw new Error("the turn of the agent has no end");
+	const { status, answer: entry, reason, detail } = settled.value;
+
+	if (status !== "done") throw new Error(`the agent failed: ${reason}${detail === undefined ? "" : `: ${detail}`}`);
+	const text = await textOf(entry as EntryId, api, context);
+
+	return result(conversation, schema === undefined ? { text } : { result: readJson(schema as JsonObject, text) });
+}
+
+/** The words of an answer. An agent with a reply tool can call it at its end, and then they are the value as JSON. */
+function textOf(answer: EntryId, api: Api, context: Context): Promise<string> {
+	return api.commit(async (tx) => {
+		const message = (await tx.entry(AssistantEntry, answer))?.model?.[0];
+		const parts = message?.role === "assistant" ? message.content : [];
+		const reply = parts.find((part) => part.type === "toolCall" && part.name === REPLY);
+
+		if (reply?.type === "toolCall") return JSON.stringify(reply.arguments);
+
+		return parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
+	}, context);
+}
+
+/** The result of the tool. Without an answer it throws, and the details keep the conversation. */
+function answer(call: AgentCall, conversation: ConversationKey, outcome: Outcome): ToolExecutionResult<Details> {
+	if (outcome.error !== undefined) throw new Error(outcome.error);
+
+	if (call.schema === undefined) return result(conversation, { text: outcome.text ?? "" });
+
+	if (outcome.result === undefined) throw new Error("the agent gave no answer that matches the schema");
+
+	return result(conversation, { result: replyValue(call.schema as JsonObject, outcome.result) });
+}
+
+function result(conversation: string, value: JsonObject): ToolExecutionResult<Details> {
+	return { output: [], details: { conversation }, structuredOutput: { conversation, ...value } };
+}
+
+/** Ends the work of a subagent: its turn, and the task of the spawn that can still wait to start it. */
+async function stopAgent({ harness }: Sources, conversation: ConversationKey, context: Context): Promise<void> {
+	const durable = harness.value?.durable;
+
+	if (durable === undefined) return;
+	const id = conversationId(conversation);
+	const owner = (await durable.commit((tx) => tx.conversation(id), context))?.owner;
+
+	if (owner !== undefined) await durable.abortTask(owner.taskId, context);
+	await (await durable.conversation(id, context))?.abort(context);
+}
+
+async function settingsOf({ settings }: Sources, context: Context): Promise<KnownSettings> {
+	const known = await until(settings, (now) => now !== undefined, context);
+
+	if (known?.known !== true) throw new Error("this worker has no session");
+
+	return known;
+}
+
+function conversationOf({ conversations }: KnownSettings, name: string): ConversationKey | undefined {
+	return [...conversations].find(([, own]) => own.name === name)?.[0];
+}
+
+/** Whether a restart ended the call before it could say what it did. */
+function wasCutOff({ diagnostics }: NestedToolExecutionResult): boolean {
+	return diagnostics.some(({ code }) => code === "interrupted" || code === "abandoned");
+}
+
+function errorOf({ diagnostics }: NestedToolExecutionResult): string {
+	const errors = diagnostics.filter(({ severity }) => severity === "error").map(({ message }) => message);
+
+	return errors.length === 0 ? "the agent did not start" : errors.join("\n");
+}
