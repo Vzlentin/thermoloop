@@ -1,0 +1,10 @@
+{
+	"name": "harness-test-tasks",
+	"private": true,
+	"type": "module",
+	"piDurable": {
+		"extensions": [
+			"./old.ts"
+		]
+	}
+}
