@@ -232,7 +232,8 @@ tlh and the published OG packages stay as they are until step 4.
 - Proven with a fake model: the same shared folder (222 lines, a prototype) was installed on bare pi-durable and in Pi Roam. Both ran the same review loop to the same result, after a hard kill and after a worker restart. In both, a second start with the same key gave the same run. The part that installs it in Pi Roam is 9 lines. A run started by code in a new Pi Roam session. The CLI signed in to a local Pi Roam and started a run.
 - Proven on bare pi-durable, by the conformance suite: a run that sleeps or waits for a person needs no process, and completes after eight kills in a row. This needs pi-durable 1.11.0, which parks code mode.
 - Proven on a process of the harness host with a fake model, by the same suite: the entry of `pi-workflows` runs the workflows there, and the `workflows` command runs `judge` to its end.
-- Not proven: a real model, a run of hours, the `ask` tool, an OG script on the new engine, how a run looks in Pi Roam, the CLI over Tailscale, the TUI on another host than tlh.
+- Proven with a real model on calibre: `workflows judge` on an open pull request, also with the host killed while the agent worked.
+- Not proven: a run of hours, the `ask` tool, an OG script on the new engine, how a run looks in Pi Roam, the CLI over Tailscale, the TUI on another host than tlh.
 - Known: a Pi Roam plugin may import a sibling folder of its repository by a relative path, and refuses a package linked from outside `node_modules`. So the folders import each other by relative paths, and `roam/` needs no build step.
 
 ## 15. Open
