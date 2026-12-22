@@ -50,6 +50,28 @@ describe("readMeta", () => {
 		expect(await readMeta("return meta", "mine")).toEqual({ args: undefined, placement: "here" });
 	});
 
+	// Short enough that a scan which backtracks fails here and does not hang.
+	it.each([
+		["a line of slashes", `${"/".repeat(48)}\n`],
+		["many comments", "/* a */ ".repeat(28)],
+	])("reads a script without meta that starts with %s at once", async (_, comments) => {
+		const begin = performance.now();
+
+		expect(await readMeta(`${comments}return 1`, "mine")).toEqual({ args: undefined, placement: "here" });
+		expect(performance.now() - begin).toBeLessThan(1000);
+	});
+
+	it("finds the declaration after comments of each kind, and not inside one", async () => {
+		const declaration = "export const meta = { repo: true };";
+
+		expect(await readMeta(`\n//// a\r\n/* b\n * // c */ /**/${declaration}`, "mine")).toMatchObject({
+			placement: "repo",
+		});
+
+		for (const comment of [`// ${declaration}\n`, `/* ${declaration} */`, `/* ${declaration}`])
+			expect(await readMeta(comment, "mine")).toMatchObject({ placement: "here" });
+	});
+
 	it.each([
 		["{ arg: {} }", "mine: meta.arg unknown field"],
 		[`{ args: { n: { type: "integer" } } }`, "mine: meta.args.n.type"],
