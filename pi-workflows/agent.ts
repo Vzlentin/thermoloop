@@ -7,7 +7,7 @@ import { isObject, toObject } from "../workflows/text.ts";
 
 /**
  * The agent tool of the workflows. Its agents belong to the host, so they outlive whoever started the run. A
- * conversation that goes on keeps the model, the thinking level, the tools and the folder that it started with.
+ * conversation that goes on keeps the model, the thinking level and the folder that it started with.
  */
 export function agentTool({ durable, children, place }: EntryHandles, opened: Promise<Harness>): ToolRegistration {
 	const ownerIn = async (context: Context) => ({ kind: "detached", root: await (await opened).root(context) }) as const;
@@ -71,7 +71,7 @@ export function agentTool({ durable, children, place }: EntryHandles, opened: Pr
 	});
 }
 
-function specOf({ model, thinking, tools, cwd }: AgentCall): Spec {
+function specOf({ model, thinking, cwd }: AgentCall): Spec {
 	const slash = model?.indexOf("/") ?? -1;
 
 	return {
@@ -81,8 +81,6 @@ function specOf({ model, thinking, tools, cwd }: AgentCall): Spec {
 		cwd,
 		...(model === undefined ? {} : { provider: model.slice(0, slash), model: model.slice(slash + 1) }),
 		...(thinking === undefined ? {} : { thinking }),
-		// The list of a child also has to name the tool that takes the answer of a schema.
-		...(tools === undefined ? {} : { tools: [...tools, "respond"] }),
 	};
 }
 

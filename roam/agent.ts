@@ -136,7 +136,7 @@ class FirstTurn {
 		const known = await this.#api.memo<JsonObject>("spawn", this.#context);
 
 		if (known !== undefined) return known;
-		const { prompt, cwd, tools, schema } = this.#call;
+		const { prompt, cwd, schema } = this.#call;
 		const model = await modelOf(this.#call, this.#sources, this.#api, this.#context);
 
 		const args = {
@@ -145,7 +145,6 @@ class FirstTurn {
 			wait: true,
 			location: { folder: cwd },
 			...(model === undefined ? {} : { model }),
-			...(tools === undefined ? {} : { tools }),
 			...(schema === undefined ? {} : { schema: replySchema(schema as JsonObject) }),
 		};
 

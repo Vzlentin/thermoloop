@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type * as Durable from "@earendil-works/pi-durable";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
-import { arr, map, obj, opt, type Static, str, unknown } from "@earendil-works/pi-schema";
+import { map, obj, opt, type Static, str, unknown } from "@earendil-works/pi-schema";
 
 /** A model as `<provider>/<id>`, the way config.json writes it. A host maps it to its own model reference. */
 export const ModelName = str({ pattern: "^[^/]+/.+$" });
@@ -14,8 +14,6 @@ export const AgentCall = obj({
 	cwd: str({ minLength: 1 }),
 	model: opt(ModelName),
 	thinking: opt(str({ minLength: 1 })),
-	/** The tools the agent may use, left out for the host's usual ones. */
-	tools: opt(arr(str())),
 	/** A JSON Schema the answer must match. */
 	schema: opt(map(unknown())),
 	/** The conversation to go on with, as an earlier `AgentAnswer` gave it. Left out for a new one. */
