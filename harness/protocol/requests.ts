@@ -1,6 +1,6 @@
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
-import type { ConversationView, TaskId, TaskOutcome, TaskState } from "@earendil-works/pi-durable";
+import type { ConversationView } from "@earendil-works/pi-durable";
 import { type Static, Type } from "typebox";
 import { withTarget } from "./target.ts";
 import type { ViewChange } from "./view-change.ts";
@@ -60,22 +60,6 @@ export type ChildInfo = {
 	readonly thinking: ModelThinkingLevel;
 	/** The child's working directory. */
 	readonly cwd: string;
-};
-
-/** A task that `start` created, by its client key. `outcome` is there only when the task is terminal. */
-export type TaskInfo = {
-	readonly key: string;
-	readonly id: TaskId<JsonValue>;
-	/** The name of the task definition. */
-	readonly kind: string;
-	/**
-	 * The version on the task's record: the version of the definition that last ran or migrated it, so a client can
-	 * tell which version of an entry the host used for this task. A task that no loaded definition can run keeps its
-	 * version.
-	 */
-	readonly version: number;
-	readonly status: TaskState<JsonValue, JsonValue>["status"];
-	readonly outcome?: TaskOutcome<JsonValue>;
 };
 
 /** The prototypes of a plain object, which JSON gives and the store takes. */
@@ -206,23 +190,6 @@ export const RequestLine = Type.Union([
 		message: Type.String(),
 		followUp: Type.Boolean(),
 	}),
-	/**
-	 * Starts a background task of the kind `kind`, a task of an entry, in the root conversation. A repeated `key` gives
-	 * the first task, and its new kind, version and input are ignored. With `version`, a host whose definition of
-	 * `kind` has another version refuses before it creates anything.
-	 */
-	Type.Object({
-		type: Type.Literal("start"),
-		kind: Type.String(),
-		input: Json,
-		key: Type.String(),
-		version: Type.Optional(Type.Number()),
-	}),
-	Type.Object({ type: Type.Literal("task"), key: Type.String() }),
-	/** Waits until the task is terminal, and replies with its outcome. A client polls `task` for the status. */
-	Type.Object({ type: Type.Literal("wait-task"), key: Type.String() }),
-	/** Aborts the task and the work that it owns. */
-	Type.Object({ type: Type.Literal("abort-task"), key: Type.String() }),
 ]);
 
 export type Request = Static<typeof RequestLine>;
@@ -252,10 +219,6 @@ export type Replies = {
 	readonly abort: ChildInfo;
 	readonly query: { readonly answer: string };
 	readonly input: InputReply;
-	readonly start: TaskInfo;
-	readonly task: TaskInfo;
-	readonly "wait-task": TaskInfo;
-	readonly "abort-task": TaskInfo;
 };
 
 /**

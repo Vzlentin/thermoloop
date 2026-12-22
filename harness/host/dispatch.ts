@@ -45,7 +45,6 @@ import {
 	target,
 	turnRunning,
 } from "./targets.ts";
-import { abortTask, startTask, type TaskHost, taskInfo, waitTask } from "./tasks.ts";
 import { serveWatch } from "./watch.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -60,26 +59,26 @@ const ThinkingSetting = Type.Object({ subagentThinkingLevel: ThinkingLevel });
 const NO_NEW_ANSWERS = "No new answers: the last answer came as a message.";
 
 /** What every request of the host uses. */
-export type Base = Omit<TaskHost, "signal"> &
-	TargetHost & {
-		/**
-		 * Pi's settings, for the depth limit of the subagent tree, the default model and thinking level of a spawn, and
-		 * the model of a query.
-		 */
-		readonly settings: SettingsManager;
-		/** The directory of the host, whose Pi sessions a query can read. */
-		readonly cwd: string;
-		/** Pi's agent directory, which holds the folders of the Pi sessions. */
-		readonly agentDir: string;
-		readonly push: Push;
-		readonly sessions: Sessions;
-	};
+export type Base = TargetHost & {
+	/**
+	 * Pi's settings, for the depth limit of the subagent tree, the default model and thinking level of a spawn, and
+	 * the model of a query.
+	 */
+	readonly settings: SettingsManager;
+	/** The directory of the host, whose Pi sessions a query can read. */
+	readonly cwd: string;
+	/** Pi's agent directory, which holds the folders of the Pi sessions. */
+	readonly agentDir: string;
+	readonly push: Push;
+	readonly sessions: Sessions;
+};
 
-export type Handler = Base &
-	TaskHost & {
-		/** The socket of the request, and its hook after the reply. The in-process tool has none. */
-		readonly connection?: Connection;
-	};
+export type Handler = Base & {
+	/** Aborted when the connection of the request closes. */
+	readonly signal: AbortSignal;
+	/** The socket of the request, and its hook after the reply. The in-process tool has none. */
+	readonly connection?: Connection;
+};
 
 /** Handles `request`. Each target is parsed once, here. */
 export function handleRequest<T extends Request["type"]>(
@@ -112,14 +111,6 @@ export async function handleRequest(request: Request, handler: Handler): Promise
 			return queryConversation(request, handler);
 		case "watch":
 			return watch(parseTarget(request), handler);
-		case "start":
-			return startTask(handler, request);
-		case "task":
-			return taskInfo(handler.harness, request.key);
-		case "wait-task":
-			return waitTask(handler, request.key);
-		case "abort-task":
-			return abortTask(handler.harness, request.key);
 		case "list":
 			return list(request, handler);
 		case "rename":

@@ -9,7 +9,7 @@ import { join, resolve as resolvePath, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { DefaultPackageManager, type EventBus, type SettingsManager } from "@earendil-works/pi-coding-agent";
-import type { AnyTask, Extension, Harness, Tx } from "@earendil-works/pi-durable";
+import type { Extension, Harness, Tx } from "@earendil-works/pi-durable";
 import type * as Durable from "@earendil-works/pi-durable";
 import { type Static, type TSchema, Type } from "typebox";
 import type { TLocalizedValidationError } from "typebox/error";
@@ -61,8 +61,6 @@ export type EntryRequest = Static<typeof EntryRequest>;
 const EntryResult = Type.Object({
 	/** The pi-durable extensions that every conversation of the host selects. */
 	extensions: Type.Unsafe<readonly Extension[]>(Type.Array(Type.Unknown())),
-	/** The tasks that `start` runs. */
-	tasks: Type.Optional(Type.Unsafe<readonly AnyTask[]>(Type.Array(Type.Unknown()))),
 	/** The request types that the entry serves on the socket. */
 	requests: Type.Optional(Type.Array(EntryRequest)),
 	/** Runs once the store is open, before any task resumes. */
@@ -82,7 +80,6 @@ export type Entry = Static<typeof EntryResult>;
 /** The entries that the host loaded, as one. */
 export type LoadedEntries = {
 	readonly extensions: readonly Extension[];
-	readonly tasks: readonly AnyTask[];
 	readonly requests: ReadonlyMap<string, EntryRequest>;
 	/** Opens each entry in load order. */
 	open(harness: Harness): Promise<void>;
@@ -243,7 +240,6 @@ export async function loadEntries(
 
 	return {
 		extensions: entries.flatMap((entry) => entry.extensions),
-		tasks: entries.flatMap((entry) => entry.tasks ?? []),
 		requests,
 		open: async (harness) => {
 			for (const entry of entries) await entry.open?.({ harness });

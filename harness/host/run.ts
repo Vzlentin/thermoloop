@@ -138,9 +138,6 @@ export async function runHost(options: {
 	});
 
 	const envs = new ConversationEnvs(host);
-	// The extension of the tasks of the entries, which is the list of the kinds that `start` can create. The registry
-	// refuses a task name that two entries give.
-	const startable = durable.defineExtension({ name: "harness-entry-tasks", tasks: entries.tasks });
 
 	// Each script runs in a worker thread, in a VM of at most 256 MB, as in Pi.
 	const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 });
@@ -160,7 +157,6 @@ export async function runHost(options: {
 		for (const extension of selected) registry.install(extension);
 		registry.install(library.extension);
 		registry.install(library.answerExtension);
-		registry.install(startable);
 		// A program that reads the store file can hold its lock, so wait longer than 5 s for it. node:sqlite waits
 		// synchronously, so such a wait stops the event loop for as long as it lasts.
 		const db = await openNodeSqliteDatabase(join(stateDir, "durable.sqlite"), { busyTimeoutMs: STORE_LOCK_WAIT_MS });
@@ -210,7 +206,7 @@ export async function runHost(options: {
 	const push = new Push({ harness, place, owner, warn });
 	const sessions = await Sessions.open({ harness, place, owner, warn }, sessionEndMs);
 
-	base = { harness, place, owner, root, startable, settings, agentDir, push, sessions, cwd: hostCwd };
+	base = { harness, place, owner, settings, agentDir, push, sessions, cwd: hostCwd };
 	// The resumed tasks call the host, such as the tool of a child, so they resume only once `base` is set.
 	harness.resume();
 

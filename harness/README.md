@@ -3,7 +3,6 @@
 The host of agents on a machine with Pi. One background process per project folder keeps the agents and their work in a store, so they outlive the Pi session or the command that started them, and a restart.
 
 - A **child** is an agent with a context of its own. A Pi session, a terminal or another child spawns it.
-- A **task** is work of an entry, which a client starts by key. The same key gives the same task.
 - An **entry** is a module of another package that adds itself to the host.
 
 ## Commands
@@ -23,7 +22,7 @@ harness hosts
 
 `harness` without a command prints every option. In a checkout, run `node harness/cli.ts`.
 
-A command starts the host when none runs. The host of a command is `--host <name>`, else `HARNESS_HOST`, else the host whose folder holds the current directory, else `main`, whose folder is the home folder. The host exits after 5 minutes with no connection, no work, no sleep that ends and no busy entry. A task that waits for a person does not keep it. The host also closes when its `package.json` or an entry changes, and the next command starts the new code.
+A command starts the host when none runs. The host of a command is `--host <name>`, else `HARNESS_HOST`, else the host whose folder holds the current directory, else `main`, whose folder is the home folder. The host exits after 5 minutes with no connection, no work, no sleep that ends and no busy entry. Work that waits for a person does not keep it. The host also closes when its `package.json` or an entry changes, and the next command starts the new code.
 
 In the bash of an agent, the caller of a command is that agent. The `subagent` tool of a child does what the commands do. When a child finishes, the host sends its answer to its caller: as input to a child, or in the reply of the open `answers` request of a Pi session (`client/answers.ts`).
 
@@ -38,7 +37,7 @@ A child sees its folder as a Pi session there does: `AGENTS.md`, skills, trust a
 | `~/.config/pi-agents/hosts.json`                 | The hosts: name to folder                                                               |
 | `~/.config/pi-agents/entries.json`               | The entries: name to module                                                             |
 | `~/.config/pi-agents/entry-options.json`         | The options of an entry, by its name or the name of its package                         |
-| `~/.local/state/pi-agents/<host>/durable.sqlite` | The store: children, tasks                                                              |
+| `~/.local/state/pi-agents/<host>/durable.sqlite` | The store: the agents                                                                   |
 | `~/.local/state/pi-agents/<host>/host.sock`      | The socket: one JSON request per line, one JSON reply per line (`protocol/requests.ts`) |
 | `~/.local/state/pi-agents/<host>/host.log`       | The warnings                                                                            |
 
@@ -46,16 +45,18 @@ A child sees its folder as a Pi session there does: `AGENTS.md`, skills, trust a
 
 ## Add an entry
 
-An entry is a module whose default export gets the handles of the host and gives what it adds. This one runs an agent in a task:
+An entry is a module whose default export gets the handles of the host and gives what it adds. This one adds the tasks of reviews, and a request that starts one:
 
 ```ts
 import type { EntryHandles } from "../harness/host/entries.ts";
-import { reviewTask } from "./review.ts";
+import { ReviewLine, reviewTask, startReview } from "./review.ts";
 
 export default function reviewEntry(handles: EntryHandles) {
+	const task = reviewTask(handles);
+
 	return {
-		extensions: [],
-		tasks: [reviewTask(handles)],
+		extensions: [handles.durable.defineExtension({ name: "review", tasks: [task] })],
+		requests: [{ type: "review", schema: ReviewLine, passive: () => false, handle: startReview(handles, task) }],
 		close: async () => {},
 	};
 }
@@ -69,7 +70,6 @@ Name it in one of two ways:
 | The entry gives     | For                                                                                                                              |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `extensions`        | pi-durable extensions that every conversation of the host selects                                                                |
-| `tasks`             | The tasks that a `start` request creates                                                                                         |
 | `requests`          | Request types of its own on the socket: `type`, `schema`, `passive` (it does not keep the host running), and `handle` or `watch` |
 | `open({ harness })` | A step once the store is open, before any task resumes                                                                           |
 | `busy()`            | Work of its own that keeps the host running                                                                                      |
@@ -77,4 +77,4 @@ Name it in one of two ways:
 
 `EntryHandles` in `host/entries.ts` says what each handle does: `durable`, `children`, `place`, `stateDir`, `cwd`, `settings`, `events`, `deliver` and `warn`.
 
-A client starts a task with `{ type: "start", kind, key, input }`, follows it with `wait-task`, and sends the requests of an entry with `requestEntry` of `client/client.ts`.
+A client sends the requests of an entry with `requestEntry` of `client/client.ts`.

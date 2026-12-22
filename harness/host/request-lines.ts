@@ -25,10 +25,6 @@ const CORE_PASSIVE: Readonly<Record<Request["type"], boolean>> = {
 	abort: false,
 	query: false,
 	watch: false,
-	start: false,
-	task: false,
-	"wait-task": false,
-	"abort-task": false,
 	rename: false,
 	stop: false,
 };
