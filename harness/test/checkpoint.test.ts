@@ -8,18 +8,19 @@ import {
 	type DocumentAddress,
 	Harness,
 	type Storage,
+	type SubmissionId,
 	type Tx,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { boundedReplay } from "../children/checkpoint.ts";
-import { prepareAnswer } from "../children/respond.ts";
+import { setAsk } from "../children/respond.ts";
 import { ChildRecords } from "../host/records.ts";
 import { models, root, setUp, tearDown } from "./helpers.ts";
 
 const context = BACKGROUND_CONTEXT;
 
-/** A reader of the ask of `prepareAnswer`, with the same kind as its document. */
+/** A reader of the ask of `setAsk`, with the same kind as its document. */
 const AnswerSchema = durable.defineDoc<{ requestId?: string }>({
 	kind: "harness.answer-schema",
 	version: 1,
@@ -51,7 +52,7 @@ function addresses(conversationId: ConversationId) {
 async function writeRound(harness: Harness, conversationId: ConversationId, round: number): Promise<void> {
 	await harness.commit(async (tx) => {
 		(await tx.doc(ChildRecords)).requests[`r${round}`] = "h";
-		await prepareAnswer(tx, conversationId, `r${round}`, undefined);
+		await setAsk(tx, conversationId, `r${round}`, round as SubmissionId, undefined);
 	}, context);
 }
 

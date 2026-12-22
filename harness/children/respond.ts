@@ -25,19 +25,13 @@ const NO_STRUCTURED_ANSWER = "This turn asks for no structured answer.";
 const MAX_REMINDERS = 2;
 
 /**
- * The JSON Schema of the current ask of a conversation, the request ID of the turn that sends it, its submission once
- * admitted, and the answers that `respond` checked and saved, by request ID. The schema is absent for an ask without
- * one.
+ * The JSON Schema of the current ask of a conversation, the request ID and the submission of the turn that sends
+ * it, and the answers that `respond` checked and saved, by request ID. The schema is absent for an ask without one.
  */
 type AnswerState = {
 	schema?: JsonObject;
 	requestId?: string;
 	submission?: SubmissionId;
-	/**
-	 * The inputs of the run at the time of the ask, when it has no submission yet. A run with another input then is the
-	 * run of the ask, which the submission commit has not recorded yet.
-	 */
-	earlier?: SubmissionId[];
 	answers: Record<string, JsonValue>;
 };
 
@@ -69,15 +63,9 @@ const respond = durable.defineTool({
 		const result = await api.commit(async (tx): Promise<{ refused: true } | { error?: string }> => {
 			const doc = await tx.doc(AnswerDoc, api.conversationId);
 			const { schema, requestId } = doc;
+			const { run } = await tx.doc(durable.LiveDoc, api.conversationId);
 
-			if (schema === undefined || requestId === undefined) return { refused: true };
-			// The submission by request ID, not `doc.submission`: the run can reach this call before the ask records it.
-			const submission = await tx.submissionByRequest(api.conversationId, requestId);
-			const run = (await tx.doc(durable.LiveDoc, api.conversationId)).run;
-
-			if (submission === undefined || run === undefined || !run.inputs.includes(submission.id)) {
-				return { refused: true };
-			}
+			if (schema === undefined || requestId === undefined || !isRunOfAsk(doc, run)) return { refused: true };
 
 			if (!Value.Check(Json, args.answer)) return { error: "The answer must be a JSON value." };
 
@@ -126,9 +114,9 @@ const remind = async (answer: AssistantMessage, api: HookApi, context: Context) 
 	const doc = await api.snapshot(AnswerDoc, api.conversationId, context);
 
 	if (doc?.schema === undefined || doc.requestId === undefined) return undefined;
-	const run = (await api.snapshot(durable.LiveDoc, api.conversationId, context))?.run;
+	const live = await api.snapshot(durable.LiveDoc, api.conversationId, context);
 
-	if (run === undefined || !isRunOfAsk(doc, run.inputs)) return undefined;
+	if (!isRunOfAsk(doc, live?.run)) return undefined;
 
 	if (Object.hasOwn(doc.answers, doc.requestId) || !complete(answer.stopReason)) return undefined;
 	const count = (await api.memo<number>("reminders", context)) ?? 0;
@@ -151,13 +139,14 @@ export const answerExtension = durable.defineExtension({
 });
 
 /**
- * Makes `requestId` the current ask of `id`, with `schema` or without one, and offers `respond` to the model only with
- * a schema. Keeps the saved answers and the other entries of the stored `modelTools`.
+ * Makes `requestId`, admitted as `submission`, the current ask of `id`, with `schema` or without one, and offers
+ * `respond` to the model only with a schema. It reads documents only, so it can follow the admission in its commit.
  */
-export async function prepareAnswer(
+export async function setAsk(
 	tx: Tx,
 	id: ConversationId,
 	requestId: string,
+	submission: SubmissionId,
 	schema: JsonObject | undefined,
 ): Promise<void> {
 	const doc = await tx.doc(AnswerDoc, id);
@@ -165,40 +154,16 @@ export async function prepareAnswer(
 	if (schema === undefined) delete doc.schema;
 	else doc.schema = schema;
 	doc.requestId = requestId;
-	delete doc.submission;
-	doc.earlier = [...((await tx.doc(durable.LiveDoc, id)).run?.inputs ?? [])];
-	const agent = await tx.doc(durable.AgentDoc, id);
-	const name = respond.name;
-	const tools = agent.modelTools;
-
-	if (schema !== undefined) {
-		if (!Array.isArray(tools)) {
-			const remove = tools?.remove?.filter((tool) => tool !== name);
-			const add = (tools?.add ?? []).filter((tool) => tool !== name);
-			agent.modelTools = remove === undefined ? { add: [...add, name] } : { remove, add: [...add, name] };
-		} else if (!tools.includes(name)) tools.push(name);
-	} else if (Array.isArray(tools)) {
-		if (tools.includes(name)) agent.modelTools = tools.filter((tool) => tool !== name);
-	} else if (tools?.add?.includes(name)) {
-		agent.modelTools = { ...tools, add: tools.add.filter((tool) => tool !== name) };
-	}
-}
-
-/**
- * Records `submission`, the admission of `requestId`, when `requestId` is the current ask of `id`: `respond` and the
- * reminders act only in its run. It reads documents only, so it can follow the admission in its commit.
- */
-export async function recordSubmission(
-	tx: Tx,
-	id: ConversationId,
-	requestId: string,
-	submission: SubmissionId,
-): Promise<void> {
-	const doc = await tx.doc(AnswerDoc, id);
-
-	if (doc.requestId !== requestId) return;
 	doc.submission = submission;
-	delete doc.earlier;
+	const agent = await tx.doc(durable.AgentDoc, id);
+	const { name } = respond;
+	const tools = agent.modelTools;
+	const offered = Array.isArray(tools) ? tools : (tools?.add ?? []);
+
+	if (offered.includes(name) === (schema !== undefined)) return;
+	const add = schema === undefined ? offered.filter((tool) => tool !== name) : [...offered, name];
+	const remove = Array.isArray(tools) ? undefined : tools?.remove?.filter((tool) => tool !== name);
+	agent.modelTools = Array.isArray(tools) ? add : remove === undefined ? { add } : { remove, add };
 }
 
 /** The answer that `respond` saved in the turn `requestId` of `id`, if any. */
@@ -214,15 +179,12 @@ export function complete(stopReason: string): boolean {
 	return stopReason === "stop" || stopReason === "toolUse";
 }
 
-/**
- * Whether the run with `inputs` is the run of the current ask of `doc`: it holds the ask's submission, or, before the
- * submission is recorded, an input that the run did not have at the ask.
- */
-function isRunOfAsk(doc: AnswerState, inputs: readonly SubmissionId[]): boolean {
-	if (doc.submission !== undefined) return inputs.includes(doc.submission);
-	const earlier = doc.earlier ?? [];
-
-	return inputs.some((input) => !earlier.includes(input));
+/** Whether `run` answers the current ask of `doc`: a run of an earlier input does not. */
+function isRunOfAsk(
+	{ submission }: AnswerState,
+	run: { readonly inputs: readonly SubmissionId[] } | undefined,
+): boolean {
+	return submission !== undefined && run !== undefined && run.inputs.includes(submission);
 }
 
 /** The number of reminders at the end of `messages`, counting back to the first other user message. */

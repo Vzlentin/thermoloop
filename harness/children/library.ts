@@ -21,7 +21,7 @@ import type {
 } from "@earendil-works/pi-durable";
 import { boundedReplay } from "./checkpoint.ts";
 import { type Defaults, resolveModel } from "./model.ts";
-import { answerExtension, answerValue, complete, prepareAnswer, recordSubmission } from "./respond.ts";
+import { answerExtension, answerValue, complete, setAsk } from "./respond.ts";
 
 /**
  * The deepest depth of a depth budget whose first spec gives no `limit`, such as one of a library caller: a child of a
@@ -399,19 +399,19 @@ function makeChild(place: Place, id: ConversationId, childLineage: Lineage, conv
 	};
 
 	/**
-	 * Admits `input` in `tx`, prepares the ask of a new request ID with `schema`, makes the request the last
-	 * request, and records its submission for the current ask. All table reads come before the admission.
+	 * Admits `input` in `tx`, and makes the request the last request, and a new one the current ask, with `schema`. All
+	 * table reads come before the admission.
 	 */
 	const sendIn = async (tx: Tx, input: Input, schema?: JsonObject) => {
-		// A request that is still pending keeps its ask.
-		if (await admitNew(tx, input.requestId)) await prepareAnswer(tx, id, input.requestId, schema);
+		const fresh = await admitNew(tx, input.requestId);
 		const doc = await tx.doc(ChildDoc, id);
 		const last = doc.lastRequest === null ? undefined : await tx.submissionByRequest(id, doc.lastRequest);
 		const submission = await conversation.admit(tx, input);
 
 		// A repeat of an older request does not move the last one back.
 		if (last === undefined || last.id <= submission) doc.lastRequest = input.requestId;
-		await recordSubmission(tx, id, input.requestId, submission);
+		// A repeated request keeps its ask.
+		if (fresh) await setAsk(tx, id, input.requestId, submission, schema);
 	};
 
 	const inputIn: Child["inputIn"] = async (tx, input) => {
