@@ -26,7 +26,6 @@ import { loadEntries } from "./entries.ts";
 import { serveEntryRequest } from "./entry-requests.ts";
 import { ConversationEnvs } from "./envs.ts";
 import { HARNESS_INSTALL, watchInstall } from "./install.ts";
-import { type AwakeSystem, keepAwake, NODE_AWAKE_SYSTEM } from "./keep-awake.ts";
 import { takeLock } from "./lock.ts";
 import { HostMcp } from "./mcp.ts";
 import { type Connection, Push } from "./push.ts";
@@ -62,8 +61,6 @@ export async function runHost(options: {
 	readonly idleExitMs?: number;
 	/** For tests: the time after which a bash call that sets no timeout stops. Default 300 seconds. */
 	readonly bashTimeoutSeconds?: number;
-	/** For tests: the system of the hold that keeps the Mac awake. Default the system of this process. */
-	readonly keepAwake?: AwakeSystem;
 	/** For tests: how long a Pi session may have no open `answers` request before it ends. Default 30 seconds. */
 	readonly sessionEndMs?: number;
 	/** For tests: the folder of the harness package whose change closes the host. Default the package that holds this module. */
@@ -75,7 +72,6 @@ export async function runHost(options: {
 		models,
 		idleExitMs = IDLE_EXIT_MS,
 		bashTimeoutSeconds = BASH_TIMEOUT_SECONDS,
-		keepAwake: awakeSystem = NODE_AWAKE_SYSTEM,
 		sessionEndMs = SESSION_END_MS,
 		install = HARNESS_INSTALL,
 	} = options;
@@ -210,8 +206,6 @@ export async function runHost(options: {
 	// The resumed tasks call the host, such as the tool of a child, so they resume only once `base` is set.
 	harness.resume();
 
-	const awake = keepAwake({ active: () => opened.wake().active, warn, system: awakeSystem });
-
 	const connections = new Set<Socket>();
 	const aborts = new Set<AbortController>();
 	/** The request chains in flight, which the close awaits. */
@@ -293,7 +287,6 @@ export async function runHost(options: {
 	}).catch(async (cause: unknown) => {
 		await push.close();
 		await sessions.close();
-		awake.close();
 		await closeOpened();
 		throw cause;
 	});
@@ -309,7 +302,6 @@ export async function runHost(options: {
 			const pushClosed = push.close();
 			// The socket closes that follow are not session ends.
 			const sessionsClosed = sessions.close();
-			awake.close();
 			server.close();
 			const reason = new Error(HOST_CLOSING);
 
