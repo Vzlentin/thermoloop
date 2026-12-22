@@ -1148,7 +1148,7 @@ describe("subagent", () => {
 			await until(() => refused);
 
 			const delivery = { key: "held", to: String(id), text: "Held delivery" };
-			await store.commit((tx) => queueDelivery(tx, id, delivery), BACKGROUND_CONTEXT);
+			await store.commit((tx) => queueDelivery(tx, delivery), BACKGROUND_CONTEXT);
 			await until(() => pushed.length === 2);
 			expect(pushed).toEqual(["child", "delivery"]);
 		} finally {

@@ -11,7 +11,7 @@ import { type ModelChoice, subagentModel } from "../children/model.ts";
 import { CLI_CALLER } from "../protocol/env.ts";
 import { type ChildInfo, type Request, PROTOCOL_VERSION, type Replies, ThinkingLevel } from "../protocol/requests.ts";
 import { parseHandle, parseTarget, type Target } from "../protocol/target.ts";
-import { queueSend, sendDeliveryKey } from "./deliveries.ts";
+import { queueDelivery } from "./deliveries.ts";
 import type { Connection, Push } from "./push.ts";
 import { queryConversation } from "./query.ts";
 import {
@@ -177,13 +177,13 @@ async function sendToSession(
 	caller: string,
 	handler: Handler,
 ): Promise<Replies["send"]> {
-	const delivery = { key: sendDeliveryKey(request.requestId), to: caller, text: request.message };
+	const delivery = { key: `send:${request.requestId}`, to: caller, text: request.message, steers: true } as const;
 
 	const name = await handler.harness.commit(async (tx) => {
 		const saved = await savedSession(tx, caller);
 
 		if (saved === undefined) throw new Error(`Unknown subagent: ${request.handle}`);
-		await queueSend(tx, delivery);
+		await queueDelivery(tx, delivery);
 
 		return saved.said?.name;
 	}, context);

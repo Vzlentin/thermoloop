@@ -10,7 +10,6 @@ import * as durable from "@earendil-works/pi-durable";
 import { createRegistry, type Extension, Harness, type HarnessSettings } from "@earendil-works/pi-durable";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { Value } from "typebox/value";
 import { childContext, PI_TRUST } from "../children/context.ts";
 import type { Place } from "../children/library.ts";
 import { piDefaults } from "../children/model.ts";
@@ -20,7 +19,7 @@ import { errorMessage, HOST_CLOSING, type Reply, STORE_LOCK_WAIT_MS } from "../p
 import { savedTrust } from "../protocol/trust.ts";
 import type { Send } from "../tool.ts";
 import { BASH_TIMEOUT_SECONDS, bashTimeoutExtension } from "./bash-timeout.ts";
-import { deliveryTarget, EntryDelivery, queueDelivery } from "./deliveries.ts";
+import { deliver } from "./deliveries.ts";
 import { type Base, handleRequest } from "./dispatch.ts";
 import { loadEntries } from "./entries.ts";
 import { serveEntryRequest } from "./entry-requests.ts";
@@ -122,11 +121,7 @@ export async function runHost(options: {
 		cwd: hostCwd,
 		settings,
 		events: createEventBus(),
-		deliver: async (tx, delivery) => {
-			if (!Value.Check(EntryDelivery, delivery)) throw new Error("Invalid delivery: it needs a key, a to and a text");
-
-			return queueDelivery(tx, await deliveryTarget(tx, delivery.to), delivery);
-		},
+		deliver,
 		warn,
 	}).catch((cause: unknown) => {
 		lock.close();
