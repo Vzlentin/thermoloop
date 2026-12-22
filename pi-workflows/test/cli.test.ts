@@ -178,11 +178,17 @@ describe("the arguments of a workflow", () => {
 		expect(unread.err[0]).toContain(`cannot read ${join(host.cwd, "no.md")}`);
 		expect((await cli(["placed", "--repo", "none"])).err[0]).toContain("none is not the top level");
 		expect((await cli(["clash"])).err).toEqual(["workflows: clash: meta.args.json is a flag of the command"]);
-		const unknown = await cli(["show", "none"]);
-
-		expect([unknown.code, unknown.out]).toEqual([1, []]);
-		expect(unknown.err[0]).toContain("no run none");
 	});
+
+	it.each([[["show"]], [["log"]], [["wait"]], [["answer", "yes"]], [["stop"]]])(
+		"exits 4 for %j of an unknown run",
+		async ([command = "", ...rest]) => {
+			const { code, out, err } = await cli([command, "none", ...rest]);
+
+			expect([code, out]).toEqual([4, []]);
+			expect(err[0]).toContain("no run none");
+		},
+	);
 
 	it("lists what can run, and shows the usage of one", async () => {
 		const { code, out } = await cli([]);

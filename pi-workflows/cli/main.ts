@@ -17,7 +17,7 @@ const USAGE = [
 
 /**
  * The `workflows` command. Gives the exit code: that of the run by `meta.exit`, 1 for a run that failed or stopped and
- * for an error, 2 for bad usage, 3 for a run that waits for an answer, and 130 after Ctrl+C.
+ * for an error, 2 for bad usage, 3 for a run that waits for an answer, 4 for an unknown run, and 130 after Ctrl+C.
  */
 export async function main([name, ...args]: readonly string[], shell: Shell): Promise<number> {
 	try {
@@ -35,7 +35,8 @@ export async function main([name, ...args]: readonly string[], shell: Shell): Pr
 	} catch (error) {
 		shell.stderr(`workflows: ${messageOf(error)}`);
 
-		if (!(error instanceof UsageError)) return 1;
+		// A door carries only the message of an error.
+		if (!(error instanceof UsageError)) return /^(Error: )?no run /.test(messageOf(error)) ? 4 : 1;
 		shell.stderr(`usage: ${error.usage}`);
 
 		return 2;
