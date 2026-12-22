@@ -1,6 +1,6 @@
 // The five verbs as tools of the agents, behind code mode.
 import { agentTool, type Context, type JsonValue } from "@earendil-works/p4/v1";
-import { type ModelChoice } from "@earendil-works/p4/v1/harness";
+import { conversationKey, type ModelChoice } from "@earendil-works/p4/v1/harness";
 import { chord, type ToolExecutionApi } from "@earendil-works/p4/v1/worker";
 import { answered, type CodeModeTool } from "@earendil-works/p4/v1/worker/harness";
 import type { VerbName } from "../workflows/verbs.ts";
@@ -15,7 +15,7 @@ const DESCRIPTIONS: Readonly<Record<VerbName, string>> = {
 	start:
 		"Starts a run of a workflow of the project or of the kit, in a new session next to yours, and answers at once. " +
 		"The same `key` gives the same run, so repeat a start with its key. The agents of the run use your model, unless " +
-		"the config gives a role another one.",
+		"the config gives a role another one. You need bash on the machine of the server, where the run works.",
 	list: "Lists the runs of this Pi, the newest first.",
 	show: "Shows a run with its steps and its log. With `wait`, it answers once the run ends or asks a question, or after that many milliseconds.",
 	answer:
@@ -29,8 +29,13 @@ export function verbTools(sources: Sources): readonly CodeModeTool[] {
 	return [
 		verbTool("start", "safe", async (request, api, context) => {
 			const model = await ownModel(api, context);
+			const shell = await ownShell(sources, api, context);
 
-			const start = { request, ...(model === undefined ? {} : { model }) };
+			const start = {
+				request,
+				...(model === undefined ? {} : { model }),
+				...(shell === undefined ? {} : { shell }),
+			};
 
 			return chord(async (ctx) => (await runs(ctx)).start(start, ctx), context);
 		}),
@@ -67,6 +72,16 @@ function verbTool<V extends VerbName>(
 		execute: async (args, api, context) =>
 			answered((await call(args as VerbInput<V>, api, context)) as unknown as JsonValue),
 	};
+}
+
+/** The machine that the bash of the calling agent works on. */
+async function ownShell({ harness }: Sources, api: ToolExecutionApi, context: Context): Promise<string | undefined> {
+	const { tools } = await api.agent(context);
+
+	if (!tools.some(({ name }) => name === "bash")) return undefined;
+
+	// The harness is open while one of its tools runs.
+	return (await harness.value!.location(conversationKey(api.conversationId), context))?.machine;
 }
 
 /** The model that the calling agent runs on. */

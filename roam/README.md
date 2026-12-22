@@ -26,7 +26,8 @@ The tools are in the namespace `vzlentin__thermoloop__workflows`:
   and of a run above it. A person in that session answers on the card.
 - `stop({ key })` stops a run with its agents and commands.
 
-An agent of any session can start a run. The agents of the run use the model of the agent that
+An agent of any session can start a run when it has bash on the machine of the server, where the run works. Else the start
+is refused, so a run gives no agent a power that it does not have. The agents of the run use the model of the agent that
 started it, unless a role in the config has another one.
 
 ## Configuration

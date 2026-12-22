@@ -21,7 +21,8 @@ import { Project } from "@earendil-works/p4/v1/coding";
 import { CodemodeKind } from "@earendil-works/p4/v1/harness";
 import { makeThing, makeWorkspace, Things } from "@earendil-works/p4/v1/server";
 import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/p4/v1/sessions";
-import { SessionRuns } from "../contract.ts";
+import { CodingToolsKind } from "@earendil-works/p4/v1/tools";
+import { Runs, SessionRuns } from "../contract.ts";
 import type { RootCtx } from "../principal.ts";
 import { RunStore } from "../store.ts";
 import { eventually, onRoam, type RoamHost } from "./roam-host.ts";
@@ -391,6 +392,44 @@ return [...inside, await asked];`;
 		assert.match(below ?? "", /an agent of the run cannot answer it/);
 		assert.equal(merge, "yes");
 		assert.equal((await host.show("inner")).run.state, "waiting");
+	}));
+
+it("lets an agent start a run only where it has a shell itself", () =>
+	onRoam(async (host) => {
+		const project = await makeProject(host);
+		const chat = await makeSession(host, project);
+		const prompts: string[] = [];
+		const request = inline(host, "power", `return ok("echo ran");`);
+
+		await host.server.host.root(async (ctx) => {
+			const by = { kind: "person", person: host.owner.person } as const;
+			const off = { workspace: chat, name: "Coding tools", input: { disabled: ["bash" as const] }, by };
+
+			await makeThing(await ctx.get(Things, {}), CodingToolsKind, off, ctx);
+		}, context);
+		host.turns(({ prompt }) => {
+			prompts.push(prompt);
+
+			return prompt.includes("Go.")
+				? { script: `return await ${TOOLS}__start(${JSON.stringify(request)}).then(() => "STARTED", String);` }
+				: { text: "Done." };
+		});
+		await go(host, chat);
+		await eventually(
+			async () => prompts.length,
+			(count) => count === 2,
+		);
+
+		assert.match(prompts[1] ?? "", /you have no bash on that machine/);
+		assert.deepEqual(await sessionsIn(host, project), ["Chat"]);
+
+		const onAnotherMachine = host.server.host.root(
+			async (ctx) => (await ctx.get(Runs, { workspace: chat })).start({ request, shell: "another-machine" }, ctx),
+			context,
+			{ principal: { kind: "worker", session: chat } },
+		);
+
+		await assert.rejects(onAnotherMachine, /you have no bash on that machine/);
 	}));
 
 it("keeps the verbs of a session for the server", () =>

@@ -11,8 +11,9 @@ import {
 	type Reference,
 	type Source,
 } from "@earendil-works/p4/v1";
+import { ThisDevice } from "@earendil-works/p4/v1/environments";
 import { switchesValue } from "@earendil-works/p4/v1/harness";
-import { admitOwner, ServerRuntime, serveRequestTypes } from "@earendil-works/p4/v1/server";
+import { admitOwner, OneThing, ServerRuntime, serveRequestTypes } from "@earendil-works/p4/v1/server";
 import { serveToolSwitches } from "@earendil-works/p4/v1/server/harness";
 import { SessionRemoved } from "@earendil-works/p4/v1/server/sessions";
 import { RunIndex, RunQuestion, Runs, SessionRuns, schemasOf, VERB_SWITCHES, WorkflowsKind } from "./contract.ts";
@@ -71,10 +72,21 @@ export default defineFacet((host, self) => {
 			};
 
 			return {
-				start: async ({ request, model }, ctx) => {
+				start: async ({ request, model, shell }, ctx) => {
 					const problem = checkValue(schemasOf("start").input, request);
 
 					if (problem !== undefined) throw invalid("args", `start: ${problem}`);
+
+					if (principal.kind === "worker") {
+						const { thing: machine } = await ctx.get(OneThing, { kind: ThisDevice.name });
+
+						// A run gives its commands to whoever starts it.
+						if (shell === undefined || shell !== machine.value) {
+							throw forbidden(
+								"a run works on the machine of the server, and you have no bash on that machine: ask a person to start it",
+							);
+						}
+					}
 
 					return homes.start(
 						{ request, home: { from: workspace, by: makerOf(principal), ...(model === undefined ? {} : { model }) } },
