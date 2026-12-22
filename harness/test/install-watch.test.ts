@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { HostUnreachableError, request } from "../client/client.ts";
 import type { Host } from "../host/run.ts";
 import { setEntry } from "../protocol/entries.ts";
 import { MAIN_HOST } from "../protocol/hosts.ts";
@@ -89,5 +90,21 @@ describe("the close of the host when its install changes", () => {
 		await writeFile(module, `${source}// changed\n`);
 
 		expect(await closesWithin(host.closed, 30_000)).toBe(true);
+	});
+
+	it("closes when a new entry is set, and serves no request before that", async () => {
+		const module = join(root, "late.mjs");
+		await writeFile(module, "export default () => ({ extensions: [], close: async () => {} });\n");
+
+		host = await startHost(MAIN_HOST, { install });
+		setEntry("late", module);
+		expect(await closesWithin(host.closed, 30_000)).toBe(true);
+
+		host = await startHost(MAIN_HOST, { install });
+		setEntry("later", module);
+		await expect(request({ type: "list", caller: "cli" }, { start: false })).rejects.toBeInstanceOf(
+			HostUnreachableError,
+		);
+		await host.closed;
 	});
 });

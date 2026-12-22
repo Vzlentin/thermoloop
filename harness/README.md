@@ -24,7 +24,7 @@ A handle is that of a child, `session:<caller>` for a Pi session, or `conversati
 
 `harness` without a command prints every option. In a checkout, run `node harness/cli.ts`.
 
-A command starts the host when none runs. The host of a command is `--host <name>`, else `HARNESS_HOST`, else the host whose folder holds the current directory, else `main`, whose folder is the home folder. The host exits after 5 minutes with no connection, no work, no sleep that ends, no busy entry and no answer that waits for a connected Pi session. Work that waits for a person does not keep it. The host also closes when its `package.json` or an entry changes, and the next command starts the new code.
+A command starts the host when none runs. The host of a command is `--host <name>`, else `HARNESS_HOST`, else the host whose folder holds the current directory, else `main`, whose folder is the home folder. The host exits after 5 minutes with no connection, no work, no sleep that ends, no busy entry and no answer that waits for a connected Pi session. Work that waits for a person does not keep it. The host also closes when its `package.json`, `entries.json` or an entry changes, and the next command starts the new code.
 
 In the bash of an agent, the caller of a command is that agent. The `subagent` tool of a child does what the commands do. When a child finishes, the host sends its answer to its caller: as input to a child, or in the reply of the open `answers` request of a Pi session (`client/answers.ts`).
 

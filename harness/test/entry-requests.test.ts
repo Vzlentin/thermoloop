@@ -294,9 +294,7 @@ describe("the open and busy calls of an entry", () => {
 		seams.busy = true;
 
 		// The host exits once it had no connection and no activity for 1 s, and the entry is not busy.
-		const idle = await runHost({ host, cwd: dir, models, idleExitMs: 1000 }).finally(() =>
-			writeFile(entriesPath(), JSON.stringify(before)),
-		);
+		const idle = await runHost({ host, cwd: dir, models, idleExitMs: 1000 });
 
 		if (idle === undefined) throw new Error("no host");
 		let closed = false;
@@ -311,6 +309,7 @@ describe("the open and busy calls of an entry", () => {
 			seams.busy = false;
 			seams.opened.length = 0;
 			await idle.close();
+			await writeFile(entriesPath(), JSON.stringify(before));
 		}
 	});
 });

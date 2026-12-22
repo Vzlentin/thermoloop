@@ -214,6 +214,9 @@ export async function runHost(options: {
 	/** The reply to `line`. A line that comes while the host closes runs no handler. */
 	const answer = async (text: string, connection: Connection): Promise<Reply> => {
 		try {
+			// A client can set an entry and send its request before the watch sees the file.
+			if (closing === undefined && opened.entries.stale()) void close();
+
 			if (closing !== undefined) throw new Error(HOST_CLOSING);
 			const line = parseLine(text, opened.entries.requests);
 
