@@ -7,6 +7,7 @@ import {
 	contribute,
 	defineFacet,
 	deny,
+	reportError,
 	until,
 	untilAborted,
 } from "@earendil-works/p4/v1";
@@ -73,6 +74,15 @@ export default defineFacet((host, self) => {
 			installed.set({ flows, reports, open });
 
 			try {
+				// A signal makes the harness work on, and then an agent needs its model and its tools.
+				await open.ready(ctx);
+
+				await worker
+					.root((root) => flows.recheckQuestions(open.durable, root), ctx)
+					.catch((error: unknown) => {
+						ctx.abortSignal?.throwIfAborted();
+						reportError("thermoloop: check the open questions", error, ctx);
+					});
 				await untilAborted(ctx);
 			} finally {
 				installed.set(undefined);

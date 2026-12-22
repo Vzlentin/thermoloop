@@ -1,9 +1,10 @@
-import type { ToolRegistration } from "@earendil-works/pi-durable";
+import type { Context } from "@earendil-works/chord/context";
+import type { Harness, ToolRegistration } from "@earendil-works/pi-durable";
 import { compile, int, obj, str, tuple } from "@earendil-works/pi-schema";
 import { Host as Vm } from "psychoscript";
 import { type Call, type Caller, parse, TOOLS, valueOf } from "./call.ts";
-import type { Host } from "./host.ts";
-import type { Records } from "./record.ts";
+import type { Host, Question } from "./host.ts";
+import { type Records, readRun } from "./record.ts";
 import { labelOf, messageOf } from "./text.ts";
 
 const inputArgs = compile(tuple([str()]));
@@ -40,6 +41,8 @@ export function inputTool(host: Host, { Run, Answer }: Records): ToolRegistratio
 					api.diagnostic({ severity: "warn", message: `the question was not taken back: ${messageOf(error)}` });
 				}
 
+				if ("error" in answer.value) throw new Error(answer.value.error);
+
 				return { output: [], structuredOutput: answer.value.text };
 			}
 
@@ -61,6 +64,28 @@ export function inputTool(host: Host, { Run, Answer }: Records): ToolRegistratio
 			await host.hideQuestion?.(question, context);
 		},
 	});
+}
+
+/** Gives an open question its end, which the waiting step takes. */
+export async function endQuestion(
+	records: Records,
+	harness: Harness,
+	{ run: key, id }: Pick<Question, "run" | "id">,
+	end: { text: string } | { error: string },
+	context: Context,
+): Promise<void> {
+	await readRun(records, harness, key, context);
+
+	await harness.commit(async (tx) => {
+		const run = await tx.doc(records.Run, key, null);
+		const open = run.question;
+
+		if (open?.id !== id) throw new Error(`question ${id} of run ${key} is not open`);
+		const sent = await tx.signal(open.task, records.Answer, "answer", end);
+
+		if (sent !== "delivered") throw new Error(`question ${id} of run ${key} takes no answer: ${sent}`);
+		delete run.question;
+	}, context);
 }
 
 /** Only a root run can ask, one question at a time. */

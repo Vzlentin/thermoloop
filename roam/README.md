@@ -10,7 +10,9 @@ after a restart. It needs no process while it waits for a person.
 - **Agents as subagents.** Each agent of a run is in the Subagents bar of its session. A person can open it and write to
   it.
 - **Questions as requests.** A question of a run is a card in its session and in the Inbox. The first answer goes to the
-  run. A question that got its answer elsewhere leaves the Inbox.
+  run. A question that got its answer elsewhere leaves the Inbox. When a person declines it, or when it expires after 90
+  days, its step fails with "the question was declined" or "the question expired", and the script can catch that. When
+  the session comes back from the archive, the question gets a new card as soon as the session opens.
 - **Workflows** (`vzlentin.thermoloop.workflows`): the agent tools, with one switch per tool in the Settings of a place.
 
 ## For agents

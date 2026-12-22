@@ -75,7 +75,7 @@ Every start carries a key. The same key gives the same run, so a retry never sta
 
 The `agent` tool publishes its conversation as soon as it has one, so a person can open an agent that works, and a session goes on after a failed turn.
 
-The question itself, its wait and its answer are part of the workflows: every answer comes back through the verb `answer`.
+The question itself, its wait and its answer are part of the workflows: every answer comes back through the verb `answer`. A question that a person declines, or that expires, has no answer: the host ends it with `failQuestion`, and its step fails.
 
 A command, the durable wait and the question are steps of the workflows. A command runs in the execution environment that the host gives its tools, as `bash` does. It is not the `bash` tool: that one mixes stdout with stderr, cuts the output and takes no folder.
 

@@ -7,6 +7,7 @@ import { loadBundle } from "./bundle.ts";
 import { TOOLS } from "./call.ts";
 import { createRun } from "./create.ts";
 import type { Host } from "./host.ts";
+import { endQuestion } from "./question.ts";
 import { addRun, detailOf, type Records, type RunRecord, readRun, taskOf, viewOf } from "./record.ts";
 import { toObject } from "./text.ts";
 import type { StartRequest, Verbs } from "./verbs.ts";
@@ -59,18 +60,7 @@ export function verbsOf(host: Host, records: Records): Verbs {
 		},
 
 		async answer({ key, question, text }, harness, context) {
-			await readRun(records, harness, key, context);
-
-			await harness.commit(async (tx) => {
-				const run = await tx.doc(records.Run, key, null);
-				const open = run.question;
-
-				if (open?.id !== question) throw new Error(`question ${question} of run ${key} is not open`);
-				const sent = await tx.signal(open.task, records.Answer, "answer", { text });
-
-				if (sent !== "delivered") throw new Error(`question ${question} of run ${key} takes no answer: ${sent}`);
-				delete run.question;
-			}, context);
+			await endQuestion(records, harness, { run: key, id: question }, { text }, context);
 
 			return view(harness, key, context);
 		},

@@ -1,11 +1,13 @@
 // The questions of the runs as requests of Pi Roam. A task of its own raises the request and takes the answer to the
-// run through the verb `answer`, so an answer also arrives after a restart. Only that task knows the request.
-import { type Context, type RequestId, SessionRequestWrites, until } from "@earendil-works/p4/v1";
+// run through the verb `answer`, so an answer also arrives after a restart. Only that task knows the request. An archive
+// of the session closes the request while the question stays open, and then the task raises another one.
+import { type Context, type RequestId, SessionRequests, SessionRequestWrites, until } from "@earendil-works/p4/v1";
 import { conversationId } from "@earendil-works/p4/v1/harness";
 import {
 	chord,
 	defineDoc,
 	defineTask,
+	type Harness,
 	RequestSettled,
 	raiseAsAgents,
 	type TaskId,
@@ -15,13 +17,15 @@ import {
 } from "@earendil-works/p4/v1/worker";
 import type { Question } from "../workflows/host.ts";
 import { RunQuestion } from "./contract.ts";
-import type { SessionVerbs } from "./flows.ts";
+import type { SharedFlows } from "./flows.ts";
 import { thermoloopPlugin } from "./plugin.ts";
+import type { RootCtx } from "./principal.ts";
 import type { Sources } from "./sources.ts";
 
 type Asked = { run: string; id: number; text: string };
 
-type State = { phase: "raise" } | { phase: "asked"; request: RequestId };
+/** `after` is the request that closed while the question stayed open. */
+type State = { phase: "raise"; after?: RequestId } | { phase: "asked"; request: RequestId };
 
 type Runtime = TaskRuntime<Asked, State, null, object>;
 
@@ -39,15 +43,21 @@ const Asks = defineDoc<{ tasks: { [question: string]: TaskId } }>({
 
 const keyOf = ({ run, id }: Question) => `${run}/${id}`;
 
-export function questionsOf(sources: Sources, verbs: () => SessionVerbs) {
-	/** Raises the request, or finds it: a repeat gives the same request. */
-	const raise = async ({ run, id, text }: Asked, { taskId }: Runtime, context: Context) => {
+export function questionsOf(sources: Sources, flows: () => SharedFlows) {
+	/** Raises the request that follows `after`, or finds it: a repeat gives the same request. */
+	const raise = async (
+		{ run, id, text }: Asked,
+		after: RequestId | undefined,
+		{ taskId }: Runtime,
+		context: Context,
+	) => {
 		const settings = await until(sources.settings, (now) => now !== undefined, context);
 
 		if (settings?.known !== true) throw new Error("this worker has no session");
 
 		// The card goes to the main conversation, which is the one that a person sees when the session opens.
-		const call = { conversationId: conversationId(settings.main), callId: `${run}/${id}`, taskId };
+		const callId = after === undefined ? `${run}/${id}` : `${run}/${id}/${after}`;
+		const call = { conversationId: conversationId(settings.main), callId, taskId };
 
 		return raiseAsAgents(
 			RunQuestion,
@@ -61,9 +71,9 @@ export function questionsOf(sources: Sources, verbs: () => SessionVerbs) {
 		version: 1,
 		initial: () => ({ phase: "raise" }),
 		phases: {
-			async raise({ input }, runtime, context) {
+			async raise({ input, state: { checkpoint } }, runtime, context) {
 				try {
-					const { request } = await raise(input, runtime, context);
+					const { request } = await raise(input, checkpoint.after, runtime, context);
 
 					await runtime.commit(
 						() => ({
@@ -77,27 +87,38 @@ export function questionsOf(sources: Sources, verbs: () => SessionVerbs) {
 					context.abortSignal?.throwIfAborted();
 					// The run can also take its answer without a request.
 					runtime.report(error);
-					await runtime.sleepUntil(runtime.now() + RETRY_MS, { phase: "raise" }, context);
+					await runtime.sleepUntil(runtime.now() + RETRY_MS, checkpoint, context);
 				}
 			},
 			async asked({ input, state: { checkpoint } }, runtime, context) {
-				const settled = await runtime.readSignal(RequestSettled, checkpoint.request, context);
+				const { request } = checkpoint;
+				const settled = await runtime.readSignal(RequestSettled, request, context);
 
-				if (settled?.kind === "value" && settled.value.status === "resolved") {
-					// SAFETY: Pi Roam checked the answer against the schema of the request.
-					const { text } = settled.value.result as { text: string };
+				if (settled?.kind !== "value") throw new Error(`the request ${request} has no end`);
+				const { status, result } = settled.value;
 
-					try {
-						await verbs().answer(
-							{ key: input.run, question: input.id, text },
-							// The harness is open while one of its tasks runs.
-							sources.harness.value!.durable,
-							context,
-						);
-					} catch (error) {
-						context.abortSignal?.throwIfAborted();
-						runtime.report(error);
+				if (status === "closed") {
+					return runtime.commit(() => ({ status: "running", checkpoint: { phase: "raise", after: request } }), context);
+				}
+
+				const { verbs, failQuestion } = flows();
+				// The harness is open while one of its tasks runs.
+				const { durable } = sources.harness.value!;
+
+				try {
+					if (status === "resolved") {
+						// SAFETY: Pi Roam checked the answer against the schema of the request.
+						const { text } = result as { text: string };
+
+						await verbs.answer({ key: input.run, question: input.id, text }, durable, context);
+					} else {
+						const why = status === "declined" ? "the question was declined" : "the question expired";
+
+						await failQuestion(input, why, durable, context);
 					}
+				} catch (error) {
+					context.abortSignal?.throwIfAborted();
+					runtime.report(error);
 				}
 
 				await end(runtime, "completed", context);
@@ -105,8 +126,8 @@ export function questionsOf(sources: Sources, verbs: () => SessionVerbs) {
 		},
 		async abort({ input, state: { checkpoint } }, runtime, context) {
 			try {
-				const request =
-					checkpoint.phase === "asked" ? checkpoint.request : (await raise(input, runtime, context)).request;
+				const { request } =
+					checkpoint.phase === "raise" ? await raise(input, checkpoint.after, runtime, context) : checkpoint;
 
 				await chord(async (ctx) => {
 					const { session } = sources.runtime.value;
@@ -153,7 +174,26 @@ export function questionsOf(sources: Sources, verbs: () => SessionVerbs) {
 		}, context);
 	};
 
-	return { task, show, hide };
+	/**
+	 * Tells the open questions which of their requests an archive of the session closed, because Pi Roam does not. It
+	 * tells the task of a request each other end itself.
+	 */
+	const recheck = async (durable: Harness, ctx: RootCtx): Promise<void> => {
+		const { tasks = {} } = (await durable.snapshot(Asks, ctx)) ?? {};
+		const requests = await ctx.get(SessionRequests, { session: sources.runtime.value.session });
+
+		for (const id of Object.values(tasks)) {
+			const checkpoint = (await durable.getTask(id, ctx))?.state.checkpoint as State | undefined;
+
+			if (checkpoint?.phase !== "asked") continue;
+			const { request } = checkpoint;
+			const { status } = await requests.read({ request }, ctx);
+
+			if (status === "closed") await durable.signal(id, RequestSettled, request, { status }, ctx);
+		}
+	};
+
+	return { task, show, hide, recheck };
 }
 
 function end(runtime: Runtime, status: "completed" | "aborted", context: Context): Promise<void> {

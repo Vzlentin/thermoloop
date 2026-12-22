@@ -87,6 +87,18 @@ async function inbox({ asOwner }: RoamHost) {
 	return asOwner(async (ctx) => (await (await ctx.get(RequestInbox, {})).actionablePage({ limit: 10 }, ctx)).rows);
 }
 
+/** The only question that the owner can answer, once there is one. */
+async function onlyQuestion(host: RoamHost) {
+	const [row] = await eventually(
+		() => inbox(host),
+		(rows) => rows.length === 1,
+	);
+
+	assert.ok(row);
+
+	return row;
+}
+
 /** The session of the only run. */
 async function onlySession(host: RoamHost): Promise<SessionId> {
 	const [session, ...others] = await host.sessions();
@@ -203,6 +215,57 @@ it("takes a question back that got its answer elsewhere, or whose run stopped", 
 				(rows) => rows.length === 0,
 			);
 		}
+	}));
+
+it("fails the step of a question that a person declines", () =>
+	onRoam(async (host) => {
+		await host.start(
+			inline(host, "declined", `return input("Which one?").catch(({ message }) => ({ settled: message }));`),
+		);
+		const { request } = await onlyQuestion(host);
+
+		await host.asOwner(async (ctx) => (await ctx.get(Request, { request })).decline?.({}, ctx));
+		const { run, steps } = await eventually(
+			() => host.show("declined"),
+			(detail) => detail.run.state === "completed",
+		);
+
+		assert.deepEqual(run.result, { settled: "the question was declined" });
+		assert.equal(steps[0]?.error, "the question was declined");
+		assert.deepEqual(await inbox(host), []);
+	}));
+
+it("asks a question again when its session comes back from the archive", () =>
+	onRoam(async (host) => {
+		await host.start(inline(host, "archived", `return input("Which one?");`));
+		const { request } = await onlyQuestion(host);
+		const session = await onlySession(host);
+
+		for (const archived of [true, false]) {
+			await host.asOwner(async (ctx) => {
+				const move = withTicks(await ctx.get(Workspace, { workspace: host.pi }), "move");
+
+				await move?.archiveWorkspace({ workspace: session, archived }, ctx);
+			});
+			assert.deepEqual(await inbox(host), []);
+		}
+
+		await host.show("archived");
+		const again = await onlyQuestion(host);
+
+		assert.notEqual(again.request, request);
+		await host.asOwner(async (ctx) =>
+			(await ctx.get(Request, { request: again.request })).answer?.({ answer: { text: "this one" } }, ctx),
+		);
+		assert.equal(
+			(
+				await eventually(
+					() => host.show("archived"),
+					({ run }) => run.state === "completed",
+				)
+			).run.result,
+			"this one",
+		);
 	}));
 
 it("lets an agent start a run on its model and read the result", () =>

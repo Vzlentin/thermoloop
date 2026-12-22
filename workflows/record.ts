@@ -3,7 +3,7 @@ import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type * as Durable from "@earendil-works/pi-durable";
 import type { Harness, JsonObject, TaskId, Tx } from "@earendil-works/pi-durable";
-import { obj, str } from "@earendil-works/pi-schema";
+import { obj, str, union } from "@earendil-works/pi-schema";
 import type { Bundle } from "./bundle.ts";
 import { isObject } from "./text.ts";
 import type { RunDetail, RunView, StepView } from "./verbs.ts";
@@ -91,7 +91,12 @@ export function defineRecords({ defineDoc, defineDocFamily, defineSignal }: type
 			initial: seeded,
 			checkpointWhen,
 		}),
-		Answer: defineSignal({ name: "workflows.answer", version: 1, schema: obj({ text: str() }) }),
+		/** The end of a question: its answer, or why it has none. */
+		Answer: defineSignal({
+			name: "workflows.answer",
+			version: 1,
+			schema: union([obj({ text: str() }), obj({ error: str() })]),
+		}),
 	};
 }
 export type Records = ReturnType<typeof defineRecords>;

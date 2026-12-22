@@ -174,12 +174,16 @@ export async function onRoam(run: (host: RoamHost) => Promise<void>): Promise<vo
 	}
 }
 
-/** Repeats `read` until `done` holds. The timeout of the test ends a wait that never does. */
+/** Repeats `read` until `done` holds. It gives up before the timeout of the test, which would leave the server open. */
 export async function eventually<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
+	const end = Date.now() + 60_000;
+
 	for (;;) {
 		const value = await read();
 
 		if (done(value)) return value;
+
+		if (Date.now() > end) throw new Error(`gave up on ${JSON.stringify(value)}`);
 		await delay(50);
 	}
 }
