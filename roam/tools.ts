@@ -1,6 +1,6 @@
 // The five verbs as tools of the agents, behind code mode.
 import { agentTool, type Context, type JsonValue } from "@earendil-works/p4/v1";
-import type { ModelChoice } from "@earendil-works/p4/v1/harness";
+import { type ModelChoice } from "@earendil-works/p4/v1/harness";
 import { chord, type ToolExecutionApi } from "@earendil-works/p4/v1/worker";
 import { answered, type CodeModeTool } from "@earendil-works/p4/v1/worker/harness";
 import type { VerbName } from "../workflows/verbs.ts";
@@ -18,7 +18,8 @@ const DESCRIPTIONS: Readonly<Record<VerbName, string>> = {
 		"the config gives a role another one.",
 	list: "Lists the runs of this Pi, the newest first.",
 	show: "Shows a run with its steps and its log. With `wait`, it answers once the run ends or asks a question, or after that many milliseconds.",
-	answer: "Answers the open question of a run. `question` is the `question.id` of the run.",
+	answer:
+		"Answers the open question of a run. `question` is the `question.id` of the run. A run does not take the answer of its own agents.",
 	stop: "Stops a run, with the agents and the commands that it runs.",
 };
 
@@ -29,10 +30,9 @@ export function verbTools(sources: Sources): readonly CodeModeTool[] {
 		verbTool("start", "safe", async (request, api, context) => {
 			const model = await ownModel(api, context);
 
-			return chord(
-				async (ctx) => (await runs(ctx)).start(model === undefined ? { request } : { request, model }, ctx),
-				context,
-			);
+			const start = { request, ...(model === undefined ? {} : { model }) };
+
+			return chord(async (ctx) => (await runs(ctx)).start(start, ctx), context);
 		}),
 		verbTool("list", "safe", (input, _api, context) =>
 			chord(async (ctx) => (await runs(ctx)).list(input, ctx), context),

@@ -6,6 +6,7 @@ import {
 	constant,
 	defineFacet,
 	deny,
+	forbidden,
 	invalid,
 	type Reference,
 	type Source,
@@ -82,7 +83,18 @@ export default defineFacet((host, self) => {
 				},
 				list: (input, ctx) => store.list(input, ctx),
 				show: (input, ctx) => inSession(input.key, (runs, root) => runs.show(input, root), ctx),
-				answer: (input, ctx) => inSession(input.key, (runs, root) => runs.answer(input, root), ctx),
+				answer: async (input, ctx) => {
+					if (
+						principal.kind === "worker" &&
+						(await store.isWithin({ key: input.key, session: principal.session }, ctx))
+					) {
+						throw forbidden(
+							`the question of run ${input.key} is for a person: an agent of the run cannot answer it, nor one of a run above it`,
+						);
+					}
+
+					return inSession(input.key, (runs, root) => runs.answer(input, root), ctx);
+				},
 				stop: (input, ctx) => inSession(input.key, (runs, root) => runs.stop(input, root), ctx),
 			};
 		},

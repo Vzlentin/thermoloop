@@ -72,7 +72,7 @@ export function serveRunHomes(host: ServerHost): void {
 
 				const session = sessionOf(workspace);
 
-				await store.claim({ key, session }, root);
+				await store.claim({ key, session, from }, root);
 
 				return session;
 			}, ctx);

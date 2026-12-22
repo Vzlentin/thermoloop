@@ -166,7 +166,7 @@ it("removes the session of a refused start only when it has no run", () =>
 		const session = await makeSession(host, host.pi);
 
 		await host.server.host.root(
-			async (ctx) => (await ctx.get(RunStore, {})).claim({ key: "crashed", session }, ctx),
+			async (ctx) => (await ctx.get(RunStore, {})).claim({ key: "crashed", session, from: host.pi }, ctx),
 			context,
 		);
 		await assert.rejects(host.start({ key: "crashed", workflow: "no-such", cwd: host.cwd }), /no workflow no-such/);
@@ -350,6 +350,47 @@ return (await ${TOOLS}__show({ key: "from-agent", wait: 60000 })).run.result;`,
 
 		assert.match(prompts[2] ?? "", /THE HELLO of faux\/faux-1/);
 		assert.deepEqual((await sessionsIn(host, project)).sort(), ["Chat", "test: from-agent"]);
+	}));
+
+it("takes the answer of an agent outside a run, and of no agent of the run or of a run above it", () =>
+	onRoam(async (host) => {
+		const chat = await makeSession(host, await makeProject(host));
+
+		const answer = (key: string) => `const { run } = await ${TOOLS}__show({ key: "${key}", wait: 60000 });
+return await ${TOOLS}__answer({ key: "${key}", question: run.question.id, text: "yes" }).then(() => "TAKEN", String);`;
+
+		const outer = `const asked = input("May I merge?");
+const inside = [await agent("answer the outer"), await agent("answer the inner")];
+return [...inside, await asked];`;
+
+		const inner = inline(host, "inner", `return input("May I merge?");`);
+
+		host.turns(({ prompt }) => {
+			if (prompt.includes("Go.") || prompt.includes("answer the outer")) return { script: answer("outer") };
+
+			if (prompt.includes("answer the inner")) {
+				return { script: `await ${TOOLS}__start(${JSON.stringify(inner)});\n${answer("inner")}` };
+			}
+
+			return { text: prompt };
+		});
+		await host.start(inline(host, "outer", outer), chat);
+		await eventually(
+			() => host.show("outer"),
+			({ steps }) => steps.filter(({ kind, state }) => kind === "agent" && state === "done").length === 2,
+		);
+		await go(host, chat);
+		const { run } = await eventually(
+			() => host.show("outer"),
+			(detail) => detail.run.state !== "waiting" && detail.run.state !== "running",
+		);
+
+		const [own, below, merge] = run.result as string[];
+
+		assert.match(own ?? "", /an agent of the run cannot answer it/);
+		assert.match(below ?? "", /an agent of the run cannot answer it/);
+		assert.equal(merge, "yes");
+		assert.equal((await host.show("inner")).run.state, "waiting");
 	}));
 
 it("keeps the verbs of a session for the server", () =>
