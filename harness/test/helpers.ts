@@ -175,11 +175,8 @@ type ScriptStep = ScriptedCall | readonly ScriptedCall[];
  */
 export const scripts = new Map<string, readonly ScriptStep[]>();
 
-/** The cells that the model of a prompt runs with the `ipython` tool, as `scripts` runs its calls, by prompt. */
-export const cells = new Map<string, readonly string[]>();
-
-/** The text of each tool result of the current turn of a prompt of `scripts` or `cells`, by prompt. */
-export const cellResults = new Map<string, string[]>();
+/** The text of each tool result of the current turn of a prompt of `scripts`, by prompt. */
+export const scriptResults = new Map<string, string[]>();
 
 async function respond(
 	context: TranscriptContext,
@@ -221,11 +218,11 @@ async function respond(
 		return fauxAssistantMessage(toolCalls, { stopReason: "toolUse" });
 	}
 
-	const script = scripts.get(prompt) ?? cells.get(prompt)?.map((code) => ({ name: "ipython", arguments: { code } }));
+	const script = scripts.get(prompt);
 
 	if (script !== undefined && last?.role === "toolResult") {
 		const done = turn.flatMap((message) => (message.role === "toolResult" ? [textOf(message)] : []));
-		cellResults.set(prompt, done);
+		scriptResults.set(prompt, done);
 		const rounds = turn.filter((message) => message.role === "assistant" && message.stopReason === "toolUse");
 		const next = script[rounds.length];
 
@@ -281,7 +278,7 @@ async function respond(
 	const [first] = script ?? [];
 
 	if (first !== undefined) {
-		cellResults.set(prompt, []);
+		scriptResults.set(prompt, []);
 
 		return stepMessage(first);
 	}
@@ -727,18 +724,7 @@ export async function setUp(): Promise<void> {
 	calls.length = 0;
 	reports.length = 0;
 
-	for (const collection of [
-		requests,
-		contexts,
-		before,
-		gates,
-		aborted,
-		spawnedBy,
-		toolWaits,
-		scripts,
-		cells,
-		cellResults,
-	]) {
+	for (const collection of [requests, contexts, before, gates, aborted, spawnedBy, toolWaits, scripts, scriptResults]) {
 		collection.clear();
 	}
 

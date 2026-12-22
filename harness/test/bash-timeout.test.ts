@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { type Host, runHost } from "../host/run.ts";
 import { MAIN_HOST, hostDir } from "../protocol/hosts.ts";
-import { cellResults, cli, handleOf, models, requests, scripts, setUp, tearDown } from "./helpers.ts";
+import { scriptResults, cli, handleOf, models, requests, scripts, setUp, tearDown } from "./helpers.ts";
 
 const DEFAULT_LINE = "Command stopped after 1 seconds: it set no timeout. Set a timeout to run longer.";
 
@@ -22,7 +22,7 @@ async function run(prompt: string, calls: Parameters<typeof scripts.set>[1]): Pr
 	scripts.set(`Task:\n${prompt}`, calls);
 	await cli(["wait", handleOf(await cli(["spawn", "--prompt", prompt]))]);
 
-	return cellResults.get(`Task:\n${prompt}`) ?? [];
+	return scriptResults.get(`Task:\n${prompt}`) ?? [];
 }
 
 describe("the default timeout of a hosted bash call", () => {

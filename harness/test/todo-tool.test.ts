@@ -9,7 +9,7 @@ import type { Replies, Request } from "../protocol/requests.ts";
 import type { Send } from "../tool.ts";
 import {
 	answerContent,
-	cellResults,
+	scriptResults,
 	cli,
 	gates,
 	handleOf,
@@ -82,7 +82,7 @@ describe("the todo tool", () => {
 		try {
 			gates.get(prompt)?.resolve();
 			expect((await cli(["wait", handle])).stdout).toBe(`${handle} finished\n\nTool said: ◉ 1 First step\n`);
-			expect(cellResults.get(prompt)).toEqual(["○ 1 First step\n", "◉ 1 First step\n"]);
+			expect(scriptResults.get(prompt)).toEqual(["○ 1 First step\n", "◉ 1 First step\n"]);
 
 			const first = { id: 1, text: "First step", state: "open" };
 			expect(await listOf(handle)).toEqual({ todos: [{ ...first, state: "doing" }] });
@@ -105,7 +105,7 @@ describe("the todo tool", () => {
 		gates.get(prompt)?.resolve();
 		await cli(["wait", handle]);
 
-		expect(cellResults.get(prompt)).toEqual(["○ 1 From the host\n○ 2 Mine\n", "◉ 1 From the host\n○ 2 Mine\n"]);
+		expect(scriptResults.get(prompt)).toEqual(["○ 1 From the host\n○ 2 Mine\n", "◉ 1 From the host\n○ 2 Mine\n"]);
 	});
 
 	it("gives the tool to a child at the depth limit, which has no subagent tool", async () => {
@@ -149,7 +149,7 @@ describe("the todo tool", () => {
 			const settled = await (await (await harness.root(context)).submit(input, context)).wait(context);
 
 			expect(await answerContent(harness, settled)).toEqual([{ type: "text", text: "Tool said: ○ 1 Only once\n" }]);
-			expect(cellResults.get(prompt)?.[0]).toContain("Tool todo was interrupted and may have partially run");
+			expect(scriptResults.get(prompt)?.[0]).toContain("Tool todo was interrupted and may have partially run");
 			const list: Extract<Request, { type: "todo" }> = { type: "todo", caller, action: "list" };
 			expect(await request(list, { start: false })).toEqual({
 				todos: [{ id: 1, text: "Only once", state: "open" }],

@@ -21,7 +21,6 @@ import { savedTrust } from "../protocol/trust.ts";
 import type { Send } from "../tool.ts";
 import { addAsks, asksChange, dropAsk, readAsks } from "./asks.ts";
 import { BASH_TIMEOUT_SECONDS, bashTimeoutExtension } from "./bash-timeout.ts";
-import { serveBridge } from "./bridge.ts";
 import { deliveryTarget, EntryDelivery, queueDelivery } from "./deliveries.ts";
 import { type Base, handleRequest } from "./dispatch.ts";
 import { loadEntries } from "./entries.ts";
@@ -120,8 +119,6 @@ export async function runHost(options: {
 	// connection.
 	const send: Send = (request, signal) => handleRequest(request, { ...base, signal });
 
-	const events = createEventBus();
-
 	const entries = await loadEntries(agentDir, CORE_TYPES, {
 		durable,
 		children: library,
@@ -130,7 +127,7 @@ export async function runHost(options: {
 		stateDir,
 		cwd: hostCwd,
 		settings,
-		events,
+		events: createEventBus(),
 		deliver: async (tx, delivery) => {
 			if (!Value.Check(EntryDelivery, delivery)) throw new Error("Invalid delivery: it needs a key, a to and a text");
 
@@ -146,7 +143,6 @@ export async function runHost(options: {
 	// The extension of the tasks of the entries, which is the list of the kinds that `start` can create. The registry
 	// refuses a task name that two entries give.
 	const startable = durable.defineExtension({ name: "harness-entry-tasks", tasks: entries.tasks });
-	const bridge = serveBridge(events, warn);
 
 	// Each script runs in a worker thread, in a VM of at most 256 MB, as in Pi.
 	const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 });
@@ -199,7 +195,6 @@ export async function runHost(options: {
 
 	/** Closes, in order, what the host opened before its socket, when the start fails. */
 	const closeOpened = async () => {
-		await bridge.close();
 		await entries.close();
 		await sandbox.close();
 		await opened.close(context);
@@ -311,7 +306,7 @@ export async function runHost(options: {
 	});
 
 	/**
-	 * Stops the requests, those of the kernel servers too, with the error `The host is closing`, waits until their
+	 * Stops the requests with the error `The host is closing`, waits until their
 	 * replies are written, and then closes the sockets, the entries, the sandbox and the harness.
 	 */
 	const close = () => {
@@ -328,9 +323,6 @@ export async function runHost(options: {
 			for (const abort of aborts) abort.abort(reason);
 
 			try {
-				// The requests of the kernels stop the same way, before the entries stop the kernels.
-				await bridge.close();
-
 				// Each handler reads its signal or ends once the push closes, so this needs no timeout.
 				while (inFlight.size > 0) await Promise.allSettled(inFlight);
 				await waitAtMost(Promise.allSettled(writes), REPLY_WRITE_MS);

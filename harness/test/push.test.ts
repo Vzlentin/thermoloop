@@ -13,7 +13,7 @@ import {
 	CLI,
 	called,
 	calls,
-	cellResults,
+	scriptResults,
 	cli,
 	gates,
 	listenAnswers,
@@ -526,7 +526,7 @@ describe("push", () => {
 		await writeFile(go, "");
 		await untilState(parent, "idle");
 		await sleep(300);
-		expect(cellResults.get(prompt)?.[0]).toContain(`${handle} finished\n\nAnswer to Task:\n${child}`);
+		expect(scriptResults.get(prompt)?.[0]).toContain(`${handle} finished\n\nAnswer to Task:\n${child}`);
 		expect(calls.some((call) => call.prompt.startsWith(`subagent nested (${handle})`))).toBe(false);
 	});
 

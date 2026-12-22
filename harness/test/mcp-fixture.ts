@@ -4,14 +4,14 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { cellResults, cli, handleOf, scripts } from "./helpers.ts";
+import { scriptResults, cli, handleOf, scripts } from "./helpers.ts";
 
 /** Runs a child whose model calls `codemode` with `code`, and gives the text of the result. */
 export async function runScript(prompt: string, code: string): Promise<string> {
 	scripts.set(`Task:\n${prompt}`, [{ name: "codemode", arguments: { code } }]);
 	await cli(["wait", handleOf(await cli(["spawn", "--prompt", prompt]))]);
 
-	return cellResults.get(`Task:\n${prompt}`)?.[0] ?? "";
+	return scriptResults.get(`Task:\n${prompt}`)?.[0] ?? "";
 }
 
 /** A JSON-RPC message that the fixture reads. */

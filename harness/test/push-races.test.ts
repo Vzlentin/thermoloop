@@ -14,7 +14,7 @@ import {
 	answerOf,
 	called,
 	calls,
-	cellResults,
+	scriptResults,
 	gates,
 	listenAnswers,
 	root,
@@ -128,7 +128,7 @@ describe("the push and a pull of the caller between the take and the commit", ()
 
 		// The bash call of the turn returned; the turn ends with the next model call.
 		await until(
-			() => cellResults.get("[from Pi session (session:races-wait-session)]\nRaces wait parent")?.length === 1,
+			() => scriptResults.get("[from Pi session (session:races-wait-session)]\nRaces wait parent")?.length === 1,
 		);
 		await sleep(300);
 

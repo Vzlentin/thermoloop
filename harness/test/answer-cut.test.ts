@@ -5,7 +5,7 @@ import type { Delivery } from "../protocol/requests.ts";
 import {
 	answerOf,
 	calls,
-	cellResults,
+	scriptResults,
 	openWatch,
 	scripts,
 	setUp,
@@ -49,8 +49,8 @@ describe("answer cut", () => {
 			{ name: "subagent", arguments: { action: "spawn", name: "nested", prompts: [LONG.slice(6)] } },
 		]);
 		await spawnAs("cut-host", PARENT, { notify: false });
-		await until(() => (cellResults.get(PARENT) ?? []).length === 1);
-		const handle = /^Spawned nested \(([a-z0-9]+)\)$/m.exec(cellResults.get(PARENT)?.[0] ?? "")?.[1];
+		await until(() => (scriptResults.get(PARENT) ?? []).length === 1);
+		const handle = /^Spawned nested \(([a-z0-9]+)\)$/m.exec(scriptResults.get(PARENT)?.[0] ?? "")?.[1];
 		const header = `subagent nested (${handle}) finished`;
 		await until(() => calls.some((call) => call.prompt.startsWith(header)));
 

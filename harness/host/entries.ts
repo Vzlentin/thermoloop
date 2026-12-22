@@ -122,7 +122,7 @@ export type EntryHandles = {
 	readonly cwd: string;
 	/** Pi's settings for the host directory, as the host reads them. */
 	readonly settings: SettingsManager;
-	/** The event bus of the entries, on which pi-ipython announces its kernels and its cells. */
+	/** The event bus of the entries, which pi-ipython needs: it emits its kernels and its cells on it. */
 	readonly events: EventBus;
 	/**
 	 * Queues `delivery` in the commit `tx` of the entry, so that the push sends its text once for its key to its `to`:
