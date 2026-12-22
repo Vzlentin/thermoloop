@@ -353,7 +353,7 @@ return (await ${TOOLS}__show({ key: "from-agent", wait: 60000 })).run.result;`,
 		assert.deepEqual((await sessionsIn(host, project)).sort(), ["Chat", "test: from-agent"]);
 	}));
 
-it("takes the answer of an agent outside a run, and of no agent of the run or of a run above it", () =>
+it("takes the answer of an agent outside a run, and of no agent of the run or of a run above or below it", () =>
 	onRoam(async (host) => {
 		const chat = await makeSession(host, await makeProject(host));
 
@@ -361,16 +361,26 @@ it("takes the answer of an agent outside a run, and of no agent of the run or of
 return await ${TOOLS}__answer({ key: "${key}", question: run.question.id, text: "yes" }).then(() => "TAKEN", String);`;
 
 		const outer = `const asked = input("May I merge?");
-const inside = [await agent("answer the outer"), await agent("answer the inner")];
+const inside = [await agent("answer the outer"), await agent("answer the inner"), await agent("start the helper")];
 return [...inside, await asked];`;
 
 		const inner = inline(host, "inner", `return input("May I merge?");`);
+		const helper = inline(host, "helper", `return agent("answer from below");`);
 
 		host.turns(({ prompt }) => {
-			if (prompt.includes("Go.") || prompt.includes("answer the outer")) return { script: answer("outer") };
+			if (["Go.", "answer the outer", "answer from below"].some((asked) => prompt.includes(asked))) {
+				return { script: answer("outer") };
+			}
 
 			if (prompt.includes("answer the inner")) {
 				return { script: `await ${TOOLS}__start(${JSON.stringify(inner)});\n${answer("inner")}` };
+			}
+
+			if (prompt.includes("start the helper")) {
+				return {
+					script: `await ${TOOLS}__start(${JSON.stringify(helper)});
+return (await ${TOOLS}__show({ key: "helper", wait: 60000 })).run.result;`,
+				};
 			}
 
 			return { text: prompt };
@@ -378,7 +388,7 @@ return [...inside, await asked];`;
 		await host.start(inline(host, "outer", outer), chat);
 		await eventually(
 			() => host.show("outer"),
-			({ steps }) => steps.filter(({ kind, state }) => kind === "agent" && state === "done").length === 2,
+			({ steps }) => steps.filter(({ kind, state }) => kind === "agent" && state === "done").length === 3,
 		);
 		await go(host, chat);
 		const { run } = await eventually(
@@ -386,10 +396,11 @@ return [...inside, await asked];`;
 			(detail) => detail.run.state !== "waiting" && detail.run.state !== "running",
 		);
 
-		const [own, below, merge] = run.result as string[];
+		const [own, below, above, merge] = run.result as string[];
 
 		assert.match(own ?? "", /an agent of the run cannot answer it/);
 		assert.match(below ?? "", /an agent of the run cannot answer it/);
+		assert.match(above ?? "", /an agent of the run cannot answer it/);
 		assert.equal(merge, "yes");
 		assert.equal((await host.show("inner")).run.state, "waiting");
 	}));

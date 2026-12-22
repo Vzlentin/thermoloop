@@ -16,6 +16,7 @@ import {
 	SessionId,
 	sessionOf,
 	str,
+	type Tx,
 	union,
 	unknown,
 	WorkspaceId,
@@ -33,7 +34,10 @@ export const RunStore = thermoloopPlugin.local("run-store", {
 	params: {},
 	members: {
 		sessionOf: method(obj({ key: str() }), union([SessionId, nul()])),
-		/** Whether `session` is the session of the run `key`, or of a run above it: one whose agent started it. */
+		/**
+		 * Whether `session` is the session of the run `key`, or of a run above or below it. A run is above another one when
+		 * one of its agents started that run, or a run above that run.
+		 */
 		isWithin: method(obj({ key: str(), session: SessionId }), bool()),
 		/** Gives the run a session, unless it has one. `from` is the session or the place that it starts from. */
 		claim: method(obj({ key: str(), session: SessionId, from: WorkspaceId })),
@@ -65,32 +69,38 @@ export function serveRunStore(host: ServerHost): void {
 	host.serve(RunStore, (_params, self) => {
 		const rows = self.table(RunRows);
 
+		/** The session `at` and the sessions of the runs above it. A session that no run was made in is a chat: none. */
+		const lineOf = async (tx: Tx, at: WorkspaceId): Promise<SessionId[]> => {
+			const line: SessionId[] = [];
+
+			for (let next: WorkspaceId | undefined = at; next !== undefined;) {
+				const holder = sessionOf(next);
+				let from: WorkspaceId | undefined;
+
+				// `by_session`.
+				for await (const row of tx.rows(
+					rows,
+					query(RunRows).where((run) => eq(run.session, holder)),
+				)) {
+					from ??= row.from;
+				}
+
+				if (from !== undefined) line.push(holder);
+				next = from;
+			}
+
+			return line;
+		};
+
 		return {
 			sessionOf: ({ key }, ctx) => self.tx(async (tx) => (await tx.get(rows, { key }))?.session ?? null, ctx),
 			isWithin: ({ key, session }, ctx) =>
 				self.tx(async (tx) => {
-					let at: WorkspaceId | undefined = (await tx.get(rows, { key }))?.session;
+					const asking = (await tx.get(rows, { key }))?.session;
 
-					while (at !== undefined) {
-						const holder = sessionOf(at);
-						let from: WorkspaceId | undefined;
+					if (asking === undefined) return false;
 
-						// `by_session`.
-						for await (const row of tx.rows(
-							rows,
-							query(RunRows).where((run) => eq(run.session, holder)),
-						)) {
-							from ??= row.from;
-						}
-
-						// A session that no run was made in is a chat.
-						if (from === undefined) return false;
-
-						if (holder === session) return true;
-						at = from;
-					}
-
-					return false;
+					return (await lineOf(tx, asking)).includes(session) || (await lineOf(tx, session)).includes(asking);
 				}, ctx),
 			claim: ({ key, session, from }, ctx) =>
 				self.tx(async (tx) => {

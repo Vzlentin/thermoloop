@@ -23,7 +23,8 @@ The tools are in the namespace `vzlentin__thermoloop__workflows`:
 - `list({ limit? })` gives the runs of this Pi, the newest first.
 - `show({ key, wait? })` gives a run with its steps and its log. With `wait`, it waits until the run ends or asks.
 - `answer({ key, question, text })` answers the open question of a run. It refuses the agents of the session of that run,
-  and of a run above it. A person in that session answers on the card.
+  and of a run above or below it: one whose agent started that run, or that an agent of that run started. A person in
+  that session answers on the card.
 - `stop({ key })` stops a run with its agents and commands.
 
 An agent of any session can start a run when it has bash on the machine of the server, where the run works. Else the start

@@ -101,7 +101,7 @@ export default defineFacet((host, self) => {
 						(await store.isWithin({ key: input.key, session: principal.session }, ctx))
 					) {
 						throw forbidden(
-							`the question of run ${input.key} is for a person: an agent of the run cannot answer it, nor one of a run above it`,
+							`the question of run ${input.key} is for a person: an agent of the run cannot answer it, nor one of a run above or below it`,
 						);
 					}
 
