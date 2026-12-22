@@ -97,6 +97,8 @@ export async function handleRequest(request: Request, handler: Handler): Promise
 		case "busy":
 			handler.push.busy(request.caller, request.busy);
 
+			if (request.name !== undefined) await handler.sessions.rename(request.caller, request.name);
+
 			return {};
 		case "status":
 			return (await find(handler, request.handle)).info();
@@ -158,7 +160,7 @@ async function senderLine({ harness, place }: Handler, caller: string): Promise<
 	if (lineage !== undefined) return line(conversationHandle(caller), lineage.key);
 	const session = (await savedSessions(harness)).find((saved) => saved.caller === caller);
 
-	return line(sessionHandle(caller), session?.said?.name ?? "Pi session");
+	return line(sessionHandle(caller), session?.name ?? "Pi session");
 }
 
 /**
@@ -178,7 +180,7 @@ async function sendToSession(
 		if (saved === undefined) throw new Error(`Unknown subagent: ${handle}`);
 		await queueDelivery(tx, { key: `send:${request.requestId}`, to: caller, text: message, steers: true });
 
-		return saved.said?.name;
+		return saved.name;
 	}, context);
 
 	return { verb: "Queued for", session: name === undefined ? { handle } : { handle, name } };
@@ -206,7 +208,7 @@ async function sendTo(
 
 async function answers(request: RequestOf<"answers">, handler: Handler): Promise<Replies["answers"]> {
 	const connection = connectionOf(handler);
-	await handler.sessions.listen(request.caller, connection.socket, request.session);
+	await handler.sessions.listen(request.caller, connection.socket);
 
 	return handler.push.listen(request.caller, connection);
 }

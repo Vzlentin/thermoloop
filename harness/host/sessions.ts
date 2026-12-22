@@ -1,14 +1,11 @@
 /**
- * The Pi sessions of the host: the callers that opened an `answers` request, each with what it said of itself in its
- * newest request. A session ends when it has no open `answers` socket for `SESSION_END_MS`, and its end ends its
- * children. The document of the sessions keeps them over a restart of the host, so a session whose listener does not
- * come back after a restart ends too.
+ * The Pi sessions of the host. A session ends when it has no open `answers` socket for `SESSION_END_MS`, and its end
+ * ends its children. The store keeps the sessions, so one that does not come back after a restart of the host ends too.
  */
 import type { Socket } from "node:net";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineDoc, type Harness, type Tx } from "@earendil-works/pi-durable";
 import { boundedReplay } from "../protocol/checkpoint.ts";
-import type { SessionIdentity } from "../protocol/requests.ts";
 import { ChildRecords } from "./records.ts";
 import { endChildren, type TargetHost } from "./targets.ts";
 
@@ -17,10 +14,10 @@ const context = BACKGROUND_CONTEXT;
 /** How long a session may have no open `answers` socket before it ends. */
 export const SESSION_END_MS = 30_000;
 
-/** A Pi session of the host, and what it said of itself in its newest `answers` request, when it said it. */
-export type SavedSession = { caller: string; said?: SessionIdentity };
+/** A Pi session of the host, and the name that it gave last. */
+export type SavedSession = { caller: string; name?: string };
 
-/** The callers that opened an `answers` request and whose end did not run yet, in the order the host first saw them. */
+/** The sessions whose end did not run yet, in the order the host first saw them. */
 export const SessionsDoc = defineDoc<{ sessions: SavedSession[] }>({
 	kind: "subagent.sessions",
 	version: 1,
@@ -29,17 +26,16 @@ export const SessionsDoc = defineDoc<{ sessions: SavedSession[] }>({
 	initial: () => ({ sessions: [] }),
 });
 
-/** The Pi session `caller` of the host, as the document of the sessions says in `tx`, or nothing. */
+/** The Pi session `caller` of the host in `tx`, or nothing. */
 export async function savedSession(tx: Tx, caller: string): Promise<SavedSession | undefined> {
 	return (await tx.doc(SessionsDoc)).sessions.find((session) => session.caller === caller);
 }
 
-/** The Pi sessions of the store of `harness`, in the order the host first saw them. */
+/** The Pi sessions of the store of `harness`. */
 export async function savedSessions(harness: Harness): Promise<readonly SavedSession[]> {
 	return (await harness.snapshot(SessionsDoc, context))?.sessions ?? [];
 }
 
-/** What the sessions need of the host: the end of children, and a warning. */
 type SessionsHost = TargetHost & { readonly warn: (cause: unknown) => void };
 
 /**
@@ -50,80 +46,48 @@ type SessionsHost = TargetHost & { readonly warn: (cause: unknown) => void };
 export class Sessions {
 	readonly #host: SessionsHost;
 	readonly #endMs: number;
-	/** The callers of the document, each with what it said of itself. */
-	readonly #saids: Map<string, SessionIdentity | undefined>;
-	/** The open `answers` sockets of each caller. */
+	/** The open `answers` sockets of each session. A session has sockets, a timer, or an end in progress. */
 	readonly #sockets = new Map<string, Set<Socket>>();
-	/** The number of the newest listen of each caller, so an end removes a caller only when no listen came after its start. */
-	readonly #gen = new Map<string, number>();
-	/** The count of all the listens, which numbers each listen. */
-	#listens = 0;
 	readonly #timers = new Map<string, ReturnType<typeof setTimeout>>();
 	/** The ends in progress, which `close()` awaits. */
 	readonly #ending = new Set<Promise<void>>();
 	#closed = false;
 
-	private constructor(host: SessionsHost, endMs: number, sessions: readonly SavedSession[]) {
+	private constructor(host: SessionsHost, endMs: number) {
 		this.#host = host;
 		this.#endMs = endMs;
-		this.#saids = new Map(sessions.map(({ caller, said }) => [caller, said]));
-
-		// The delay of a saved session counts from the start of the host.
-		for (const { caller } of sessions) this.#startTimer(caller);
 	}
 
 	/** The sessions of the store of `host`, each with a timer that ends it after `endMs`, unless its listener is back. */
 	static async open(host: SessionsHost, endMs: number): Promise<Sessions> {
-		return new Sessions(host, endMs, await savedSessions(host.harness));
+		const sessions = new Sessions(host, endMs);
+
+		for (const { caller } of await savedSessions(host.harness)) sessions.#startTimer(caller);
+
+		return sessions;
 	}
 
-	/**
-	 * Counts `socket` as an open `answers` socket of `caller`, until it closes, and keeps `said`, what the caller says
-	 * of itself in this request, in place of what it said before. It commits only a new caller or a change of `said`.
-	 */
-	async listen(caller: string, socket: Socket, said?: SessionIdentity): Promise<void> {
+	/** Counts `socket` as an open `answers` socket of `caller`, until it closes. */
+	async listen(caller: string, socket: Socket): Promise<void> {
 		if (this.#closed) return;
-		this.#gen.set(caller, ++this.#listens);
-		const sockets = this.#sockets.get(caller) ?? new Set<Socket>();
 
-		// A destroyed socket is closed: it does not count, and its `close` event can be gone already.
-		if (!socket.destroyed && !sockets.has(socket)) {
-			sockets.add(socket);
-			socket.once("close", () => this.#socketClosed(caller, socket));
-		}
-
-		if (sockets.size > 0) {
+		// A destroyed socket is closed: its `close` event can be gone already.
+		if (!socket.destroyed) {
+			const sockets = this.#sockets.get(caller) ?? new Set<Socket>();
 			this.#sockets.set(caller, sockets);
+
+			if (!sockets.has(socket)) socket.once("close", () => this.#socketClosed(caller, socket));
+			sockets.add(socket);
 			clearTimeout(this.#timers.get(caller));
 			this.#timers.delete(caller);
-		} else if (!this.#timers.has(caller)) this.#startTimer(caller);
-
-		const known = this.#saids.has(caller);
-		const earlier = this.#saids.get(caller);
-
-		if (known && earlier?.name === said?.name) return;
-		this.#saids.set(caller, said);
-
-		try {
-			await this.#host.harness.commit(async (tx) => {
-				const doc = await tx.doc(SessionsDoc);
-				// The newest value, when listens of the caller commit out of order. The open socket of this listen keeps the
-				// caller in the map.
-				const newest = this.#saids.get(caller);
-				const session: SavedSession = newest === undefined ? { caller } : { caller, said: newest };
-				const index = doc.sessions.findIndex((saved) => saved.caller === caller);
-
-				if (index === -1) doc.sessions.push(session);
-				else doc.sessions[index] = session;
-			}, context);
-		} catch (cause) {
-			if (this.#saids.get(caller) === said) {
-				if (known) this.#saids.set(caller, earlier);
-				else this.#saids.delete(caller);
-			}
-
-			throw cause;
 		}
+
+		await this.#save({ caller });
+	}
+
+	/** Keeps the name `name` of `caller`. */
+	async rename(caller: string, name: string): Promise<void> {
+		if (!this.#closed) await this.#save({ caller, name });
 	}
 
 	/** Stops the timers, ignores the later socket closes, and waits for the ends in progress. */
@@ -133,6 +97,20 @@ export class Sessions {
 		for (const timer of this.#timers.values()) clearTimeout(timer);
 		this.#timers.clear();
 		await Promise.allSettled(this.#ending);
+	}
+
+	/** Adds `session` to the store, or gives the saved one its name. */
+	async #save(session: SavedSession): Promise<void> {
+		const { caller, name } = session;
+
+		if (!this.#sockets.has(caller) && !this.#timers.has(caller)) this.#startTimer(caller);
+
+		await this.#host.harness.commit(async (tx) => {
+			const saved = await savedSession(tx, caller);
+
+			if (saved === undefined) (await tx.doc(SessionsDoc)).sessions.push(session);
+			else if (name !== undefined && name !== saved.name) saved.name = name;
+		}, context);
 	}
 
 	#socketClosed(caller: string, socket: Socket): void {
@@ -145,44 +123,33 @@ export class Sessions {
 	}
 
 	#startTimer(caller: string): void {
-		clearTimeout(this.#timers.get(caller));
-		const timer = setTimeout(() => this.#fire(caller), this.#endMs);
+		const timer = setTimeout(() => {
+			this.#timers.delete(caller);
+
+			const ending: Promise<void> = this.#end(caller)
+				.catch(this.#host.warn)
+				.finally(() => this.#ending.delete(ending));
+
+			this.#ending.add(ending);
+		}, this.#endMs);
+
 		// The timer alone does not keep the host running.
 		timer.unref();
 		this.#timers.set(caller, timer);
 	}
 
-	#fire(caller: string): void {
-		this.#timers.delete(caller);
-
-		if (this.#closed || this.#sockets.has(caller)) return;
-
-		const ending: Promise<void> = this.#end(caller)
-			.catch(this.#host.warn)
-			.finally(() => this.#ending.delete(ending));
-
-		this.#ending.add(ending);
-	}
-
-	/**
-	 * Ends the children of `caller`, then removes it from the document, unless its listener came back during the end:
-	 * an end that started finishes. The only guard is the listen number: a listen after the start of the end keeps the
-	 * caller and what it said.
-	 */
+	/** Ends the children of `caller`, then removes it from the store, unless it came back during the end. */
 	async #end(caller: string): Promise<void> {
 		const { harness } = this.#host;
-		const gen = this.#gen.get(caller);
 		const state = await harness.snapshot(ChildRecords, context);
 		const records = Object.values(state?.children ?? {}).filter((record) => record.caller === caller);
 
 		await endChildren(this.#host, records, { keepAnswers: true });
 
 		await harness.commit(async (tx) => {
-			if (this.#gen.get(caller) !== gen) return;
+			if (this.#sockets.has(caller) || this.#timers.has(caller)) return;
 			const doc = await tx.doc(SessionsDoc);
 			doc.sessions = doc.sessions.filter((saved) => saved.caller !== caller);
-			this.#saids.delete(caller);
-			this.#gen.delete(caller);
 		}, context);
 	}
 }

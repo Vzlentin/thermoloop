@@ -2,7 +2,7 @@ import { realpathSync } from "node:fs";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
-import { Client, connect, HostUnreachableError, request } from "../client/client.ts";
+import { connect, HostUnreachableError, request } from "../client/client.ts";
 import { type Host, runHost } from "../host/run.ts";
 import { setEntry } from "../protocol/entries.ts";
 import { MAIN_HOST } from "../protocol/hosts.ts";
@@ -339,15 +339,14 @@ describe("push", () => {
 			await answers.listener.busy(true);
 			const { handle } = await spawnAs(caller, "Task:\nRenamed", { notify: true });
 			await untilState(handle, "idle");
-			answers.listener.identify({ name: "First" });
-			answers.listener.identify({ name: "Second" });
-			// The new connection tells the host that the caller still works.
+			void answers.listener.rename("First");
+			void answers.listener.rename("Second");
 			await new Promise((resolve) => setTimeout(resolve, 300));
 			expect(answers.deliveries).toEqual([]);
 			await answers.listener.busy(false);
 			await until(() => answers.deliveries.length === 1);
 			expect(handleOf(answers.deliveries[0])).toBe(handle);
-			answers.listener.identify({ name: "Third" });
+			void answers.listener.rename("Third");
 			const next = (await spawnAs(caller, "Task:\nAfter rename", { notify: true })).handle;
 			await until(() => answers.deliveries.length === 2);
 			expect(handleOf(answers.deliveries[1])).toBe(next);
@@ -434,79 +433,6 @@ describe("push", () => {
 		} finally {
 			first.client.close();
 			renamed.client.close();
-		}
-	});
-
-	it("gives a reply that comes to a replaced connection once, over a rename", async () => {
-		const caller = "replaced-reply-session";
-		const { id: parentId } = await spawnWithId("replaced-reply-root");
-		// oxlint-disable-next-line typescript/unbound-method -- the spy calls the method with its receiver.
-		const send = Client.prototype.request;
-		const told = Promise.withResolvers<void>();
-		const opens = Promise.withResolvers<void>();
-
-		// The first `answers` request comes on the old connection. The new connection tells the host first, and its
-		// `answers` request waits for `opens`, so the host still has the old one open for the caller.
-		const requests = vi.spyOn(Client.prototype, "request").mockImplementation(function (this: Client, sent) {
-			const old = oldClient();
-
-			if (old === undefined || this === old) return send.call(this, sent);
-
-			if (sent.type === "answers") return opens.promise.then(() => send.call(this, sent));
-			const reply = send.call(this, sent);
-
-			if (sent.type === "busy") void reply.then(() => told.resolve());
-
-			return reply;
-		});
-
-		// The client of the first `answers` request, once it sent one.
-		const oldClient = () => {
-			const first = requests.mock.calls.findIndex(([line]) => line.type === "answers");
-
-			return first === -1 ? undefined : requests.mock.contexts[first];
-		};
-
-		const answers = listenAnswers(caller);
-
-		try {
-			// An older notify child of a hosted caller, and a younger one of the caller of the listener.
-			gates.set("Replaced reply held", Promise.withResolvers());
-			await spawnAs(parentId, "Replaced reply held", { notify: true });
-			await until(() => called("Replaced reply held") === 1);
-			gates.set("Replaced reply child", Promise.withResolvers());
-			const { handle } = await spawnAs(caller, "Replaced reply child", { notify: true });
-			await until(() => called("Replaced reply child") === 1);
-			await until(() => oldClient() !== undefined);
-
-			// The hold entry holds the push to the hosted caller, so the reply to the listener waits for the sweep.
-			holdNext();
-			gates.get("Replaced reply held")?.resolve();
-			await until(() => shared.holding);
-			gates.get("Replaced reply child")?.resolve();
-			await untilState(handle, "idle");
-
-			// A rename replaces the connection while the sweep stalls.
-			answers.listener.identify({ name: "Renamed" });
-			await told.promise;
-
-			// The reply goes to the old connection, which the rename replaced.
-			shared.release.resolve();
-			await until(() => answers.deliveries.length === 1);
-			expect(handleOf(answers.deliveries[0])).toBe(handle);
-			const { calls, contexts } = requests.mock;
-			const old = oldClient();
-			const sentOnOld = () => calls.flatMap(([line], index) => (contexts[index] === old ? [line.type] : []));
-			await vi.waitFor(() => expect(sentOnOld()).toEqual(["hello", "busy", "answers", "busy"]), { timeout: 5000 });
-
-			opens.resolve();
-			await sleep(1000);
-			expect(answers.deliveries).toHaveLength(1);
-			expect(answers.errors).toEqual([]);
-		} finally {
-			opens.resolve();
-			requests.mockRestore();
-			answers.listener.close();
 		}
 	});
 

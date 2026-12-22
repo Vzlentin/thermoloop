@@ -282,30 +282,7 @@ describe("sessions", () => {
 		}
 	});
 
-	it("commits a listen again after its commit failed", async () => {
-		let fail = true;
-
-		const failing = withCommit((commit) => {
-			if (!fail) return commit();
-			fail = false;
-
-			return Promise.reject(new Error("commit failed"));
-		});
-
-		const sessions = await sessionsOn(60_000);
-		const said = { name: "Rollback" };
-
-		try {
-			await expect(sessions.listen("rollback-session", new Socket(), said)).rejects.toThrow("commit failed");
-			await sessions.listen("rollback-session", new Socket(), said);
-			expect(await savedOf("rollback-session")).toEqual({ caller: "rollback-session", said });
-		} finally {
-			failing.mockRestore();
-			await sessions.close();
-		}
-	});
-
-	it("keeps a caller and what it said when it listens again during its removal", async () => {
+	it("keeps a caller and its name when it listens again during its removal", async () => {
 		const release = Promise.withResolvers<void>();
 		const holding = Promise.withResolvers<void>();
 		// The end commits the read marks, then the removal: hold the removal.
@@ -326,18 +303,18 @@ describe("sessions", () => {
 		}, context);
 
 		const sessions = await sessionsOn(100);
-		const said = { name: "Removal" };
 
 		try {
 			const first = new Socket();
-			await sessions.listen("removal-session", first, said);
+			await sessions.listen("removal-session", first);
+			await sessions.rename("removal-session", "Removal");
 			commits = 0;
 			first.emit("close");
 			await holding.promise;
-			await sessions.listen("removal-session", new Socket(), said);
+			await sessions.listen("removal-session", new Socket());
 			release.resolve();
 			await sessions.close();
-			expect(await savedOf("removal-session")).toEqual({ caller: "removal-session", said });
+			expect(await savedOf("removal-session")).toEqual({ caller: "removal-session", name: "Removal" });
 		} finally {
 			release.resolve();
 			held.mockRestore();

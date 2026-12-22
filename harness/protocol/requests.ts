@@ -14,11 +14,6 @@ export const CUT_LINE = `[The answer was cut at ${MAX_TEXT.text}]`;
 /** The first line of the answer of a query that read only the last part of its conversation. */
 export const QUERY_CUT_LINE = `[The conversation is longer than ${MAX_TEXT.text}: this answer reads only its last ${MAX_TEXT.text}]`;
 
-/** What a Pi session says of itself in its `answers` requests: its name, which the sender line of its messages has. */
-export const SessionIdentity = Type.Object({ name: Type.String({ minLength: 1 }) });
-
-export type SessionIdentity = Static<typeof SessionIdentity>;
-
 /** The error of each open request of a host that stops. */
 export const HOST_CLOSING = "The host is closing";
 
@@ -139,14 +134,18 @@ export const REQUESTS = {
 	/**
 	 * Waits until the host has answers of the children of `caller`, or deliveries to it, to push, and replies with them.
 	 * The answers of the children then become read, and the deliveries leave the queue. A newer request of the same
-	 * caller replaces this one. It needs a connection. The `session` of the newest request wins.
+	 * caller replaces this one. It needs a connection.
 	 */
-	answers: Type.Object({ caller: Type.String(), session: Type.Optional(SessionIdentity) }),
+	answers: Type.Object({ caller: Type.String() }),
 	/**
 	 * Says whether `caller` works. While it works, the host does not reply to its open `answers` request, and its
-	 * answers stay unread, for a `wait` or for the reply after it stops to work.
+	 * answers stay unread, for a `wait` or for the reply after it stops to work. A Pi session gives its `name`, for its sender line.
 	 */
-	busy: Type.Object({ caller: Type.String(), busy: Type.Boolean() }),
+	busy: Type.Object({
+		caller: Type.String(),
+		busy: Type.Boolean(),
+		name: Type.Optional(Type.String({ minLength: 1 })),
+	}),
 	rename: Type.Object({ caller: Type.String(), handle: Type.String(), name: Type.String() }),
 	/**
 	 * Ends a child and the children it spawned. The records stay, so a `send` resumes a child. The caller `cli` can stop
