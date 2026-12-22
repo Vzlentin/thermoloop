@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { JsonValue } from "@earendil-works/chord/json";
+import type { JsonObject } from "@earendil-works/pi-durable";
 
 /** The most bytes of a command's output that an error message keeps. */
 const KEPT_BYTES = 4096;
@@ -12,6 +13,15 @@ export function digest(text: string): string {
 /** `value` as JSON: fields that are undefined are left out, and undefined itself is null. */
 export function toJson(value: unknown): JsonValue {
 	return JSON.parse(JSON.stringify(value) ?? "null");
+}
+
+/** `toJson` of an object. */
+export function toObject(value: object): JsonObject {
+	return JSON.parse(JSON.stringify(value));
+}
+
+export function isObject(value: JsonValue | undefined): value is JsonObject {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export function messageOf(error: unknown): string {

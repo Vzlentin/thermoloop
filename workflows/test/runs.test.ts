@@ -189,6 +189,24 @@ return { subject: "feat(x): Add more", report: ["done"], start: args.start, cwd 
 		expect(git(host.cwd, "status", "--porcelain")).toBe("");
 	});
 
+	onHost("fails a script whose result has a bad field, and keeps any other result", async (host) => {
+		await start(host, "subject", "return { subject: null };");
+		expect((await host.show("subject", WAIT)).run.error).toMatch(/^the script result has a bad field: \/subject /);
+		await start(host, "report", `return { report: ["a", 1] };`);
+		expect((await host.show("report", WAIT)).run.error).toMatch(/^the script result has a bad field: \/report\/1 /);
+		await start(host, "list", "return [null, { subject: 1 }];");
+		expect((await host.show("list", WAIT)).run.result).toEqual([null, { subject: 1 }]);
+	});
+
+	onHost("refuses a child run that uses no prompt of the bundle before it starts", async (host) => {
+		await write(join(host.cwd, ".workflows/scripts/lost.js"), `await sh("touch began"); return prompts.nothing({});`);
+		await start(host, "prompts", `return run("lost");`);
+		const { run } = await host.show("prompts", WAIT);
+
+		expect(run.error).toBe("lost uses prompts.nothing, which has no template");
+		expect((await host.list()).map(({ key }) => key)).toEqual(["prompts"]);
+	});
+
 	onHost("says what is wrong with a script", async (host) => {
 		await start(host, "syntax", "return 1;\nconst x = ;");
 		expect((await host.show("syntax", WAIT)).run.error).toMatch(/Unexpected token ';'[^]*:2:11/);

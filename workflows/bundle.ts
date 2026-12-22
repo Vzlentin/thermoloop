@@ -3,7 +3,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Config, readConfig } from "./config.ts";
-import { exec } from "./git.ts";
+import { topLevel } from "./git.ts";
 
 type Texts = { [name: string]: string };
 
@@ -56,9 +56,7 @@ export async function loadBundle(kitDir: string, configDir: string, cwd: string)
 
 /** `.workflows/` at the top of the Git repository of `cwd`, or in `cwd` outside a repository. */
 async function projectFolder(cwd: string): Promise<string> {
-	const top = await exec("git", ["rev-parse", "--show-toplevel"], cwd);
-
-	return join(top.code === 0 ? top.stdout.replace(/\n$/, "") : cwd, ".workflows");
+	return join((await topLevel(cwd)) ?? cwd, ".workflows");
 }
 
 /** The files of `folder` that end in `extension`, by name. A missing folder has none. */

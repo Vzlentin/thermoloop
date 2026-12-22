@@ -15,15 +15,16 @@ import type {
 import { obj, str, unknown } from "@earendil-works/pi-schema";
 import { Runtime, SnapshotError, toBytes, Host as Vm } from "psychoscript";
 import { type Bundle, renderPrompt } from "./bundle.ts";
-import { type Call, callsOf, type Outcome, type Step } from "./calls.ts";
+import { type Call, type Outcome, type Step, TOOLS } from "./call.ts";
+import { callsOf } from "./calls.ts";
 import type { Host } from "./host.ts";
-import { programOf, readMeta } from "./meta.ts";
-import { placeChild, runDirOf } from "./place.ts";
+import { programOf } from "./meta.ts";
+import { runDirOf } from "./place.ts";
 import { wrap } from "./prelude.ts";
-import { addRun, type Records, type RunEnd, type RunRecord } from "./record.ts";
-import { TOOLS } from "./steps.ts";
-import { digest, messageOf, toJson } from "./text.ts";
-import { ensureWorktree, withChange } from "./worktree.ts";
+import type { Records, RunEnd, RunRecord } from "./record.ts";
+import { checkResult } from "./result.ts";
+import { digest, isObject, messageOf, toJson } from "./text.ts";
+import { ensureWorktree, unlockWorktree, withChange, type Worktree } from "./worktree.ts";
 
 type Checkpoint = {
 	/** The suspended script, in base64. */
@@ -151,11 +152,23 @@ class Execution {
 		});
 		await mkdir(this.#runDir, { recursive: true });
 
-		if (worktree !== undefined) await ensureWorktree(worktree);
+		if (worktree !== undefined) await this.#prepareWorktree(worktree);
 		const program = Runtime.make().compile(programOf(source));
 
 		// Compiled alone, an error of syntax has the line of the script. A script without a statement is valid.
 		if (!program.ok && programOf(source).trim() !== "") throw new Error(program.error.message);
+	}
+
+	/** The script runs only after the record says that the worktree is whole, so nothing makes it again after that. */
+	async #prepareWorktree(worktree: Worktree): Promise<void> {
+		if (!worktree.ready) {
+			await ensureWorktree(worktree);
+			await this.#commit((run) => {
+				if (run.worktree !== undefined) run.worktree.ready = true;
+			});
+		}
+
+		await unlockWorktree(worktree);
 	}
 
 	get #runDir(): string {
@@ -190,7 +203,16 @@ class Execution {
 	#globals(): Record<string, unknown> {
 		const { cwd, args, prompts } = this.#run;
 		const bundle = { prompts: { ...this.#bundle.prompts, ...prompts }, after: this.#bundle.after };
-		const calls = Object.entries(callsOf(cwd, this.#bundle.config.roles ?? {}));
+
+		const calls = callsOf({
+			host: this.#host,
+			records: this.#records,
+			key: this.#key,
+			run: this.#run,
+			bundle: this.#bundle,
+			api: this.#api,
+			context: this.#context,
+		});
 
 		return {
 			args,
@@ -210,7 +232,7 @@ class Execution {
 			title: Vm.fn(([text]) => {
 				this.#title = String(text);
 			}),
-			...Object.fromEntries(calls.map(([name, call]) => [name, this.#function(call)])),
+			...Object.fromEntries(Object.entries(calls).map(([name, call]) => [name, this.#function(call)])),
 		};
 	}
 
@@ -258,10 +280,10 @@ class Execution {
 			const id = await this.#begin(started);
 
 			if (id === undefined) return undefined;
-			const refused = await this.#refusal(id, step);
+			const refused = await this.#refusal(call, step, id);
 
 			if (refused !== undefined) return await this.#finish(key, { error: refused });
-			const { tool, args } = this.#nested(id, step);
+			const { tool, args } = call.nested(step, id);
 			const nested = await this.#api.executeTool(tool, args, this.#context, { key, wait: false });
 			const task = await this.#api.getTask(nested.taskId, this.#context);
 
@@ -271,9 +293,7 @@ class Execution {
 				return undefined;
 			}
 
-			const outcome = call.outcome(await nested.result(this.#context), step);
-
-			return await this.#finish(key, step.kind === "run" ? childOutcome(this.#childKey(id), outcome) : outcome);
+			return await this.#finish(key, call.outcome(await nested.result(this.#context), step, id));
 		} catch (error) {
 			this.#failure ??= { error };
 			this.#stop.abort();
@@ -284,8 +304,6 @@ class Execution {
 
 	/** Records the step when it is new, and gives its number. The end of the script comes before a step that it left. */
 	async #begin({ key, step, phase }: Started): Promise<number | undefined> {
-		const { conversation } = step.args;
-
 		return this.#commit((run) => {
 			const known = run.steps.find((record) => record.key === key);
 
@@ -302,101 +320,23 @@ class Execution {
 				state: "running",
 				startedAt: this.#api.now(),
 				...(phase === null ? {} : { phase }),
-				...(typeof conversation === "string" ? { conversation } : {}),
+				...(step.conversation === undefined ? {} : { conversation: step.conversation }),
 			});
 
 			return id;
 		});
 	}
 
-	/** Why the step cannot start, after the work that a question and a child run need before their call. */
-	async #refusal(id: number, step: Step): Promise<string | undefined> {
-		if (step.kind === "input") return this.#refusedQuestion(id);
-
-		if (step.kind !== "run") return undefined;
-
+	/** Why the step cannot start. */
+	async #refusal(call: Call, step: Step, id: number): Promise<string | undefined> {
 		try {
-			await this.#addChild(id, step);
+			await call.prepare?.(step, id);
 
 			return undefined;
 		} catch (error) {
 			this.#context.abortSignal?.throwIfAborted();
 
 			return messageOf(error);
-		}
-	}
-
-	async #refusedQuestion(id: number): Promise<string | undefined> {
-		if (this.#run.parent !== undefined) {
-			return `input() in the child run ${this.#key}: only a root run can ask the user`;
-		}
-
-		const run = await this.#api.snapshot(this.#records.Run, this.#key, this.#context);
-		const other = run?.steps.find((step) => step.kind === "input" && step.state === "running" && step.id < id);
-
-		return other === undefined ? undefined : `the run waits for an answer to: ${other.label}`;
-	}
-
-	async #addChild(id: number, { args: { workflow, args } }: Step): Promise<void> {
-		const key = this.#childKey(id);
-		const known = await this.#api.snapshot(this.#records.Run, key, this.#context);
-
-		if (known !== undefined) {
-			if (known.owner === this.#api.taskId) return;
-			throw new Error(`the key ${key} of the child run is taken`);
-		}
-
-		const name = String(workflow);
-		const source = Object.hasOwn(this.#bundle.scripts, name) ? this.#bundle.scripts[name] : undefined;
-
-		if (source === undefined) throw new Error(`no workflow ${name}`);
-		const { root, cwd, prompts } = this.#run;
-		const { runsDir } = this.#host;
-
-		const placed = await placeChild(
-			{ workflow: name, meta: await readMeta(source, name), args: toObject(args), cwd, key, runsDir },
-			this.#bundle,
-		);
-
-		const child = {
-			...placed,
-			workflow: name,
-			source,
-			root,
-			parent: this.#key,
-			prompts: { ...prompts, ...placed.prompts },
-			startedAt: this.#api.now(),
-			steps: [],
-			log: [],
-		};
-
-		await this.#api.commit(async (tx) => {
-			await addRun(tx, this.#records, key, child, async () => this.#api.taskId);
-			const record = (await tx.doc(this.#records.Run, this.#key, null)).steps.find((step) => step.id === id);
-
-			if (record !== undefined) record.run = key;
-		}, this.#context);
-	}
-
-	/** The key of the child run that the step `id` starts. */
-	#childKey(id: number): string {
-		const key = `${this.#key}.${id}`;
-
-		return key.length <= 200 ? key : `${this.#key.slice(0, 160)}~${digest(key)}`;
-	}
-
-	/** The tool of the step, with its arguments. */
-	#nested(id: number, { kind, args }: Step) {
-		switch (kind) {
-			case "agent":
-				return { tool: this.#host.agentTool, args };
-			case "input":
-				return { tool: TOOLS.input, args: { ...args, run: this.#key, id } };
-			case "run":
-				return { tool: TOOLS.run, args: { run: this.#childKey(id) } };
-			case "sh":
-			case "sleep":
-				return { tool: TOOLS[kind], args };
 		}
 	}
 
@@ -477,9 +417,9 @@ class Execution {
 
 	async #resultOf(value: unknown): Promise<JsonValue> {
 		const { worktree } = this.#run;
-		const result = toJson(value);
+		const result = checkResult(toJson(value));
 
-		return worktree === undefined ? result : withChange(result, worktree);
+		return worktree === undefined || !isObject(result) ? result : withChange(result, worktree);
 	}
 
 	async #end(result: Result): Promise<Ended> {
@@ -521,19 +461,9 @@ function ended(key: string, { parent }: Readonly<RunRecord>, end: Readonly<RunEn
 
 	const { result } = end;
 
-	const withKey =
-		parent !== undefined && result !== null && typeof result === "object" && !Array.isArray(result)
-			? { ...result, runId: key }
-			: result;
+	const withKey = parent !== undefined && isObject(result) ? { ...result, runId: key } : result;
 
 	return { output: [], structuredOutput: withKey };
-}
-
-/** The error of a child run names the deepest run that failed. */
-function childOutcome(key: string, outcome: Outcome): Outcome {
-	if (!("error" in outcome) || outcome.error.startsWith("child run ")) return outcome;
-
-	return { error: `child run ${key} failed: ${outcome.error}` };
 }
 
 function promptOf(bundle: Pick<Bundle, "prompts" | "after">, name: string, instructions: string) {
@@ -562,8 +492,4 @@ function scriptError(message: string): string {
 
 function outdated(error: SnapshotError): string {
 	return `the run waited under another version of the engine and cannot go on, start a new one: ${error.message}`;
-}
-
-function toObject(value: JsonValue | undefined): { [key: string]: JsonValue } {
-	return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
 }

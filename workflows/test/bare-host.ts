@@ -24,7 +24,8 @@ export interface BareHost extends HostUnderTest {
 
 type Pending = { resolve(value: never): void; reject(error: Error): void };
 
-export async function openBareHost(): Promise<BareHost> {
+/** `env` is added to the environment of the process. */
+export async function openBareHost(env: Readonly<Record<string, string>> = {}): Promise<BareHost> {
 	const folder = await realpath(await mkdtemp(join(tmpdir(), "bare-host-")));
 	const cwd = join(folder, "work");
 	const configDir = join(folder, "config");
@@ -38,7 +39,11 @@ export async function openBareHost(): Promise<BareHost> {
 	await mkdir(configDir);
 
 	const open = async (): Promise<ChildProcess> => {
-		const child = fork(PROCESS, [folder], { execArgv: [], stdio: ["ignore", "inherit", "inherit", "ipc"] });
+		const child = fork(PROCESS, [folder], {
+			execArgv: [],
+			env: { ...process.env, ...env },
+			stdio: ["ignore", "inherit", "inherit", "ipc"],
+		});
 		const ready = Promise.withResolvers<void>();
 
 		child.on("message", async (message: FromHost) => {
@@ -81,13 +86,13 @@ export async function openBareHost(): Promise<BareHost> {
 		return child;
 	};
 
-	let process = await open();
+	let host = await open();
 
 	const kill = async () => {
-		if (process.exitCode !== null || process.signalCode !== null) return;
-		const exit = once(process, "exit");
+		if (host.exitCode !== null || host.signalCode !== null) return;
+		const exit = once(host, "exit");
 
-		process.kill("SIGKILL");
+		host.kill("SIGKILL");
 		await exit;
 	};
 
@@ -97,7 +102,7 @@ export async function openBareHost(): Promise<BareHost> {
 
 			pending.set(id, { resolve, reject });
 			// SAFETY: each method below gives the input of its verb.
-			process.send((verb === "idle" ? { kind: verb, id } : { kind: "call", id, verb, input }) as ToHost);
+			host.send((verb === "idle" ? { kind: verb, id } : { kind: "call", id, verb, input }) as ToHost);
 		});
 
 	return {
@@ -118,7 +123,7 @@ export async function openBareHost(): Promise<BareHost> {
 		kill,
 		async restart() {
 			await kill();
-			process = await open();
+			host = await open();
 		},
 		async close() {
 			await kill();
