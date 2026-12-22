@@ -69,6 +69,7 @@ type Entry = readonly [handle: string, record: ChildRecord];
 /** A conversation of the host that a push sends input to. `admit` runs before the first table write of its commit. */
 type HostedInput = {
 	readonly conversation: Conversation;
+	readonly endedIn: (tx: Tx) => Promise<boolean>;
 	readonly admit: (tx: Tx, input: Input) => Promise<void>;
 };
 
@@ -318,10 +319,8 @@ export class Push {
 			const { key, caller } = one;
 
 			if ((this.#failures.get(key)?.retryAt ?? 0) > now) blocked.add(caller);
-			const record = recordOf(state, key);
-			const held = record !== undefined && isHeld(state, record.conversationId);
 
-			if (blocked.has(caller) || held || this.#active.has(key) || this.#unacked.has(key)) continue;
+			if (blocked.has(caller) || this.#active.has(key) || this.#unacked.has(key)) continue;
 			ready.set(caller, [...(ready.get(caller) ?? []), one]);
 		}
 
@@ -386,20 +385,27 @@ export class Push {
 		if (parent !== undefined) {
 			const child = await childOf(this.#host, parent[1]);
 
-			return { conversation: child.conversation, admit: (tx, input) => child.sendIn(tx, input) };
+			return {
+				conversation: child.conversation,
+				endedIn: child.endedIn,
+				admit: (tx, input) => child.sendIn(tx, input),
+			};
 		}
 
 		const inspected = await library.inspect(this.#host.place, caller, context);
 
 		if (inspected === undefined) return undefined;
 
-		return { conversation: inspected.conversation, admit: (tx, input) => inspected.inputIn(tx, input) };
+		const { conversation, endedIn } = inspected;
+
+		return { conversation, endedIn, admit: (tx, input) => inspected.inputIn(tx, input) };
 	}
 
 	/**
 	 * Gives `pending` to the conversation `found` as one input, in the commit that settles them, so both are stored or
 	 * none. It admits nothing while a turn of `found` runs: the sweep at its end pushes again. The input steers a turn
-	 * that starts before the admission, and stays queued when that turn is aborted.
+	 * that starts before the admission, and stays queued when that turn is aborted. An input resumes an ended
+	 * conversation: a delivery of an entry may do that, and the answers of children stay unread until something does.
 	 */
 	async #push(found: HostedInput, pending: readonly Pending[]): Promise<void> {
 		const keys = pending.map(({ key }) => key);
@@ -407,7 +413,9 @@ export class Push {
 		try {
 			const held = await this.#host.harness.commit(async (tx) => {
 				if (await turnRunningIn(tx, found.conversation.id)) return true;
-				const staying = await stayingIn(tx, pending);
+				const ended = await found.endedIn(tx);
+				const open = ended ? pending.filter(({ delivery }) => delivery.source === "entry") : pending;
+				const staying = await stayingIn(tx, open);
 
 				if (staying.length === 0) return false;
 
@@ -498,18 +506,20 @@ export class Push {
 	}
 
 	/**
-	 * The unread answers of `handle` once its turn ended, as `wait` gives them; nothing when no answer is new. An `input`
-	 * of the user sends nothing up: its turn is not the main request, the caller's last request is. The answers of an
-	 * ended child go only in a `reply`, to a Pi session whose end ended it: as input, they would resume an ended parent.
+	 * The unread answers of `handle` once it is done, as `wait` gives them; nothing when no answer is new. An `input` of
+	 * the user sends nothing up: its turn is not the main request, the caller's last request is. The answers of an ended
+	 * child go only in a `reply`, to a Pi session whose end ended it, also while its own children hold it: a `stop` marks
+	 * the other ones read, after it aborts their turns.
 	 */
 	async #take(handle: string, reply: boolean): Promise<Pending | undefined> {
-		const record = recordOf(await this.#host.harness.snapshot(ChildRecords, context), handle);
+		const records = await this.#host.harness.snapshot(ChildRecords, context);
+		const record = recordOf(records, handle);
 
 		if (record === undefined) return undefined;
 		const child = await childOf(this.#host, record);
 		const state = await child.state(context);
 
-		if (state === "busy" || (state === "ended" && !reply)) return undefined;
+		if (state === "ended" ? !reply : state === "busy" || isHeld(records, child.id)) return undefined;
 		const last = await child.lastRequest(context);
 		const ids = record.requests.map((request) => request.id);
 

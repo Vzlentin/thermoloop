@@ -7,8 +7,10 @@ import {
 	calls,
 	gates,
 	listenAnswers,
+	send,
 	setUp,
 	spawnAs,
+	spawnWithId,
 	spawnedBy,
 	startHost,
 	stateOf,
@@ -102,6 +104,37 @@ describe("session end", () => {
 			expect(called("Task:\nResume done")).toBe(1);
 			expect(await stateOf(busy)).toBe("ended");
 			expect(await stateOf(done)).toBe("ended");
+		} finally {
+			resumed.listener.close();
+		}
+	});
+
+	it("gives the answer of an ended child on resume, also when a child of that child has an unread answer", async () => {
+		const caller = "held-end-session";
+		const first = listenAnswers(caller, FAST_RETRIES);
+		const { handle, id } = await spawnWithId(caller);
+		const prompt = `[from Pi session (session:${caller})]\nHeld end`;
+		gates.set(prompt, Promise.withResolvers());
+		await send({
+			type: "send",
+			requestId: "held-end",
+			caller,
+			handle,
+			message: "Held end",
+			followUp: false,
+			notify: true,
+		});
+		await until(() => called(prompt) === 1);
+		first.listener.close();
+		await untilState(handle, "ended");
+		const child = (await spawnAs(id, "Held end child", { notify: true })).handle;
+		await untilState(child, "idle");
+		const resumed = listenAnswers(caller, FAST_RETRIES);
+
+		try {
+			await until(() => resumed.deliveries.length === 1);
+			expect(resumed.deliveries[0]).toMatchObject({ handle, text: `${handle} was aborted` });
+			expect(await stateOf(handle)).toBe("ended");
 		} finally {
 			resumed.listener.close();
 		}

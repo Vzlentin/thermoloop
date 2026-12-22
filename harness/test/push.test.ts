@@ -529,6 +529,23 @@ describe("push", () => {
 		await until(() => called(`subagent ${child} finished\n\nAnswer to Push abort child`) === 1);
 	});
 
+	it("keeps the answer of a child of an ended caller until a delivery resumes the caller", async () => {
+		const session = "push-ended-session";
+		const { handle: parent, id: parentId } = await spawnWithId(session);
+		await request({ type: "stop", caller: session, handle: parent }, { start: false });
+		await untilState(parent, "ended");
+		const child = (await spawnAs(parentId, "Push ended child", { notify: true })).handle;
+		await untilState(child, "idle");
+		await sleep(500);
+		const answer = `subagent ${child} finished\n\nAnswer to Push ended child`;
+		expect(await stateOf(parent)).toBe("ended");
+		expect(called(answer)).toBe(0);
+
+		await shared.deliver?.({ key: "push-ended", to: parentId, text: "Push ended delivery" });
+		await until(() => called(answer) === 1);
+		expect(called("Push ended delivery")).toBe(1);
+	});
+
 	it("gives `was aborted` for a turn that the end of its session aborted", async () => {
 		const caller = "end-abort-session";
 		await host?.close();

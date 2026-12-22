@@ -207,6 +207,8 @@ export type Child = {
 	/** The last request as the commit `tx` sees it. It reads documents only. */
 	lastRequestIn(tx: Tx): Promise<string | null>;
 	state(context: Context): Promise<State>;
+	/** Whether the child is ended, as the commit `tx` sees it. It reads documents only. */
+	endedIn(tx: Tx): Promise<boolean>;
 	/**
 	 * Ends the child and its subtree: marks them ended in one commit, then withdraws their queued input and aborts
 	 * them, background work included. A child stays ended until its next input. A repeat finishes the aborts of an end
@@ -524,6 +526,7 @@ function makeChild(place: Place, id: ConversationId, childLineage: Lineage, conv
 
 			return turnState(place, id, context);
 		},
+		endedIn: async (tx) => (await tx.doc(ChildDoc, id)).closed,
 		async close(context) {
 			// One commit reads the subtree and marks it, so a child that `open` adds under it is either marked or added after.
 			const ids = await commitFor(
@@ -599,7 +602,7 @@ async function inspect(
 	place: Place,
 	id: string,
 	context: Context,
-): Promise<Pick<Child, "lineage" | "conversation" | "state" | "inputIn"> | undefined> {
+): Promise<Pick<Child, "lineage" | "conversation" | "state" | "endedIn" | "inputIn"> | undefined> {
 	return (await load(place, { id }, context))?.child;
 }
 
