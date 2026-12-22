@@ -81,7 +81,7 @@ The host puts the line `[from <name> (<handle>)]` before each message that an ag
 
 Stop every subagent when you no longer need it; do not leave completed subagents idle. This stops its work and the work of its own children. The subagent keeps its conversation: `list` and `status` show it as `ended`, `wait` on it fails, and a `send` resumes it with its history. The end of your Pi session ends your subagents the same way, and a resumed session gets their waiting answers. Keep an idle subagent only when you expect concrete follow-up work, then stop it afterward.
 
-For humans, not for you: the interactive `/subagent` command lists the subagents of the session. For the chosen one, it prints the `harness status <handle>` command.
+For humans, not for you: the interactive `/subagent` command lists the subagents of the session. It shows the chosen one in the terminal, where the user can write to it, until `/quit`.
 
 ## CLI
 

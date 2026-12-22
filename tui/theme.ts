@@ -12,6 +12,7 @@ import {
 	type TerminalColorScheme,
 	type TerminalColors,
 	TuiAltScreen,
+	type TuiStopOptions,
 } from "@earendil-works/pi-tui";
 import type { Pen } from "./pen.ts";
 
@@ -276,7 +277,7 @@ export interface SystemTui {
 	readonly tui: TuiAltScreen;
 	/** The current palette and the color mode of the terminal. */
 	readonly pen: () => Pen;
-	readonly stop: () => void;
+	readonly stop: (options: TuiStopOptions) => void;
 }
 
 /**
@@ -322,9 +323,9 @@ export function startSystemTui(terminal: Terminal, copySelection?: (text: string
 	return {
 		tui,
 		pen,
-		stop: () => {
+		stop: (options) => {
 			theme.dispose();
-			tui.stop();
+			tui.stop(options);
 		},
 	};
 }

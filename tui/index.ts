@@ -211,8 +211,8 @@ async function runCommand(
  * the bottom. `enter` sends the draft or runs a command (`/expand`, `/abort`, `/quit`). `ctrl+o` folds or unfolds the
  * thinking and the tool calls. `escape` aborts a busy agent. `ctrl+c` clears the draft, or quits. `/vc` opens Visual
  * Copy in place of the composer, which takes every key until it copies or closes. `copyText`, the clipboard of the
- * process by default, takes a copy or a mouse selection. When the screen ends, the transcript stays in the
- * terminal.
+ * process by default, takes a copy or a mouse selection. When the screen ends, the transcript stays in the terminal
+ * of the process. A given `terminal` belongs to another TUI, so its main screen stays as it was.
  */
 export async function show(
 	conversation: Conversation,
@@ -332,8 +332,8 @@ export async function show(
 		await quit.promise;
 	} finally {
 		watching.abort();
-		// The alternate screen writes its document to the main screen when it stops.
+		// Without `preserveScreen`, the alternate screen writes its document to the main screen when it stops.
 		tui.setLayoutRoot(content);
-		stop();
+		stop({ preserveScreen: options.terminal !== undefined });
 	}
 }

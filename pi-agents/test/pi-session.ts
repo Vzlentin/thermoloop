@@ -16,11 +16,13 @@ import {
 	SessionManager,
 	type Theme,
 } from "@earendil-works/pi-coding-agent";
+import { Text, TuiAltScreen } from "@earendil-works/pi-tui";
 import { expect, it, vi } from "vite-plus/test";
 import { connect } from "../../harness/client/client.ts";
 import { setEntry } from "../../harness/protocol/entries.ts";
 import { root, setUp, startHostProcess, tearDown } from "../../harness/test/helpers.ts";
 import type { Turn } from "../../pi-workflows/test/harness-host.ts";
+import { type FakeTerminal, fakeTerminal } from "../../tui/test/fake-terminal.ts";
 import type { FakeAnswer } from "../../workflows/test/conformance.ts";
 import { MODELS, PROVIDER } from "../../workflows/test/protocol.ts";
 import { callText, reply, textOf } from "./fixtures/fake-provider.ts";
@@ -30,6 +32,9 @@ export const PI_AGENTS = fileURLToPath(new URL("..", import.meta.url));
 
 /** The harness entry that serves the fake model to the children of the host. */
 const FAKE_MODEL = fileURLToPath(new URL("../../pi-workflows/test/fixtures/fake-model.ts", import.meta.url));
+
+/** The chat of Pi on the fake terminal. */
+export const CHAT_TEXT = "The chat of Pi";
 
 /** The virtual model of a session, which the host does not know. */
 const VIRTUAL_PROVIDER = "router";
@@ -41,6 +46,8 @@ export const QUIET_MS = 3000;
 /** The fake UI of the session: what the extension showed, and the editor of the user. */
 export type FakeUi = {
 	readonly context: ExtensionUIContext;
+	/** The terminal of Pi, on which Pi's own TUI shows `CHAT_TEXT`. */
+	readonly terminal: FakeTerminal;
 	readonly notifications: string[];
 	/** The titles and options of each select, in order. */
 	readonly selects: { readonly title: string; readonly options: readonly string[] }[];
@@ -52,6 +59,8 @@ export type FakeUi = {
 	type(text: string): void;
 	/** Submits the text of the editor, as the user presses Enter. */
 	submit(): Promise<void>;
+	/** Stops the TUI of Pi. */
+	stop(): void;
 };
 
 /** A harness host process with the fake model, in temporary folders. */
@@ -139,6 +148,8 @@ export function onHost(name: string, run: (host: FakeHost) => Promise<void>, tim
 
 /** How a test opens its Pi session. */
 export type SessionOptions = {
+	/** The mode of Pi: `tui` by default. */
+	readonly mode?: "tui" | "rpc";
 	/** Whether the session runs a virtual model that routes each request to the fake model. */
 	readonly virtual?: boolean;
 	/** The extensions that load after the package. */
@@ -153,6 +164,7 @@ export function onPi(name: string, run: (pi: PiSession) => Promise<void>, option
 		try {
 			await run({ ...host, ...opened });
 		} finally {
+			opened.ui.stop();
 			await opened.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 			opened.session.dispose();
 		}
@@ -229,7 +241,7 @@ async function openSession(cwd: string, options: SessionOptions): Promise<Omit<P
 	});
 	const ui = fakeUi(session);
 
-	await session.bindExtensions({ uiContext: ui.context, mode: "tui" });
+	await session.bindExtensions({ uiContext: ui.context, mode: options.mode ?? "tui" });
 
 	return {
 		session,
@@ -281,8 +293,15 @@ function fakeUi(session: AgentSession): FakeUi {
 	const widgets = new Map<string, WidgetContent>();
 	const inputs = new Set<(data: string) => unknown>();
 	let editor = "";
+	const terminal = fakeTerminal();
+	const tui = new TuiAltScreen(terminal.terminal);
+
+	tui.addChild(new Text(CHAT_TEXT));
+	tui.start();
 
 	const ui: Omit<FakeUi, "context"> = {
+		terminal,
+		stop: () => tui.stop(),
 		notifications: [],
 		selects: [],
 		choose: () => undefined,
@@ -338,7 +357,11 @@ function fakeUi(session: AgentSession): FakeUi {
 		setFooter: noop,
 		setHeader: noop,
 		setTitle: noop,
-		custom: async () => undefined,
+		custom: (factory: Parameters<ExtensionUIContext["custom"]>[0]) =>
+			new Promise((resolve, reject) => {
+				// SAFETY: the extension's component reads no key bindings.
+				Promise.resolve(factory(tui, PLAIN_THEME, {} as never, resolve)).catch(reject);
+			}),
 		pasteToEditor: (text: string) => ui.type(editor + text),
 		setEditorText: (text: string) => {
 			editor = text;
