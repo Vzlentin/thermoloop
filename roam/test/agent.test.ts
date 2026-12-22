@@ -2,9 +2,9 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { uuidv7, withTicks } from "@earendil-works/p4/v1";
-import type { ConversationKey } from "@earendil-works/p4/v1/harness";
-import { AgentConversation } from "@earendil-works/p4/v1/sessions";
+import { uuidv7, withTicks } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import type { ModelAnswer } from "./fake-model/contract.ts";
 import { eventually, onRoam, type RoamHost } from "./roam-host.ts";
 

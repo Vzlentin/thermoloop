@@ -17,8 +17,8 @@ import {
 	union,
 	unknown,
 	WorkspaceId,
-} from "@earendil-works/p4/v1";
-import { ModelChoice, toolSwitches } from "@earendil-works/p4/v1/harness";
+} from "@earendil-works/pi-roam/v1";
+import { ModelChoice, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { RunView, VERBS, type VerbName, type Verbs } from "../workflows/verbs.ts";
 import { messages } from "./messages.ts";
 import { thermoloopPlugin } from "./plugin.ts";

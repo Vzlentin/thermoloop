@@ -10,8 +10,8 @@ import {
 	reportError,
 	until,
 	untilAborted,
-} from "@earendil-works/p4/v1";
-import { CODEMODE_TOOL_NAME, WorkerRuntime } from "@earendil-works/p4/v1/worker";
+} from "@earendil-works/pi-roam/v1";
+import { CODEMODE_TOOL_NAME, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
 import {
 	HarnessPlugins,
 	HeldThings,
@@ -20,7 +20,7 @@ import {
 	SessionSettings,
 	switchedTools,
 	switchesTools,
-} from "@earendil-works/p4/v1/worker/harness";
+} from "@earendil-works/pi-roam/v1/worker/harness";
 import { RunIndex, SessionRuns, VERB_SWITCHES, WorkflowsKind } from "./contract.ts";
 import { type Flows, flowsOf } from "./flows.ts";
 import { thermoloopPlugin } from "./plugin.ts";

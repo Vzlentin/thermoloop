@@ -1,8 +1,8 @@
 // The model of an agent: from the names of config.json to the model provider of the session that offers it.
-import { type Context, until, withTicks } from "@earendil-works/p4/v1";
-import { type ModelChoice, THINKING_LEVELS } from "@earendil-works/p4/v1/harness";
-import { ModelProviderV2, SessionModels } from "@earendil-works/p4/v1/providers";
-import { chord, type ToolExecutionApi } from "@earendil-works/p4/v1/worker";
+import { type Context, until, withTicks } from "@earendil-works/pi-roam/v1";
+import { type ModelChoice, THINKING_LEVELS } from "@earendil-works/pi-roam/v1/harness";
+import { ModelProvider, SessionModels } from "@earendil-works/pi-roam/v1/providers";
+import { chord, type ToolExecutionApi } from "@earendil-works/pi-roam/v1/worker";
 import type { AgentCall } from "../workflows/host.ts";
 import type { Sources } from "./sources.ts";
 
@@ -78,7 +78,7 @@ async function offered(
 /** The model providers of the session, the nearest last. */
 function providersOf({ held }: Sources): Provider[] {
 	return [...(held.value?.things.values() ?? [])].flat().flatMap(({ thing, implements: of, ref }) => {
-		if (of !== ModelProviderV2.name) return [];
+		if (of !== ModelProvider.name) return [];
 
 		// SAFETY: each kind that implements the interface has its `info`.
 		const { info } = ref as unknown as { readonly info: { readonly value: { readonly providerType: string } } };

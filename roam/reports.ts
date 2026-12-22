@@ -1,6 +1,6 @@
 // Tells the server how the runs of the session are, so the index lists them without a worker.
-import { BACKGROUND_CONTEXT, type Context, reportError } from "@earendil-works/p4/v1";
-import type { CommitPublication, Harness } from "@earendil-works/p4/v1/worker";
+import { BACKGROUND_CONTEXT, type Context, reportError } from "@earendil-works/pi-roam/v1";
+import type { CommitPublication, Harness } from "@earendil-works/pi-roam/v1/worker";
 import type { RunView } from "../workflows/verbs.ts";
 import type { SessionVerbs } from "./flows.ts";
 

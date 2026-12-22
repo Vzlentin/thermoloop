@@ -1,5 +1,5 @@
 {
-	"extends": "@earendil-works/p4/tsconfig.plugin.json",
+	"extends": "@earendil-works/pi-roam/tsconfig.plugin.json",
 	"compilerOptions": {
 		"exactOptionalPropertyTypes": true
 	},

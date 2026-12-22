@@ -3,8 +3,8 @@
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { pluginFile } from "@earendil-works/chord/plugins";
-import type { Context } from "@earendil-works/p4/v1";
-import * as Durable from "@earendil-works/p4/v1/worker";
+import type { Context } from "@earendil-works/pi-roam/v1";
+import * as Durable from "@earendil-works/pi-roam/v1/worker";
 import type { Host, Question } from "../workflows/host.ts";
 import { workflows } from "../workflows/index.ts";
 import type { VerbName } from "../workflows/verbs.ts";

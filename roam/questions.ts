@@ -1,8 +1,8 @@
 // The questions of the runs as requests of Pi Roam. A task of its own raises the request and takes the answer to the
 // run through the verb `answer`, so an answer also arrives after a restart. Only that task knows the request. An archive
 // of the session closes the request while the question stays open, and then the task raises another one.
-import { type Context, type RequestId, SessionRequests, SessionRequestWrites, until } from "@earendil-works/p4/v1";
-import { conversationId } from "@earendil-works/p4/v1/harness";
+import { type Context, type RequestId, SessionRequests, SessionRequestWrites, until } from "@earendil-works/pi-roam/v1";
+import { conversationId } from "@earendil-works/pi-roam/v1/harness";
 import {
 	chord,
 	defineDoc,
@@ -14,7 +14,7 @@ import {
 	type TaskRuntime,
 	type ToolExecutionApi,
 	withRequestInvocation,
-} from "@earendil-works/p4/v1/worker";
+} from "@earendil-works/pi-roam/v1/worker";
 import type { Question } from "../workflows/host.ts";
 import { RunQuestion } from "./contract.ts";
 import type { SharedFlows } from "./flows.ts";

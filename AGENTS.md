@@ -5,4 +5,4 @@
 - `kit/scripts/` run in the script sandbox: no modules, files, network, clock or randomness. People have scripts of their own on the same functions, so keep the names and the behaviour of those functions.
 - Pin dependencies to an exact version. The `@earendil-works` packages all have the same one, whose pi-durable has the code of the installed Pi Roam. Compare the `dist` folders: the version that Pi Roam's copy states can be older than its code.
 - Follow the transaction rules of pi-durable in a `commit`: read tables and send signals before the first table write, and never open a second transaction inside.
-- `npm run check` and `npm test` must pass before a commit. For a change in `roam/`, `workflows/` or `kit/`, also `npm run check:roam` and `npm run test:roam`, which need an installed Pi Roam and only work in the checkout at `~/Dev/thermoloop` or with its links.
+- `npm run check` and `npm test` must pass before a commit. For a change in `roam/`, `workflows/` or `kit/`, also `npm run check:roam` and `npm run test:roam`.

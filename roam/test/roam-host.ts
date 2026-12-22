@@ -13,9 +13,9 @@ import {
 	type FolderPath,
 	type SessionId,
 	type WorkspaceId,
-} from "@earendil-works/p4/v1";
-import type { ModelChoice } from "@earendil-works/p4/v1/harness";
-import { ServerRuntime, Things } from "@earendil-works/p4/v1/server";
+} from "@earendil-works/pi-roam/v1";
+import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import {
 	ids,
 	owner as ownerOf,
@@ -24,15 +24,25 @@ import {
 	type TestServer,
 	testModelProvider,
 	testServer,
-} from "@earendil-works/p4/v1/testing";
+} from "@earendil-works/pi-roam/v1/testing";
 import type { FakeTurn, HostUnderTest } from "../../workflows/test/conformance.ts";
 import type { RunView, StartRequest } from "../../workflows/verbs.ts";
 import { Runs } from "../contract.ts";
 import type { RootCtx } from "../principal.ts";
 import { ADDRESS, type ModelAnswer, type ModelRequest, Probe } from "./fake-model/contract.ts";
 
-/** The repository, whose package.json lists the plugin. */
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+
+/** What an install of the plugin has: the package.json that lists it, its folders, and the packages that they import. */
+const INSTALLED = [
+	"package.json",
+	"roam",
+	"workflows",
+	"kit",
+	"node_modules/@earendil-works/pi-schema",
+	"node_modules/psychoscript",
+	"node_modules/acorn",
+];
 
 const FAKE_MODEL = fileURLToPath(new URL("fake-model", import.meta.url));
 
@@ -57,11 +67,14 @@ export async function openRoamHost(): Promise<RoamHost> {
 	const folder = await realpath(await mkdtemp(join(tmpdir(), "thermoloop-roam-")));
 	const configDir = join(folder, "home", ".config", "workflows");
 	const cwd = join(folder, "work");
+	const repo = join(folder, "thermoloop");
 	const environment = { HOME: process.env.HOME };
 	let answer: (turn: FakeTurn) => ModelAnswer | Promise<ModelAnswer> = () => ({ fail: "the test expects no turn" });
 
 	await mkdir(configDir, { recursive: true });
 	await mkdir(cwd);
+	// A plugin cannot import the contracts of the running Pi Roam when that is in the node_modules of the plugin.
+	for (const path of INSTALLED) await cp(join(ROOT, path), join(repo, path), { recursive: true });
 	// Pi Roam refuses a plugin inside another one.
 	await cp(FAKE_MODEL, join(folder, "fake-model"), { recursive: true });
 
@@ -87,7 +100,7 @@ export async function openRoamHost(): Promise<RoamHost> {
 		await rm(folder, { recursive: true, force: true });
 	};
 
-	const server = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER, join(folder, "fake-model")] }, context).catch(
+	const server = await testServer({ plugins: [repo, TEST_MODEL_PROVIDER, join(folder, "fake-model")] }, context).catch(
 		async (error: unknown) => {
 			await closeModel();
 			throw error;

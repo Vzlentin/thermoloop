@@ -4,8 +4,8 @@
 // The first turn is a call of the spawn tool. Pi Roam does not repeat that call after a restart, but the subagent goes
 // on, so a call that was cut off waits for the subagent itself. A later turn is an input to the conversation of the
 // subagent and not a call of the send tool, because an input that settles wakes this call also after a restart.
-import { BACKGROUND_CONTEXT, type Context, type JsonValue, until, withCancel } from "@earendil-works/p4/v1";
-import { type ConversationKey, conversationId, conversationKey, inputDraft } from "@earendil-works/p4/v1/harness";
+import { BACKGROUND_CONTEXT, type Context, type JsonValue, until, withCancel } from "@earendil-works/pi-roam/v1";
+import { type ConversationKey, conversationId, conversationKey, inputDraft } from "@earendil-works/pi-roam/v1/harness";
 import {
 	AssistantEntry,
 	type EntryId,
@@ -17,8 +17,8 @@ import {
 	type ToolPark,
 	type ToolRegistration,
 	type Tx,
-} from "@earendil-works/p4/v1/worker";
-import type { KnownSettings } from "@earendil-works/p4/v1/worker/harness";
+} from "@earendil-works/pi-roam/v1/worker";
+import type { KnownSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import { AgentAnswer, AgentCall } from "../workflows/host.ts";
 import { askForJson, type JsonObject, readJson, replySchema, replyValue } from "./answers.ts";
 import { modelOf } from "./models.ts";

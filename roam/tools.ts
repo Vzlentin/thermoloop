@@ -1,8 +1,8 @@
 // The five verbs as tools of the agents, behind code mode.
-import { agentTool, type Context, type JsonValue } from "@earendil-works/p4/v1";
-import { conversationKey, type ModelChoice } from "@earendil-works/p4/v1/harness";
-import { chord, type ToolExecutionApi } from "@earendil-works/p4/v1/worker";
-import { answered, type CodeModeTool } from "@earendil-works/p4/v1/worker/harness";
+import { agentTool, type Context, type JsonValue } from "@earendil-works/pi-roam/v1";
+import { conversationKey, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { chord, type ToolExecutionApi } from "@earendil-works/pi-roam/v1/worker";
+import { answered, type CodeModeTool } from "@earendil-works/pi-roam/v1/worker/harness";
 import type { VerbName } from "../workflows/verbs.ts";
 import { Runs, schemasOf, type VerbInput, type VerbOutput, WorkflowsKind } from "./contract.ts";
 import type { RootCtx } from "./principal.ts";

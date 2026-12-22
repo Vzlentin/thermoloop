@@ -10,12 +10,12 @@ import {
 	invalid,
 	type Reference,
 	type Source,
-} from "@earendil-works/p4/v1";
-import { ThisDevice } from "@earendil-works/p4/v1/environments";
-import { switchesValue } from "@earendil-works/p4/v1/harness";
-import { admitOwner, OneThing, ServerRuntime, serveRequestTypes } from "@earendil-works/p4/v1/server";
-import { serveToolSwitches } from "@earendil-works/p4/v1/server/harness";
-import { SessionRemoved } from "@earendil-works/p4/v1/server/sessions";
+} from "@earendil-works/pi-roam/v1";
+import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
+import { admitOwner, OneThing, ServerRuntime, serveRequestTypes } from "@earendil-works/pi-roam/v1/server";
+import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
+import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { RunIndex, RunQuestion, Runs, SessionRuns, schemasOf, VERB_SWITCHES, WorkflowsKind } from "./contract.ts";
 import { RunHomes, serveRunHomes } from "./homes.ts";
 import { thermoloopPlugin } from "./plugin.ts";

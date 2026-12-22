@@ -12,11 +12,11 @@ import {
 	Workspace,
 	WorkspaceId,
 	withTicks,
-} from "@earendil-works/p4/v1";
-import { ThisDevice } from "@earendil-works/p4/v1/environments";
-import { ModelChoice } from "@earendil-works/p4/v1/harness";
-import { makeWorkspace, OneThing, ServerRuntime, Things } from "@earendil-works/p4/v1/server";
-import { SessionWorkspace } from "@earendil-works/p4/v1/sessions";
+} from "@earendil-works/pi-roam/v1";
+import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { makeWorkspace, OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { RunView, StartRequest } from "../workflows/verbs.ts";
 import { SessionRuns, StartInput, schemasOf } from "./contract.ts";
 import { thermoloopPlugin } from "./plugin.ts";

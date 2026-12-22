@@ -17,7 +17,7 @@ const FOLDERS = Object.keys(ARROWS);
 function arrows([folder, allowed]: [string, readonly string[]]): OxlintOverride {
 	const refused = FOLDERS.filter((other) => other !== folder && !allowed.includes(other));
 	const shared = folder === "workflows" || folder === "kit";
-	const hosts = folder === "roam" ? [] : ["@earendil-works/p4", "@earendil-works/p4/**"];
+	const hosts = folder === "roam" ? [] : ["@earendil-works/pi-roam", "@earendil-works/pi-roam/**"];
 
 	return {
 		files: [`${folder}/**/*.ts`],

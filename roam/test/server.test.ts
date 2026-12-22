@@ -16,12 +16,12 @@ import {
 	Workspace,
 	type WorkspaceId,
 	withTicks,
-} from "@earendil-works/p4/v1";
-import { Project } from "@earendil-works/p4/v1/coding";
-import { CodemodeKind } from "@earendil-works/p4/v1/harness";
-import { makeThing, makeWorkspace, Things } from "@earendil-works/p4/v1/server";
-import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/p4/v1/sessions";
-import { CodingToolsKind } from "@earendil-works/p4/v1/tools";
+} from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
+import { CodemodeKind } from "@earendil-works/pi-roam/v1/harness";
+import { makeThing, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
+import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { CodingToolsKind } from "@earendil-works/pi-roam/v1/tools";
 import { Runs, SessionRuns } from "../contract.ts";
 import type { RootCtx } from "../principal.ts";
 import { RunStore } from "../store.ts";

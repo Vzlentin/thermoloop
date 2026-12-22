@@ -1,7 +1,7 @@
 // The plugin on the page: the switches of the agent tools in Settings, and the form of a question.
-import { defineFacet, Translations } from "@earendil-works/p4/v1";
-import { CheckRow, requestForm, StepsIcon } from "@earendil-works/p4/v1/web";
-import { switchesPage } from "@earendil-works/p4/v1/web/harness";
+import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
+import { CheckRow, requestForm, StepsIcon } from "@earendil-works/pi-roam/v1/web";
+import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { RunQuestion, VERB_SWITCHES, WorkflowsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { QuestionForm } from "./question-form.tsx";

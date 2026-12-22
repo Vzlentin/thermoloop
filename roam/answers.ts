@@ -1,5 +1,5 @@
 // How an agent gives an answer that matches a schema: through its reply tool, or as JSON in its text.
-import type { JsonValue } from "@earendil-works/p4/v1";
+import type { JsonValue } from "@earendil-works/pi-roam/v1";
 import { compile } from "@earendil-works/pi-schema";
 
 export type JsonObject = { [key: string]: JsonValue };

@@ -1,8 +1,8 @@
 // Takes the place of the code that answers the requests to Pi Roam's test model provider.
-import { allow, constant, defineFacet, deny, type Provider, until } from "@earendil-works/p4/v1";
-import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/p4/v1/worker";
-import { SessionHarness } from "@earendil-works/p4/v1/worker/harness";
-import { ModelProviderCode } from "@earendil-works/p4/v1/worker/providers";
+import { allow, constant, defineFacet, deny, type Provider, until } from "@earendil-works/pi-roam/v1";
+import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
+import { SessionHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import { ModelProviderCode } from "@earendil-works/pi-roam/v1/worker/providers";
 import { ADDRESS, type ModelAnswer, type ModelRequest, Probe } from "./contract.ts";
 
 const KIND = "pi.test-model-provider.faux";

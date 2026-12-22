@@ -19,7 +19,7 @@ import {
 	union,
 	unknown,
 	WorkspaceId,
-} from "@earendil-works/p4/v1";
+} from "@earendil-works/pi-roam/v1";
 import { RunView } from "../workflows/verbs.ts";
 import { schemasOf } from "./contract.ts";
 import { thermoloopPlugin } from "./plugin.ts";

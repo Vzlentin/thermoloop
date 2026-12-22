@@ -1,4 +1,4 @@
-import { bool, method, obj, plugin, Session, SessionId } from "@earendil-works/p4/v1";
+import { bool, method, obj, plugin, Session, SessionId } from "@earendil-works/pi-roam/v1";
 
 export const fakePlugin = plugin("fake.model");
 

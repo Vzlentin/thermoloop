@@ -1,7 +1,7 @@
 // The form of a question: on the card in the session, and in the Inbox.
 import { Button, Field, Form, Stack, Text, TextArea } from "@earendil-works/elanor-react";
-import type { Static } from "@earendil-works/p4/v1";
-import { ErrorLine, type RequestFormProps, useMessages } from "@earendil-works/p4/v1/web";
+import type { Static } from "@earendil-works/pi-roam/v1";
+import { ErrorLine, type RequestFormProps, useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { RunQuestion } from "./contract.ts";
 import { messages } from "./messages.ts";
 

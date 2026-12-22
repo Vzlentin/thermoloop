@@ -8,7 +8,7 @@
 		"check": "vp check --deny-warnings && tsc -p tsconfig.json",
 		"check:roam": "tsc -p roam/tsconfig.json && pi-roam plugin check .",
 		"test": "vp test",
-		"test:roam": "node --disable-warning=ExperimentalWarning --import @earendil-works/p4/v1/testing/register --test --test-timeout=120000 --test-concurrency=1 \"roam/test/*.test.ts\""
+		"test:roam": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 --test-concurrency=1 \"roam/test/*.test.ts\""
 	},
 	"dependencies": {
 		"@earendil-works/chord": "1.11.0",
@@ -24,16 +24,16 @@
 		"typebox": "1.3.27"
 	},
 	"devDependencies": {
-		"@earendil-works/elanor-react": "file:../../.local/share/pi/install/current/node_modules/@earendil-works/elanor-react",
-		"@earendil-works/p4": "file:../../.local/share/pi/install/current/node_modules/@earendil-works/p4",
+		"@earendil-works/elanor-react": "0.3.0",
+		"@earendil-works/pi-roam": "1.11.0",
 		"@types/node": "26.6.4",
 		"@types/proper-lockfile": "4.1.4",
-		"@types/react": "file:../../.local/share/pi/install/current/node_modules/@types/react",
+		"@types/react": "19.2.14",
 		"typescript": "7.0.2",
 		"vite-plus": "1.8.0"
 	},
 	"peerDependencies": {
-		"@earendil-works/p4": "^1.10.0"
+		"@earendil-works/pi-roam": "^1.11.0"
 	},
 	"engines": {
 		"node": ">=24"
