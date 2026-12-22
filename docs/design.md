@@ -161,7 +161,7 @@ One file name, two places. The project wins over the global one, key by key.
 ```
 
 - Both hosts read the same files. Pi Roam reads the global file of the machine that it runs on.
-- `roles` takes the place of `agents.json`, with the same content. When an old `agents.json` is there, a run stops and says to move it.
+- `roles` takes the place of `agents.json`, with the same content. With an old `agents.json` and no `config.json`, a run stops and says to copy it. Beside a `config.json` it counts for nothing, so the OG workflows can run on the same machine.
 - A start can give `roles` of its own, as `--agents` of the command does. They win over `config.json` field by field, and their `"*"` wins over a name of the config.
 - The agents of a run use, in this order, the roles of the start, the roles of `config.json`, the model and thinking level of the chat that started the run, then the default of the host. The run keeps them, also after a restart, and its child runs use them too.
 - A project's own scripts and prompts stay beside it, in `.workflows/scripts` and `.workflows/prompts`.
@@ -226,7 +226,7 @@ Pi without Pi Roam has no board. There, a run takes a text or a file.
 
 ## 11. For existing users
 
-- They run `pi update --extensions`. Same packages, same commands, same scripts. One edit by hand: the content of `agents.json` moves into `config.json`.
+- They run `pi update --extensions`. Same packages, same commands, same scripts. One edit by hand: the content of `agents.json` goes into `config.json`.
 - They need Node 24 or later (agreed, 22 Dec).
 - Runs in progress finish on the old version first.
 

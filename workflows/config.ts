@@ -38,9 +38,12 @@ async function readLayer(folder: string): Promise<Config> {
 	const file = join(folder, "config.json");
 	const old = join(folder, "agents.json");
 
-	if (existsSync(old)) throw new Error(`${old}: move its content to "roles" in ${file}, then delete it`);
+	if (!existsSync(file)) {
+		if (existsSync(old)) throw new Error(`${old}: copy its content to "roles" in ${file}`);
 
-	if (!existsSync(file)) return {};
+		return {};
+	}
+
 	let value: unknown;
 
 	try {

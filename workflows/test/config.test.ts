@@ -46,13 +46,13 @@ describe("readConfig", () => {
 		await expect(readConfig(global, project)).rejects.toThrow(join(project, "config.json"));
 	});
 
-	it("refuses an agents.json beside either file, also without a config.json", async () => {
+	it("refuses an agents.json in either folder that has no config.json", async () => {
 		await write(join(project, "agents.json"), "{}");
 		await expect(readConfig(global, project)).rejects.toThrow(
-			`${join(project, "agents.json")}: move its content to "roles" in ${join(project, "config.json")}`,
+			`${join(project, "agents.json")}: copy its content to "roles" in ${join(project, "config.json")}`,
 		);
-		await rm(join(project, "agents.json"));
-		await save(global, {});
+		await save(project, {});
+		await expect(readConfig(global, project)).resolves.toEqual({ roles: {}, land: {} });
 		await write(join(global, "agents.json"), "{}");
 		await expect(readConfig(global, project)).rejects.toThrow(join(global, "agents.json"));
 	});
