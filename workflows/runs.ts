@@ -1,7 +1,7 @@
 // The verbs over the record of the runs.
 import { stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import { type Context, withCancel } from "@earendil-works/chord/context";
+import type { Context } from "@earendil-works/chord/context";
 import type { Harness, TaskId, Tx } from "@earendil-works/pi-durable";
 import { loadBundle } from "./bundle.ts";
 import { TOOLS } from "./call.ts";
@@ -155,7 +155,7 @@ async function waitWhileRunning(
 	ms: number,
 	parent: Context,
 ): Promise<void> {
-	const { context, cancel } = withCancel(parent);
+	const { context, cancel } = cancellable(parent);
 	const changed = Promise.withResolvers<void>();
 
 	const look = (run: Readonly<RunRecord>) => {
@@ -185,4 +185,20 @@ async function waitWhileRunning(
 		observation.detach();
 		cancel();
 	}
+}
+
+/** Chord's `withCancel`, by hand: shared code imports only types from Chord, because a host brings its own copy. */
+function cancellable(parent: Context): { readonly context: Context; readonly cancel: () => void } {
+	const stop = new AbortController();
+	const signals = parent.abortSignal === undefined ? [stop.signal] : [parent.abortSignal, stop.signal];
+
+	return {
+		context: {
+			abortSignal: AbortSignal.any(signals),
+			telemetry: parent.telemetry,
+			value: (key) => parent.value(key),
+			toString: () => String(parent),
+		},
+		cancel: () => stop.abort(),
+	};
 }

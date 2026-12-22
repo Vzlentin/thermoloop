@@ -16,6 +16,7 @@ const FOLDERS = Object.keys(ARROWS);
 
 function arrows([folder, allowed]: [string, readonly string[]]): OxlintOverride {
 	const refused = FOLDERS.filter((other) => other !== folder && !allowed.includes(other));
+	const shared = folder === "workflows" || folder === "kit";
 	const hosts = folder === "roam" ? [] : ["@earendil-works/p4", "@earendil-works/p4/**"];
 
 	return {
@@ -26,6 +27,15 @@ function arrows([folder, allowed]: [string, readonly string[]]): OxlintOverride 
 				"error",
 				{
 					patterns: [
+						...(shared
+							? [
+									{
+										regex: "^@earendil-works/(chord|pi-durable)(/|$)",
+										allowTypeImports: true,
+										message: "Import only types: a host brings its own copy of these modules.",
+									},
+								]
+							: []),
 						{
 							group: [...refused.map((other) => `**/../${other}/**`), ...hosts],
 							message: `${folder} may import only: ${allowed.join(", ") || "its own files"} (docs/design.md, section 1).`,
