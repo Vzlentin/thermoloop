@@ -1,0 +1,766 @@
+/**
+ * The children library: creates and drives child conversations on whatever pi-durable store its caller hands it.
+ */
+import { type Context, withCancel } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
+import type { Models } from "@earendil-works/pi-ai/models";
+import * as durable from "@earendil-works/pi-durable";
+import type {
+	Conversation,
+	ConversationId,
+	DocumentReader,
+	EntryId,
+	InputSubmissionDraft,
+	JsonObject,
+	RegistrySnapshot,
+	Submission,
+	SubmissionId,
+	TaskId,
+	ToolRegistration,
+	Tx,
+} from "@earendil-works/pi-durable";
+import { boundedReplay } from "./checkpoint.ts";
+import { type Defaults, resolveModel } from "./model.ts";
+import { answerExtension, answerValue, complete, setAsk } from "./respond.ts";
+
+/**
+ * The deepest depth of a depth budget whose first spec gives no `limit`, such as one of a library caller: a child of a
+ * child of a root.
+ */
+const DEFAULT_DEPTH_LIMIT = 2;
+
+/**
+ * The tools that open children: `subagent` of `tool.ts`, and the `workflow` tool of workflows. A child at the limit
+ * of its depth budget is a leaf and gets neither.
+ */
+const DELEGATION_TOOLS = ["subagent", "workflow"];
+
+/**
+ * The store children live in: a Harness, or a running task's runtime with the Harness's `submission`. `commit`
+ * callbacks return nothing, as a task's do, and read back through `tx` or `snapshot`.
+ */
+export type Store = {
+	commit(change: (tx: Tx) => Promise<undefined>, context: Context): Promise<void>;
+	readonly snapshot: DocumentReader["snapshot"];
+	conversation(id: ConversationId, context: Context): Promise<Conversation | undefined>;
+	submission(id: SubmissionId, context: Context): Promise<Submission | undefined>;
+};
+
+/** Where children live: the store, the models they run on, and the tools that `Spec.tools` names. */
+export type Place = {
+	readonly store: Store;
+	readonly models: Models;
+	/** The tools that `Spec.tools` names resolve among, by name; the last of a name wins. */
+	readonly registry: RegistrySnapshot;
+	/** What a child runs with when neither its spec nor the agent of its owner names a model: Pi's defaults. */
+	readonly defaults: () => Promise<Defaults>;
+};
+
+/**
+ * Who owns a child, which decides what aborts reach it: a running task in `conversation`, whose abort aborts the child,
+ * or an anchor task of its own in `root`, the store's root conversation, so the child outlives every request. The
+ * owner's conversation gives the spec what it leaves out. A task owner with a `group` finds the children of every task
+ * of that group, such as the tasks of one workflow run across resumes; an abort still reaches only the children that
+ * its own task opened.
+ */
+export type Owner =
+	| { readonly kind: "task"; readonly taskId: TaskId; readonly conversation: ConversationId; readonly group?: string }
+	| { readonly kind: "detached"; readonly root: Conversation };
+
+/**
+ * What a child runs with. JSON only, so a socket can carry it. A field left out comes from the owner's agent, or from
+ * `Place.defaults` when that agent has no model.
+ */
+export type Spec = (
+	| {
+			/** The root of the tree, for a child of a caller outside this store: a Pi session, a caller name. */
+			readonly root: string;
+			readonly parent?: never;
+	  }
+	| {
+			/**
+			 * The tree parent, a conversation in this store. The end, `ChildDoc.children` and `Lineage.parent` follow
+			 * it. It also gives the depth budget.
+			 */
+			readonly parent: string;
+			readonly root?: never;
+	  }
+) & {
+	readonly provider?: string;
+	readonly model?: string;
+	readonly thinking?: string;
+	/** The level used without `thinking`, clamped to the nearest level that the model has, not refused. */
+	readonly fallbackThinking?: string;
+	readonly cwd?: string;
+	/** The only tools the child gets, by name. */
+	readonly tools?: readonly string[];
+	readonly instructions?: string;
+	/**
+	 * The deepest depth of a new depth budget: for a child of a root, or of a conversation that the library did not
+	 * open. A child of a child keeps the limit of its parent. Default `DEFAULT_DEPTH_LIMIT`. A child at the limit is a
+	 * leaf: it gets no `subagent` and no `workflow` tool, also when `tools` names them.
+	 */
+	readonly limit?: number;
+};
+
+/** Where a child sits in its tree and in its depth budget. */
+type Lineage = {
+	readonly key: string;
+	readonly root: string;
+	/** The tree parent. */
+	readonly parent?: string;
+	/** 1 for a child of a root. */
+	readonly depth: number;
+	/** The deepest depth of the depth budget. */
+	readonly limit: number;
+};
+
+/**
+ * What a turn returns: its text, or a named failure. `cut` stopped before its end, such as at its length limit, and
+ * keeps its text, its stop reason, and its provider error message when it has one. `no-respond` is a schema ask with
+ * no accepted `respond` call. `unanswered` settled with no answer, after a provider error, an abort or an end; `cause`
+ * is the settlement's reason, or `queued` when the child stopped with the request still queued after a failed turn.
+ */
+export type Answer = (Ok & { readonly value?: JsonValue }) | Failure;
+
+/** A turn that reached its end. */
+type Ok = { readonly status: "ok"; readonly text: string; readonly entry: EntryId };
+
+/** A turn without an answer that counts. */
+export type Failure =
+	| Cut
+	| { readonly status: "failed"; readonly reason: "no-respond"; readonly text: string; readonly entry: EntryId }
+	| {
+			readonly status: "failed";
+			readonly reason: "unanswered";
+			readonly cause: string;
+			readonly detail?: JsonValue | undefined;
+	  };
+
+/** A turn that stopped before its end. */
+type Cut = {
+	readonly status: "failed";
+	readonly reason: "cut";
+	readonly text: string;
+	readonly entry: EntryId;
+	readonly stopReason: string;
+	readonly errorMessage?: string | undefined;
+};
+
+/** The state of a conversation's turns. */
+type TurnState = "busy" | "idle" | "error";
+
+/** The state of a child: the state of its turns, or `ended` from its end until its next input. */
+export type State = TurnState | "ended";
+
+/** Input to a child, at most once per request ID. */
+export type Input = InputSubmissionDraft & { readonly requestId: string };
+
+/** One child, driven by its operations. Failures are returned, not thrown, so each caller keeps its own policy. */
+export type Child = {
+	readonly id: ConversationId;
+	readonly lineage: Lineage;
+	/** The child's conversation, for what the library does not cover: its agent, a watch, an abort of its turn. */
+	readonly conversation: Conversation;
+	/**
+	 * Admits `input` and returns. A request ID admitted before is not admitted again. A new request ID resumes an ended
+	 * child, and only that child: its ended children stay ended. One commit resumes the child, admits the input, makes
+	 * the request the last request, unless a newer submission already is, and runs `admitted`, so no end and no crash
+	 * comes between them. A send while a schema ask runs turns `respond` off, so that ask gives `no-respond` unless
+	 * `respond` already saved its answer.
+	 */
+	send(input: Input, context: Context, options?: { readonly admitted?: (tx: Tx) => Promise<void> }): Promise<void>;
+	/**
+	 * Admits `input` as `send` does, in the caller's commit `tx`, and makes it the last request in that commit. Call it
+	 * before the first table write of `tx`, as `Conversation.admit` needs. The commit resumes an ended child and admits
+	 * the input together, so no end comes between them.
+	 */
+	sendIn(tx: Tx, input: Input): Promise<void>;
+	/**
+	 * Admits `input` as `sendIn` does, for a caller that waits for no answer, such as a delivery to a conversation
+	 * that a task owns: it prepares no answer and does not change the last request. A new request ID resumes an ended
+	 * child in the commit that admits the input.
+	 */
+	inputIn(tx: Tx, input: Input): Promise<void>;
+	/**
+	 * Sends `input` as one turn and gives its answer. A request ID answered before gives its saved answer with no new
+	 * turn. A request ID that was not answered, or whose answer does not count, is sent again as `<requestId>#2`, `#3`
+	 * and so on. With `schema`, the child must answer through its `respond` tool with a value that matches the schema,
+	 * which becomes `value`; else the answer is `no-respond`. A child opened with `Spec.tools` has no `respond`, so its
+	 * schema asks give `no-respond`. A new request ID resumes an ended child as `send` does, and cancelling `context`
+	 * stops only the wait.
+	 */
+	ask(
+		input: Input,
+		context: Context,
+		options: { readonly schema: JsonObject },
+	): Promise<(Ok & { readonly value: JsonValue }) | Failure>;
+	ask(input: Input, context: Context, options?: { readonly schema?: undefined }): Promise<Ok | Failure>;
+	ask(input: Input, context: Context, options?: { readonly schema?: JsonObject }): Promise<Answer>;
+	/**
+	 * Waits until `request` (default: the last one) settles, then gives its answer. Cancelling the wait through
+	 * `context` stops only the wait; the child runs until `close()` ends it.
+	 */
+	settled(context: Context, request?: string): Promise<Answer>;
+	/** The newest request ID admitted, which `settled` waits for by default, or null before the first one. */
+	lastRequest(context: Context): Promise<string | null>;
+	/** The last request as the commit `tx` sees it. It reads documents only. */
+	lastRequestIn(tx: Tx): Promise<string | null>;
+	state(context: Context): Promise<State>;
+	/**
+	 * Ends the child and its subtree: marks them ended in one commit, then withdraws their queued input and aborts
+	 * them, background work included. A child stays ended until its next input. A repeat finishes the aborts of an end
+	 * that stopped. Gives the conversations it ended, parents first.
+	 */
+	close(context: Context): Promise<ConversationId[]>;
+};
+
+type OwnerState = { kind: "task"; taskId: number; group?: string } | { kind: "detached" };
+
+/** The kind of the document of each conversation that the library opened, with its lineage, owner and state. */
+export const CHILD_DOC_KIND = "pi-subagent.child";
+
+type ChildDocState = {
+	key: string;
+	root: string;
+	parent: string | null;
+	depth: number;
+	limit: number;
+	owner: OwnerState;
+	/** The children of this child, in creation order. */
+	children: ConversationId[];
+	/** The newest request ID admitted, which `settled` defaults to. */
+	lastRequest: string | null;
+	/** Ended until the next input. */
+	closed: boolean;
+};
+
+const ChildDoc = durable.defineDoc<ChildDocState>({
+	kind: CHILD_DOC_KIND,
+	version: 1,
+	scope: "conversation",
+	history: "latest",
+	fork: "initial",
+	checkpointWhen: boundedReplay,
+	initial: () => ({
+		key: "",
+		root: "",
+		parent: null,
+		depth: 0,
+		limit: 0,
+		owner: { kind: "detached" },
+		children: [],
+		lastRequest: null,
+		closed: false,
+	}),
+});
+
+/** The conversation of each key; null before it exists. */
+const Keys = durable.defineDocFamily<{ conversation: ConversationId | null }, null>({
+	kind: "pi-subagent.key",
+	version: 1,
+	scope: "session",
+	checkpointWhen: boundedReplay,
+	family: true,
+	initial: () => ({ conversation: null }),
+});
+
+/**
+ * Owns a detached child's conversation. It is a background task of the root conversation that finishes at once, so
+ * the child outlives any one request and only an abort with `background: true` reaches it.
+ */
+const Anchor = durable.defineTask<null, { phase: "done" }, null>({
+	name: "subagent.anchor",
+	version: 1,
+	initial: () => ({ phase: "done" }),
+	phases: {
+		done: (_anchor, runtime, taskContext) =>
+			runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: null } }), taskContext),
+	},
+	abort: (_anchor, runtime, taskContext) =>
+		runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), taskContext),
+});
+
+const ownerState = (owner: Owner): OwnerState =>
+	owner.kind === "detached"
+		? { kind: "detached" }
+		: owner.group === undefined
+			? { kind: "task", taskId: owner.taskId }
+			: { kind: "task", taskId: owner.taskId, group: owner.group };
+
+const sameOwner = (a: Readonly<OwnerState>, b: OwnerState) => {
+	if (a.kind === "detached" || b.kind === "detached") return a.kind === b.kind;
+
+	return a.group !== undefined || b.group !== undefined ? a.group === b.group : a.taskId === b.taskId;
+};
+
+const lineageOf = (doc: Readonly<ChildDocState>): Lineage => {
+	const found: Lineage = { key: doc.key, root: doc.root, depth: doc.depth, limit: doc.limit };
+
+	return doc.parent === null ? found : { ...found, parent: doc.parent };
+};
+
+/** Where the conversation `id` sits in its tree; nothing for a conversation that the library did not open. */
+async function lineage(store: Pick<Store, "snapshot">, id: string, context: Context): Promise<Lineage | undefined> {
+	const conversation = conversationIdOf(id);
+	const doc = conversation === undefined ? undefined : await store.snapshot(ChildDoc, conversation, context);
+
+	return doc === undefined ? undefined : lineageOf(doc);
+}
+
+/** Commits `change` and gives back its value, because `Store.commit` returns nothing on a task's runtime. */
+async function commitFor<T>(place: Place, change: (tx: Tx) => Promise<T>, context: Context): Promise<T> {
+	let result: { readonly value: T } | undefined;
+	await place.store.commit(async (tx) => {
+		result = { value: await change(tx) };
+
+		return undefined;
+	}, context);
+
+	if (result === undefined) throw new Error("The commit did not run its change");
+
+	return result.value;
+}
+
+/** The answer of the settled input `request` of `id`. */
+async function answerIn(tx: Tx, id: ConversationId, request: string): Promise<Ok | Failure> {
+	const settled = await tx.submissionByRequest(id, request);
+
+	if (settled?.status === "unanswered") {
+		return { status: "failed", reason: "unanswered", cause: settled.reason, detail: settled.detail };
+	}
+
+	if (settled?.status !== "done") return { status: "failed", reason: "unanswered", cause: "queued" };
+	const entry = settled.answer;
+
+	if (entry === undefined) return { status: "failed", reason: "unanswered", cause: "missing answer" };
+	const message = (await tx.entry(durable.AssistantEntry, entry))?.model?.[0];
+
+	if (message?.role !== "assistant") return { status: "failed", reason: "unanswered", cause: "missing answer" };
+
+	const text = message.content
+		.flatMap((part) => (part.type === "text" ? [part.text] : []))
+		.join("\n")
+		.trim();
+
+	if (!complete(message.stopReason)) {
+		const cut: Cut = {
+			status: "failed",
+			reason: "cut",
+			text,
+			entry,
+			stopReason: message.stopReason,
+		};
+
+		return message.errorMessage === undefined ? cut : { ...cut, errorMessage: message.errorMessage };
+	}
+
+	return { status: "ok", text, entry };
+}
+
+/** The state of the turns of `id`. */
+async function turnState(place: Place, id: ConversationId, context: Context): Promise<TurnState> {
+	const live = await place.store.snapshot(durable.LiveDoc, id, context);
+
+	if (live?.run !== undefined) return "busy";
+
+	// One commit for both reads: the store reads a submission by request ID only in a commit.
+	const settled = await commitFor(
+		place,
+		async (tx) => {
+			const requestId = (await tx.doc(ChildDoc, id)).lastRequest;
+
+			return requestId == null ? undefined : tx.submissionByRequest(id, requestId);
+		},
+		context,
+	);
+
+	// A request that is admitted and not answered yet makes the child busy before its run starts.
+	if (settled?.status === "queued" || settled?.status === "placed") return "busy";
+
+	// An aborted turn leaves the conversation idle.
+	return settled?.status === "unanswered" && settled.reason !== "aborted" ? "error" : "idle";
+}
+
+function makeChild(place: Place, id: ConversationId, childLineage: Lineage, conversation: Conversation): Child {
+	const lastRequest = async (context: Context) => (await place.store.snapshot(ChildDoc, id, context))?.lastRequest;
+
+	/**
+	 * The commit step of a new request ID: clears the end of this child only, not of its children. Gives false for
+	 * a request ID admitted before, which changes nothing.
+	 */
+	const admitNew = async (tx: Tx, requestId: string) => {
+		if ((await tx.submissionByRequest(id, requestId)) !== undefined) return false;
+		const doc = await tx.doc(ChildDoc, id);
+
+		if (doc.closed) doc.closed = false;
+
+		return true;
+	};
+
+	/**
+	 * Admits `input` in `tx`, and makes the request the last request, and a new one the current ask, with `schema`. All
+	 * table reads come before the admission.
+	 */
+	const sendIn = async (tx: Tx, input: Input, schema?: JsonObject) => {
+		const fresh = await admitNew(tx, input.requestId);
+		const doc = await tx.doc(ChildDoc, id);
+		const last = doc.lastRequest === null ? undefined : await tx.submissionByRequest(id, doc.lastRequest);
+		const submission = await conversation.admit(tx, input);
+
+		// A repeat of an older request does not move the last one back.
+		if (last === undefined || last.id <= submission) doc.lastRequest = input.requestId;
+		// A repeated request keeps its ask.
+		if (fresh) await setAsk(tx, id, input.requestId, submission, schema);
+	};
+
+	const inputIn: Child["inputIn"] = async (tx, input) => {
+		await admitNew(tx, input.requestId);
+		await conversation.admit(tx, input);
+	};
+
+	/** `answer` of the turn `attempt`, with the `respond` answer of a schema ask, or `no-respond` without one. */
+	const withRespond = async (answer: Answer, attempt: string, schema: JsonObject | undefined, context: Context) => {
+		if (schema === undefined || answer.status !== "ok") return answer;
+		const value = await commitFor(place, (tx) => answerValue(tx, id, attempt), context);
+
+		if (value === undefined) {
+			return { status: "failed", reason: "no-respond", text: answer.text, entry: answer.entry } as const;
+		}
+
+		return { ...answer, value };
+	};
+
+	const settled = async (context: Context, request?: string): Promise<Ok | Failure> => {
+		const requestId = request ?? (await lastRequest(context));
+
+		if (requestId == null) return { status: "failed", reason: "unanswered", cause: "no request" };
+		const record = await commitFor(place, (tx) => tx.submissionByRequest(id, requestId), context);
+
+		if (record === undefined) return { status: "failed", reason: "unanswered", cause: "no request" };
+		const submission = await place.store.submission(record.id, context);
+		// A request still queued when the child stops after a failed turn never settles, so idle ends the wait too.
+		const wait = withCancel(context);
+
+		try {
+			await Promise.race([
+				...(submission === undefined ? [] : [submission.wait(wait.context)]),
+				conversation.waitForIdle(wait.context),
+			]);
+		} finally {
+			wait.cancel();
+		}
+
+		context.abortSignal?.throwIfAborted();
+
+		return commitFor(place, (tx) => answerIn(tx, id, requestId), context);
+	};
+
+	function ask(
+		input: Input,
+		context: Context,
+		options: { readonly schema: JsonObject },
+	): Promise<(Ok & { readonly value: JsonValue }) | Failure>;
+	function ask(input: Input, context: Context, options?: { readonly schema?: undefined }): Promise<Ok | Failure>;
+	function ask(input: Input, context: Context, options?: { readonly schema?: JsonObject }): Promise<Answer>;
+	async function ask(
+		input: Input,
+		context: Context,
+		options?: { readonly schema?: JsonObject | undefined },
+	): Promise<Answer> {
+		const schema = options?.schema;
+		let attempt = input.requestId;
+		let saved: Answer | undefined;
+		await place.store.commit(async (tx) => {
+			let record = await tx.submissionByRequest(id, attempt);
+
+			for (let n = 2; record !== undefined; n++) {
+				if (record.status === "done") {
+					const answer = await answerIn(tx, id, attempt);
+					const value = schema === undefined ? undefined : await answerValue(tx, id, attempt);
+
+					if (answer.status === "ok" && (schema === undefined || value !== undefined)) {
+						saved = value === undefined ? answer : { ...answer, value };
+
+						return undefined;
+					}
+				} else if (record.status !== "unanswered") break;
+				attempt = `${input.requestId}#${n}`;
+				record = await tx.submissionByRequest(id, attempt);
+			}
+
+			await sendIn(tx, { ...input, requestId: attempt }, schema);
+
+			return undefined;
+		}, context);
+
+		if (saved !== undefined) return saved;
+
+		return withRespond(await settled(context, attempt), attempt, schema, context);
+	}
+
+	return {
+		id,
+		lineage: childLineage,
+		conversation,
+		async send(input, context, options) {
+			await commitFor(
+				place,
+				async (tx) => {
+					await sendIn(tx, input);
+					await options?.admitted?.(tx);
+				},
+				context,
+			);
+		},
+		sendIn,
+		inputIn,
+		ask,
+		settled,
+		lastRequest: async (context) => (await lastRequest(context)) ?? null,
+		lastRequestIn: async (tx) => (await tx.doc(ChildDoc, id)).lastRequest,
+		async state(context) {
+			if ((await place.store.snapshot(ChildDoc, id, context))?.closed === true) return "ended";
+
+			return turnState(place, id, context);
+		},
+		async close(context) {
+			// One commit reads the subtree and marks it, so a child that `open` adds under it is either marked or added after.
+			const ids = await commitFor(
+				place,
+				async (tx) => {
+					const members = [id];
+
+					// The loop also visits the IDs that it appends.
+					for (const member of members) {
+						members.push(...(await tx.doc(ChildDoc, member)).children);
+					}
+
+					for (const member of members) (await tx.doc(ChildDoc, member)).closed = true;
+
+					return members;
+				},
+				context,
+			);
+
+			for (const member of ids) {
+				await (await place.store.conversation(member, context))?.abort(context, { background: true });
+			}
+
+			return ids;
+		},
+	};
+}
+
+/** The child of a key or a conversation ID, of any owner, with its document. */
+async function load(
+	place: Place,
+	which: { readonly key: string } | { readonly id: string },
+	context: Context,
+): Promise<{ child: Child; owner: Readonly<OwnerState> } | undefined> {
+	const id =
+		"key" in which ? (await place.store.snapshot(Keys, which.key, context))?.conversation : conversationIdOf(which.id);
+
+	if (id === undefined || id === null) return undefined;
+	const doc = await place.store.snapshot(ChildDoc, id, context);
+	const conversation = await place.store.conversation(id, context);
+
+	if (doc === undefined || conversation === undefined) return undefined;
+
+	return { child: makeChild(place, id, lineageOf(doc), conversation), owner: doc.owner };
+}
+
+/**
+ * The child of `owner` with a key or a conversation ID opened earlier, also after a restart. A child of another owner is
+ * refused.
+ */
+async function find(
+	place: Place,
+	owner: Owner,
+	which: { readonly key: string } | { readonly id: string },
+	context: Context,
+): Promise<Child | undefined> {
+	const loaded = await load(place, which, context);
+
+	if (loaded === undefined) return undefined;
+
+	if (!sameOwner(loaded.owner, ownerState(owner))) {
+		throw new Error(`The child ${loaded.child.id} belongs to another owner`);
+	}
+
+	return loaded.child;
+}
+
+/**
+ * The lineage, conversation, state and input of the child with the conversation ID `id`, of any owner, without its other
+ * owner operations. Nothing for a root, an unknown ID, or text that is not an ID.
+ */
+async function inspect(
+	place: Place,
+	id: string,
+	context: Context,
+): Promise<Pick<Child, "lineage" | "conversation" | "state" | "inputIn"> | undefined> {
+	return (await load(place, { id }, context))?.child;
+}
+
+/**
+ * The conversation ID that `id` spells when the library opened that conversation, as `tx` sees it; nothing for a root, a
+ * thread, or text that is not an ID. It reads no document, because `tx.doc` creates a missing one: the library creates
+ * each task-owned conversation with its document in one commit, so a conversation with an owner is one of its own.
+ */
+async function opened(tx: Tx, id: string): Promise<ConversationId | undefined> {
+	const conversation = conversationIdOf(id);
+	const record = conversation === undefined ? undefined : await tx.conversation(conversation);
+
+	return record?.owner === undefined ? undefined : record.id;
+}
+
+/**
+ * The child of `key`: created the first time `key` is seen, with its lineage, in one commit, and the same child after.
+ * `setup` runs in the creating commit. Before creating anything, it refuses a spec whose model neither it nor the
+ * owner's agent names, an unknown model or tool, and a child deeper than its limit. A child under an ended parent is
+ * created, and the parent stays ended. A child at its limit gets no `subagent` and no `workflow` tool. Keys are global in
+ * a store, so callers prefix them.
+ */
+async function open(
+	place: Place,
+	owner: Owner,
+	key: string,
+	spec: Spec,
+	context: Context,
+	setup?: (tx: Tx, id: ConversationId) => Promise<void>,
+): Promise<Child> {
+	const existing = await find(place, owner, { key }, context);
+
+	if (existing !== undefined) return existing;
+
+	const ownerConversation =
+		owner.kind === "task" ? await place.store.conversation(owner.conversation, context) : owner.root;
+
+	const owned = await ownerConversation?.agent(context);
+
+	const named =
+		spec.provider !== undefined &&
+		spec.model !== undefined &&
+		(spec.thinking ?? spec.fallbackThinking) !== undefined &&
+		spec.cwd !== undefined;
+
+	const fallback = named || owned?.model !== undefined ? owned : await place.defaults();
+	const { model, thinkingLevel } = resolveModel(place.models, fallback, spec);
+	const cwd = spec.cwd ?? owned?.cwd ?? fallback?.cwd;
+	let tools: ToolRegistration[] | undefined;
+
+	if (spec.tools !== undefined) {
+		const installed = place.registry.tools();
+		tools = spec.tools.map((name) => {
+			const found = installed.findLast(({ tool }) => tool.name === name);
+
+			if (found === undefined) throw new Error(`Unknown tool: ${name}`);
+
+			return found.tool;
+		});
+	}
+
+	const parentId = spec.parent === undefined ? undefined : conversationIdOf(spec.parent);
+	const parent = spec.parent === undefined ? undefined : await lineage(place.store, spec.parent, context);
+	const depth = (parent?.depth ?? 0) + 1;
+	const limit = parent?.limit ?? spec.limit ?? DEFAULT_DEPTH_LIMIT;
+
+	if (depth > limit) throw new Error("Nested subagents are disabled");
+	const root = spec.parent === undefined ? spec.root : (parent?.root ?? spec.parent);
+
+	const create = async (tx: Tx, ownerTask: TaskId) => {
+		const known = await tx.doc(Keys, key, null);
+
+		if (known.conversation !== null) return undefined;
+
+		const child = await tx.createConversation({ ownership: { kind: "task", taskId: ownerTask } });
+		await durable.configure(tx, child.id, {
+			model,
+			thinkingLevel,
+			...(cwd === undefined ? {} : { cwd }),
+			...(tools === undefined ? {} : { tools }),
+			...(spec.instructions === undefined ? {} : { instructions: spec.instructions }),
+		});
+		// The child keeps the extensions of the owner's agent, and selects the answer extension too.
+		const agent = await tx.doc(durable.AgentDoc, child.id);
+		const answerName = answerExtension.name;
+		const selection = agent.extensions;
+
+		if (Array.isArray(selection)) {
+			agent.extensions = selection.includes(answerName) ? selection : [...selection, answerName];
+		} else {
+			agent.extensions = { ...selection, add: [...new Set([...(selection?.add ?? []), answerName])] };
+		}
+
+		// A leaf: the filter of the enabled tools covers both the model and codemode.
+		if (depth === limit) {
+			const enabled = agent.tools;
+
+			if (Array.isArray(enabled)) {
+				agent.tools = enabled.filter((name) => !DELEGATION_TOOLS.includes(name));
+			} else {
+				agent.tools = { remove: [...new Set([...(enabled?.remove ?? []), ...DELEGATION_TOOLS])] };
+			}
+		}
+
+		// The other fields start as `ChildDoc` says.
+		const state: Partial<ChildDocState> = {
+			key,
+			root,
+			parent: spec.parent ?? null,
+			depth,
+			limit,
+			owner: ownerState(owner),
+		};
+
+		Object.assign(await tx.doc(ChildDoc, child.id), state);
+
+		// A parent that the library opened lists the child, so the end of the parent ends it too.
+		if (parent !== undefined && parentId !== undefined) (await tx.doc(ChildDoc, parentId)).children.push(child.id);
+		known.conversation = child.id;
+		await setup?.(tx, child.id);
+
+		return undefined;
+	};
+
+	if (owner.kind === "detached") {
+		await owner.root.commit(async (tx) => {
+			if ((await tx.doc(Keys, key, null)).conversation !== null) return undefined;
+			const anchor = await tx.createTask(Anchor, null, { ownership: { kind: "conversation" }, background: true });
+
+			return create(tx, anchor);
+		}, context);
+	} else {
+		await place.store.commit((tx) => create(tx, owner.taskId), context);
+	}
+
+	const opened = await find(place, owner, { key }, context);
+
+	if (opened === undefined) throw new Error(`The child of ${key} is missing`);
+
+	return opened;
+}
+
+/** The conversation ID that `value` spells, as callers write it; nothing for another caller, such as a Pi session. */
+export function conversationIdOf(value: string): ConversationId | undefined {
+	if (!/^[1-9][0-9]*$/.test(value) || !Number.isSafeInteger(Number(value))) return undefined;
+
+	// SAFETY: a conversation ID is a positive safe integer, and the callers look up the conversation of this one.
+	return Number(value) as ConversationId;
+}
+
+/** The children library. */
+export const library = {
+	/** The extension with the anchor task. The host installs it, and the next one. */
+	extension: durable.defineExtension({ name: "pi-subagent-children", tasks: [Anchor] }),
+	/** The extension with `respond` for schema asks. Each child selects it. */
+	answerExtension,
+	open,
+	find,
+	inspect,
+	opened,
+	lineage,
+};
+
+export type Children = typeof library;

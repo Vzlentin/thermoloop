@@ -62,7 +62,7 @@ Each host has its own store. pi-agents and pi-workflows never use the store of P
 | **It waits** | No process | No process |
 | **It ends** | The result comes back to the chat | The same |
 
-Every start carries a key. The same key gives the same run, so a retry never starts a second one. The harness host already works this way.
+Every start carries a key. The same key gives the same run, so a retry never starts a second one. The workflows keep the keys: a host does not know them.
 
 ## 4. The seam between the workflows and a host
 
@@ -71,7 +71,7 @@ Every start carries a key. The same key gives the same run, so a retry never sta
 | | In Pi | In Pi Roam |
 | --- | --- | --- |
 | `agent`: a tool that runs one turn of an agent and gives its answer | A child of the harness | A subagent |
-| Show a question to a person, and take it back when it ends | An ask of the harness | A Pi request |
+| Show a question to a person, and take it back when it ends | A delivery of the harness to the chat that started the run, and the CLI | A Pi request |
 
 The `agent` tool publishes its conversation as soon as it has one, so a person can open an agent that works, and a session goes on after a failed turn.
 
@@ -232,7 +232,9 @@ tlh and the published OG packages stay as they are until step 4.
 - Proven with a fake model: the same shared folder (222 lines, a prototype) was installed on bare pi-durable and in Pi Roam. Both ran the same review loop to the same result, after a hard kill and after a worker restart. In both, a second start with the same key gave the same run. The part that installs it in Pi Roam is 9 lines. A run started by code in a new Pi Roam session. The CLI signed in to a local Pi Roam and started a run.
 - Proven on bare pi-durable and in Pi Roam, by the conformance suite: a run that sleeps or waits for a person needs no process, and completes after eight kills in a row. This needs pi-durable 1.11.0, which parks code mode.
 - Proven in Pi Roam, on its real server with a fake model: an agent starts a run from its chat, a question gets its answer from the Inbox, and an agent goes on after a kill in the middle of its turn.
-- Not proven: a real model, a run of hours, the `ask` tool, the extension inside the harness host itself, an OG script on the new engine, how a run looks in Pi Roam, the CLI over Tailscale, the TUI on another host than tlh.
+- Proven on a process of the harness host with a fake model, by the same suite: the entry of `pi-workflows` runs the workflows there, and the `workflows` command runs `judge` to its end.
+- Proven with a real model on the harness host: `workflows judge` on an open pull request of calibre, also with the host killed while the agent worked, and a script that a person wrote for the OG workflows, unchanged.
+- Not proven: a run of hours, a real model in Pi Roam, how a run looks there, the CLI over Tailscale, the TUI on another host than tlh.
 - Known: a Pi Roam plugin may import a sibling folder of its repository by a relative path, and refuses a package linked from outside `node_modules`. So the folders import each other by relative paths, and `roam/` needs no build step.
 
 ## 15. Open
