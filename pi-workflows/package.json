@@ -7,10 +7,12 @@
 	"type": "module",
 	"pi": {
 		"extensions": [
-			"./extension.ts"
+			"./extension.ts",
+			"../pi-agents/index.ts"
 		],
 		"skills": [
-			"./skills"
+			"./skills",
+			"../pi-agents/skills"
 		]
 	}
 }

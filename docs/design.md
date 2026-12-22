@@ -41,7 +41,7 @@ Each host has its own store. pi-agents and pi-workflows never use the store of P
 | Installed | What works |
 | --- | --- |
 | **pi-agents alone** | Agents from a Pi chat, `/subagent`, the TUI. No workflows |
-| **pi-workflows** | All of that, plus the workflows. It brings pi-agents with it, as today |
+| **pi-workflows** | All of that, plus the workflows. It brings pi-agents with it: its `package.json` names the extension and the skills of pi-agents. Pi loads a file once, so both packages of one checkout can be installed |
 | **The Pi Roam plugin alone** | The workflows and the board in Pi Roam. Its agents are Pi Roam's own subagents: no pi-agents, no harness |
 | **Both on one machine** | Both work side by side, with two stores. Each run lives where it started |
 
@@ -240,7 +240,7 @@ tlh and the published OG packages stay as they are until step 4.
 - Proven on a process of the harness host with a fake model, by the same suite: the entry of `pi-workflows` runs the workflows there, and the `workflows` command runs `judge` to its end.
 - Proven on a harness host with a fake model and a Pi chat in the test process: the `workflow` tool calls the five verbs, and a `start` answers at once. A run of the chat gives its end once, and its question once, which the tool then answers. After a reload, nothing comes twice, and a run that ended while Pi was closed gives its end. A run of the CLI or of another chat gives nothing. The status line shows the workflow, the phase and `running for <n>m` of a step over 10 minutes, and clears when no run is open. `/workflows` shows the runs, and the steps and the question of one.
 - Proven on a fake terminal, with a harness host and a fake model: `/subagent` shows a subagent in the terminal of Pi, takes a message for it, and gives the terminal back to the chat, with nothing written to its main screen.
-- Proven in a process of the pinned Pi in RPC mode, with temporary folders and no model: `-e pi-workflows` loads the `workflow` tool, `/workflows` and the `workflows` skill.
+- Proven in a process of the pinned Pi in RPC mode, with temporary folders and no model: `pi install` of `pi-workflows` gives the `workflow` and `subagent` tools, `/workflows`, `/subagent` and both skills, each once, also when `pi-agents` is installed too.
 - Proven with a real model on calibre: `workflows judge` on an open pull request, also with the host killed while the agent worked.
 - Not proven: a run of hours, the `ask` tool, an OG script on the new engine, how a run looks in Pi Roam, the CLI over Tailscale, the TUI on another host than tlh.
 - Known: a Pi Roam plugin may import a sibling folder of its repository by a relative path, and refuses a package linked from outside `node_modules`. So the folders import each other by relative paths, and `roam/` needs no build step.
