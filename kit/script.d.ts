@@ -274,3 +274,75 @@ declare function inCheckout(
 	change: { start: string; intent: string; checkout?: string },
 	args: { [key: string]: Json | undefined },
 ): Promise<any>;
+
+/** A session whose first prompt starts with the notes of a memory. */
+type RememberingSession = {
+	ask(prompt: string | Promise<string>, options?: AskOptions): Promise<any>;
+	/**
+	 * Asks for `{ text, notes }` with the answer rule `text is <rule>`, adds the notes under the role name at `round`, and
+	 * returns the text.
+	 */
+	noted(round: number | undefined, prompt: string | Promise<string>, rule: string): Promise<string>;
+	/**
+	 * As above, and the answer also has each field of `fields` with the answer rule `` `<field>` is <rule>``. Returns
+	 * `{ text, ...fields }`.
+	 */
+	noted<F extends string>(
+		round: number | undefined,
+		prompt: string | Promise<string>,
+		rule: string,
+		fields: Record<F, string>,
+	): Promise<{ text: string } & Record<F, string>>;
+};
+
+/** Where a run memory is, and the campaign part of its notes. A child run that gets it goes on with the same memory. */
+type MemoryRef = {
+	readonly path?: string;
+	readonly item?: number;
+};
+
+/**
+ * The run memory of `ref`: the file `<path>/notes.txt` of `#<k> <note>` lines. Without `ref.path`, opens the store
+ * `<runDir>/memory`. A note is the line `[part <item> ]<author>[ r<round>]: <note>`, cut to 280 UTF-8 bytes.
+ */
+declare function memory(ref?: MemoryRef): Promise<{
+	readonly ref: MemoryRef & { readonly path: string };
+	/** `result` as it is: the end of a run makes no turn. */
+	finish<T extends { report: string[]; memory?: Json }>(item: string, result: T): Promise<T>;
+	/** Adds each note. A note that runs again on a resume is not added again. */
+	note(author: string, round: number | undefined, notes: readonly string[]): Promise<void>;
+	/**
+	 * A session of the role `name`, with the key `memory <name>`, whose first prompt starts with a `## memory` section of
+	 * the notes.
+	 */
+	session(name: string): RememberingSession;
+	/** The notes, one `#<k> <note>` line each. */
+	readonly text: Promise<string>;
+}>;
+
+/** The notes of the run memory `notes`, one `#<k> <note>` line each, without empty lines. */
+declare function noteLines(notes: { readonly text: Promise<string> }): Promise<string[]>;
+
+/**
+ * The test cases (`it(...)`, `test(...)` and `propTest(...)`, with modifiers such as `.each`) that the change from
+ * `from` to `HEAD` removes while a target file of their test file still exists at `HEAD`. `paths` are the changed
+ * paths, default `changedPaths(from)`. The targets of a test file are the files that it imports with a relative path
+ * at `from` or `HEAD`, else the files of its stem, without test files. `targets` are those at `HEAD`, the changed
+ * ones first, and empty when the test file has no target. A test whose targets are all deleted is left out. It only reads, and with no
+ * changed test file it runs no Git command.
+ */
+declare function deletedTests(
+	from: string,
+	paths?: readonly string[],
+): Promise<{ file: string; name: string; targets: string[] }[]>;
+
+/**
+ * The changed selector paths of the germline tripwire that the work item `text` does not allow, each with the selector
+ * pattern that it matches: the files under `tools/oxlint/`, `.github/`, `kit/prompts/` and `tools/tear/`, the root
+ * files `vite.config.ts`, `AGENTS.md` and `tear.pins.json`, and the `*.tear.ts` and `*.system.ts` files of any folder.
+ * A word of `text` allows a path when it is the path, the pattern, or for a folder pattern a folder at or under its
+ * root. A path that matches more than one selector must be allowed for each of them, and its pattern is the first
+ * one that does not allow it. An authorization of selector
+ * changes in `text` allows every path.
+ */
+declare function trippedOf(paths: readonly string[], text: string): { path: string; pattern: string }[];
