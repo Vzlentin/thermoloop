@@ -10,18 +10,19 @@ import type { Models } from "@earendil-works/pi-ai/models";
 import { VERSION } from "@earendil-works/pi-coding-agent";
 import {
 	type CallToolResult,
+	createMcpToolName,
 	McpAuthRequiredError,
 	McpClient,
 	McpHttpError,
 	McpSessionExpiredError,
 	StdioTransport,
 	StreamableHttpTransport,
+	type Tool,
 } from "@earendil-works/pi-mcp";
 import { type McpAuthProvider, McpOAuthAuthorizationRequiredError } from "@earendil-works/pi-mcp/oauth";
 import { errorMessage } from "../protocol/requests.ts";
 import { mcpAuth } from "./mcp-auth.ts";
-import type { McpServerEntry } from "./mcp-config.ts";
-import { type McpArguments, type NamedTool, namedTools } from "./mcp-tools.ts";
+import { type McpServerEntry, toolExposure } from "./mcp-config.ts";
 
 const DEFAULT_TIMEOUT_SECONDS = 60;
 const STDERR_TAIL_CHARS = 2000;
@@ -29,13 +30,19 @@ const STDERR_TAIL_CHARS = 2000;
 /** The waits before the next attempts to connect to an HTTP server that failed with a transient error. */
 const CONNECT_RETRY_DELAYS_MS = [250, 1000];
 
-type State = "connecting" | "connected" | "needs-auth" | "failed" | "closed";
+/** A tool of a server that scripts can call. */
+export type NamedTool = {
+	/** The name of the tool for scripts: `mcp__<server>__<tool>`. */
+	readonly name: string;
+	readonly tool: Tool;
+	/** Whether the tool is in the `codemode` section, not only found by scripts. */
+	readonly direct: boolean;
+};
 
 /** One configured server. It connects again when a call finds the connection gone. */
 export class McpServer {
 	readonly entry: McpServerEntry;
-	state: State = "connecting";
-	/** Why the server needs sign-in or failed, for a script that names it. */
+	/** Why the last connect failed, such as a missing sign-in, for a script that names the server. */
 	problem: string | undefined;
 	/** The instructions of the server from `initialize`. */
 	instructions: string | undefined;
@@ -76,24 +83,24 @@ export class McpServer {
 	}
 
 	/**
-	 * Waits for the connect in progress. With `retry`, a server that needs sign-in or failed tries once more, so a
+	 * Waits for the connect in progress. With `retry`, a server that failed tries once more, so a
 	 * sign-in done in Pi applies with no restart of the host.
 	 */
 	async ready(retry: boolean): Promise<void> {
-		if (retry && (this.state === "needs-auth" || this.state === "failed")) {
-			await this.client().catch(() => undefined);
-		} else {
-			await this.#opening?.catch(() => undefined);
-		}
+		await (retry && this.problem !== undefined ? this.client() : this.#opening)?.catch(() => undefined);
 	}
 
-	/** The tools of the server that scripts can call; none when it is not connected. */
+	/** The tools of the server that scripts can call; none before it connected, and after it failed. */
 	get tools(): readonly NamedTool[] {
-		return this.state === "connected" ? this.#tools : [];
+		return this.problem === undefined ? this.#tools : [];
 	}
 
 	/** Calls the tool `tool`; a session that the server forgot gets a new one, once. */
-	async callTool(tool: string, args: McpArguments, signal: AbortSignal | undefined): Promise<CallToolResult> {
+	async callTool(
+		tool: string,
+		args: Record<string, unknown>,
+		signal: AbortSignal | undefined,
+	): Promise<CallToolResult> {
 		for (let attempt = 1; ; attempt++) {
 			const client = await this.client();
 
@@ -110,14 +117,12 @@ export class McpServer {
 
 				if (!this.#needsSignIn(error)) throw error;
 				await this.#drop(client);
-				this.#markNeedsAuth();
-				throw new Error(this.problem);
+				throw this.#fail(this.#signInProblem());
 			}
 		}
 	}
 
 	async #open(): Promise<McpClient> {
-		this.state = "connecting";
 		const retries = "url" in this.entry.config ? CONNECT_RETRY_DELAYS_MS : [];
 
 		for (let attempt = 0; ; attempt++) {
@@ -167,7 +172,6 @@ export class McpServer {
 			this.#client = client;
 			this.#tools = namedTools(this.entry, tools);
 			this.instructions = client.instructions?.trim() || undefined;
-			this.state = "connected";
 			this.problem = undefined;
 			this.#options.onChange();
 
@@ -205,21 +209,13 @@ export class McpServer {
 	}
 
 	#connectFailed(cause: unknown): Error {
-		if (this.#shutdown.signal.aborted) {
-			this.state = "closed";
+		if (this.#shutdown.signal.aborted) return new Error(`MCP server "${this.name}" is shut down`);
 
-			return new Error(`MCP server "${this.name}" is shut down`);
-		}
-
-		if (this.#needsSignIn(cause)) {
-			this.#markNeedsAuth();
-
-			return new Error(this.problem);
-		}
-
-		this.#fail("failed", `MCP server "${this.name}" failed to connect: ${errorMessage(cause)}`);
-
-		return new Error(this.problem);
+		return this.#fail(
+			this.#needsSignIn(cause)
+				? this.#signInProblem()
+				: `MCP server "${this.name}" failed to connect: ${errorMessage(cause)}`,
+		);
 	}
 
 	/** Whether the user must sign in again: an OAuth server that still refuses after a refresh. */
@@ -230,23 +226,22 @@ export class McpServer {
 		);
 	}
 
-	#markNeedsAuth(): void {
+	#signInProblem(): string {
 		const provider = this.entry.authProvider;
-		this.#fail(
-			"needs-auth",
-			`MCP server "${this.name}" requires sign-in. Run ${provider === undefined ? "/mcp" : `/login ${provider}`} to sign in.`,
-		);
+
+		return `MCP server "${this.name}" requires sign-in. Run ${provider === undefined ? "/mcp" : `/login ${provider}`} to sign in.`;
 	}
 
 	/**
-	 * Puts the server in `state` with `problem`, and gives the extensions without its tools. It writes the problem to
-	 * `host.log` once, until the problem changes or the server connects again.
+	 * Keeps `problem`, gives the extensions without the tools of the server, and gives its error. It writes the problem
+	 * to `host.log` once, until the problem changes or the server connects again.
 	 */
-	#fail(state: "failed" | "needs-auth", problem: string): void {
+	#fail(problem: string): Error {
 		if (problem !== this.problem) this.#options.warn(problem);
-		this.state = state;
 		this.problem = problem;
 		this.#options.onChange();
+
+		return new Error(problem);
 	}
 
 	async #drop(client: McpClient): Promise<void> {
@@ -269,7 +264,6 @@ export class McpServer {
 	/** Resolves once no transport of the server is open, and the refreshes of its tokens are saved. */
 	async close(): Promise<void> {
 		this.#shutdown.abort();
-		this.state = "closed";
 		const client = this.#client;
 		this.#client = undefined;
 		await Promise.all([client?.close().catch(() => undefined), this.#opening?.catch(() => undefined)]);
@@ -284,6 +278,26 @@ export type ServerOptions = {
 	readonly warn: (cause: unknown) => void;
 	readonly onChange: () => void;
 };
+
+/** The tools of the server `entry` that scripts can call, all but the `hidden` ones, named as in Pi. */
+function namedTools(entry: McpServerEntry, tools: readonly Tool[]): NamedTool[] {
+	const plain = [...new Set(tools.map((tool) => tool.name))].map((tool) => createMcpToolName(entry.name, tool));
+	const used = new Set<string>();
+
+	return tools.flatMap((tool) => {
+		// As in Pi, every tool whose name sanitizes to a name that another tool has gets the hash suffix.
+		const name = createMcpToolName(
+			entry.name,
+			tool.name,
+			(candidate) => used.has(candidate) || plain.indexOf(candidate) !== plain.lastIndexOf(candidate),
+		);
+
+		used.add(name);
+		const exposure = toolExposure(entry, tool.name);
+
+		return exposure === "hidden" ? [] : [{ name, tool, direct: exposure === "direct" }];
+	});
+}
 
 /** Network failures and servers that are overloaded or restart, which are worth another attempt. */
 function isTransient(cause: unknown): boolean {

@@ -72,7 +72,7 @@ describe("the MCP tools of hosted conversations", () => {
 
 	it("refuses a server whose config uses a value that Pi resolves", () => {
 		expect(warnings.join("")).toContain(
-			'server "resolved": headers "X-Token" uses ${VAR}, $VAR or !command, which the harness host does not resolve',
+			'server "resolved": "X-Token" uses ${VAR}, $VAR or !command, which the harness host does not resolve',
 		);
 	});
 
@@ -132,7 +132,7 @@ describe("the MCP tools of hosted conversations", () => {
 			fixture.failure = undefined;
 			const client = await server.client();
 
-			expect(server.state).toBe("connected");
+			expect(server.problem).toBeUndefined();
 			expect(warned).toHaveLength(2);
 
 			await client.close();
