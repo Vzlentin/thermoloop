@@ -74,26 +74,11 @@ export default defineFacet((host, self) => {
 					const problem = checkValue(schemasOf("start").input, request);
 
 					if (problem !== undefined) throw invalid("args", `start: ${problem}`);
-					const { key, workflow, cwd } = request;
 
-					const { session, made } = await homes.take(
-						{
-							key,
-							from: workspace,
-							name: `${workflow}: ${key}`,
-							cwd: cwd as never,
-							by: makerOf(principal),
-							...(model === undefined ? {} : { model }),
-						},
+					return homes.start(
+						{ request, home: { from: workspace, by: makerOf(principal), ...(model === undefined ? {} : { model }) } },
 						ctx,
 					);
-
-					const started = await inSession(key, (runs, root) => runs.start({ request }, root), ctx);
-
-					if (started.kind === "started") return started.run;
-
-					if (made) await homes.drop({ session }, ctx);
-					throw invalid("args", started.why);
 				},
 				list: (input, ctx) => store.list(input, ctx),
 				show: (input, ctx) => inSession(input.key, (runs, root) => runs.show(input, root), ctx),

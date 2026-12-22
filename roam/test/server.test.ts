@@ -18,10 +18,12 @@ import {
 	withTicks,
 } from "@earendil-works/p4/v1";
 import { Project } from "@earendil-works/p4/v1/coding";
-import { makeWorkspace, Things } from "@earendil-works/p4/v1/server";
+import { CodemodeKind } from "@earendil-works/p4/v1/harness";
+import { makeThing, makeWorkspace, Things } from "@earendil-works/p4/v1/server";
 import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/p4/v1/sessions";
 import { SessionRuns } from "../contract.ts";
 import type { RootCtx } from "../principal.ts";
+import { RunStore } from "../store.ts";
 import { eventually, onRoam, type RoamHost } from "./roam-host.ts";
 
 const TOOLS = "tools.vzlentin__thermoloop__workflows";
@@ -99,6 +101,15 @@ async function onlyQuestion(host: RoamHost) {
 	return row;
 }
 
+/** Sends the main agent of a session to work, as the owner. The model of the test answers "Go.". */
+async function go({ asOwner }: RoamHost, session: SessionId): Promise<void> {
+	await asOwner(async (ctx) => {
+		const send = withTicks(await mainOf(session, ctx), "send");
+
+		await send?.submit({ parts: ["Go."], whenBusy: "steer", requestId: uuidv7() }, ctx);
+	});
+}
+
 /** The session of the only run. */
 async function onlySession(host: RoamHost): Promise<SessionId> {
 	const [session, ...others] = await host.sessions();
@@ -134,6 +145,49 @@ it("says why a run cannot start, and leaves no session", () =>
 		// The key is free again.
 		await host.start(inline(host, "none", "return 1;"));
 		assert.equal((await host.show("none", 60_000)).run.state, "completed");
+	}));
+
+it("keeps a good start apart from a bad one with the same key", () =>
+	onRoam(async (host) => {
+		const bad = assert.rejects(host.start({ key: "both", workflow: "no-such", cwd: host.cwd }), /no workflow no-such/);
+
+		await eventually(
+			() => sessionsIn(host, host.pi),
+			(sessions) => sessions.length === 1,
+		);
+		await Promise.all([bad, host.start(inline(host, "both", "return 1;"))]);
+		assert.equal((await host.show("both", 60_000)).run.result, 1);
+		assert.deepEqual(await sessionsIn(host, host.pi), ["test: both"]);
+	}));
+
+it("removes the session of a refused start only when it has no run", () =>
+	onRoam(async (host) => {
+		// What a crash of the server between the session and its run leaves.
+		const session = await makeSession(host, host.pi);
+
+		await host.server.host.root(
+			async (ctx) => (await ctx.get(RunStore, {})).claim({ key: "crashed", session }, ctx),
+			context,
+		);
+		await assert.rejects(host.start({ key: "crashed", workflow: "no-such", cwd: host.cwd }), /no workflow no-such/);
+		assert.deepEqual(await sessionsIn(host, host.pi), []);
+
+		const request = inline(host, "kept", "await sleep(3600000);");
+
+		await host.start(request);
+		const kept = await onlySession(host);
+
+		await host.server.host.root(async (ctx) => {
+			const by = { kind: "person", person: host.owner.person } as const;
+			const off = { workspace: kept, name: "Code mode", input: { enabled: false }, by };
+
+			await makeThing(await ctx.get(Things, {}), CodemodeKind, off, ctx);
+		}, context);
+		await eventually(
+			() => host.start(request).then(String, String),
+			(answer) => answer.includes("the session of the run has no tool codemode"),
+		);
+		assert.deepEqual(await sessionsIn(host, host.pi), ["test: kept"]);
 	}));
 
 it("lists the runs without a process of a session, and forgets them with their session", () =>
@@ -288,11 +342,7 @@ return (await ${TOOLS}__show({ key: "from-agent", wait: 60000 })).run.result;`,
 			return { text: prompt.includes("say hello") ? `HELLO of ${model}` : "Done." };
 		});
 
-		await host.asOwner(async (ctx) => {
-			const send = withTicks(await mainOf(chat, ctx), "send");
-
-			await send?.submit({ parts: ["Go."], whenBusy: "steer", requestId: uuidv7() }, ctx);
-		});
+		await go(host, chat);
 		await eventually(
 			async () => prompts,
 			(seen) => seen.length === 3,

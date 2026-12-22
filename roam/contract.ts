@@ -1,6 +1,7 @@
 // The names that the facets of the plugin share: the tools kind, the question of a run, and the remote objects.
 import {
 	arr,
+	bool,
 	int,
 	lit,
 	method,
@@ -41,7 +42,7 @@ export function schemasOf<V extends VerbName>(verb: V) {
 const View = RunView as unknown as Schema<RunView>;
 
 /** A start request on the wire. Chord takes no open object, so `Runs` checks it against the schema of the verb. */
-const Request = unknown() as Schema<VerbInput<"start">>;
+export const StartInput = unknown() as Schema<VerbInput<"start">>;
 
 function verbMethod<V extends VerbName>(verb: V) {
 	const { input, output } = schemasOf(verb);
@@ -63,7 +64,7 @@ export const Runs = thermoloopPlugin.remote("runs", {
 	admission: obj({}),
 	methods: {
 		/** Starts the run in a session of its own, on `model` when it is given, else on the model of the session defaults. */
-		start: method(obj({ request: Request, model: opt(ModelChoice) }), schemasOf("start").output),
+		start: method(obj({ request: StartInput, model: opt(ModelChoice) }), schemasOf("start").output),
 		list: verbMethod("list"),
 		show: verbMethod("show"),
 		answer: verbMethod("answer"),
@@ -78,10 +79,10 @@ export const SessionRuns = thermoloopPlugin.remote("session-runs", {
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),
 	methods: {
-		/** `refused`: nothing started, and `why` says what to change. */
+		/** `refused`: nothing started, and `why` says what to change. `empty`: the session has no run at all. */
 		start: method(
-			obj({ request: Request }),
-			union([obj({ kind: lit("started"), run: View }), obj({ kind: lit("refused"), why: str() })]),
+			obj({ request: StartInput }),
+			union([obj({ kind: lit("started"), run: View }), obj({ kind: lit("refused"), why: str(), empty: bool() })]),
 		),
 		show: verbMethod("show"),
 		answer: verbMethod("answer"),

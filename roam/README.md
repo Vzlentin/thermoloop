@@ -6,7 +6,7 @@ after a restart. It needs no process while it waits for a person.
 ## What it adds
 
 - **A session for each run.** It is in the project or place that the run starts from, and it works in the folder of the
-  request. The same key gives the same run and the same session.
+  request. The same key gives the same run and the same session. A start that is refused leaves no session.
 - **Agents as subagents.** Each agent of a run is in the Subagents bar of its session. A person can open it and write to
   it.
 - **Questions as requests.** A question of a run is a card in its session and in the Inbox. The first answer goes to the
@@ -25,8 +25,8 @@ The tools are in the namespace `vzlentin__thermoloop__workflows`:
 - `answer({ key, question, text })` answers the open question of a run.
 - `stop({ key })` stops a run with its agents and commands.
 
-An agent of any session can start a run. The agents of the run use the model of the agent that started it, unless a role
-in the config has another one.
+An agent of any session can start a run. The agents of the run use the model of the agent that
+started it, unless a role in the config has another one.
 
 ## Configuration
 

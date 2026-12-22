@@ -119,18 +119,22 @@ export default defineFacet((host, self) => {
 			return {
 				start: ({ request }, ctx) =>
 					call(async ({ flows, open }) => {
+						const refused = async (why: string) => {
+							const runs = await flows.verbs.list({ limit: 1 }, open.durable, ctx);
+
+							return { kind: "refused" as const, why, empty: runs.length === 0 };
+						};
+
 						const missing = await missingTools(flows, open, ctx);
 
-						if (missing.length > 0) {
-							return { kind: "refused" as const, why: `the session of the run has no tool ${missing.join(", ")}` };
-						}
+						if (missing.length > 0) return refused(`the session of the run has no tool ${missing.join(", ")}`);
 
 						try {
 							return { kind: "started" as const, run: await flows.verbs.start(request, open.durable, ctx) };
 						} catch (error) {
 							ctx.abortSignal?.throwIfAborted();
 
-							return { kind: "refused" as const, why: error instanceof Error ? error.message : String(error) };
+							return refused(error instanceof Error ? error.message : String(error));
 						}
 					}, ctx),
 				show: (input, ctx) => call(({ flows, open }) => flows.verbs.show(input, open.durable, ctx), ctx),
