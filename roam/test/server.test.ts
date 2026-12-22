@@ -19,10 +19,12 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { CodemodeKind } from "@earendil-works/pi-roam/v1/harness";
-import { makeThing, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
+import { makeThing, makeWorkspace, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { CodingToolsKind } from "@earendil-works/pi-roam/v1/tools";
-import { Runs, SessionRuns } from "../contract.ts";
+import { RunQuestion, Runs, SessionRuns } from "../contract.ts";
+import { tell } from "../news.ts";
+import { thermoloopPlugin } from "../plugin.ts";
 import type { RootCtx } from "../principal.ts";
 import { RunStore } from "../store.ts";
 import { eventually, onRoam, type RoamHost } from "./roam-host.ts";
@@ -75,14 +77,23 @@ async function mainOf(session: SessionId, ctx: RootCtx) {
 	return ctx.get(AgentConversation, { session, conversation: main });
 }
 
-/** The kinds of the entries in the main conversation of a session. */
-async function kindsIn({ asOwner }: RoamHost, session: SessionId): Promise<string[]> {
+/** The newest entries of the main conversation of a session, newest first. */
+async function entriesIn({ asOwner }: RoamHost, session: SessionId): Promise<unknown[]> {
 	return asOwner(async (ctx) => {
 		const read = withTicks(await mainOf(session, ctx), "read");
-		const { items } = (await read?.entries({ limit: 20, order: "descending" }, ctx)) ?? { items: [] };
 
-		return items.map((entry) => (entry as { kind: string }).kind);
+		return ((await read?.entries({ limit: 20, order: "descending" }, ctx)) ?? { items: [] }).items;
 	});
+}
+
+/** The kinds of the entries in the main conversation of a session. */
+async function kindsIn(host: RoamHost, session: SessionId): Promise<string[]> {
+	return (await entriesIn(host, session)).map((entry) => (entry as { kind: string }).kind);
+}
+
+/** How many of the newest entries of the main conversation of a session contain `text`. */
+async function countIn(host: RoamHost, session: SessionId, text: string): Promise<number> {
+	return (await entriesIn(host, session)).filter((entry) => JSON.stringify(entry).includes(text)).length;
 }
 
 /** The questions that the owner can answer now. */
@@ -344,12 +355,13 @@ return (await ${TOOLS}__show({ key: "from-agent", wait: 60000 })).run.result;`,
 		});
 
 		await go(host, chat);
-		await eventually(
-			async () => prompts,
-			(seen) => seen.length === 3,
+		// The message of the end of the run also comes to the chat: the result here is the one of the script.
+		const [read] = await eventually(
+			async () => prompts.filter((prompt) => prompt.includes("Script completed")),
+			(found) => found.length === 1,
 		);
 
-		assert.match(prompts[2] ?? "", /THE HELLO of faux\/faux-1/);
+		assert.match(read ?? "", /THE HELLO of faux\/faux-1/);
 		assert.deepEqual((await sessionsIn(host, project)).sort(), ["Chat", "test: from-agent"]);
 	}));
 
@@ -463,4 +475,171 @@ it("reads the workflows of the project and of the kit", () =>
 		);
 		await host.start({ key: "hello", workflow: "hello", cwd: host.cwd });
 		assert.equal((await host.show("hello", 60_000)).run.result, true);
+	}));
+
+it("brings the question and the end of a run to the chat whose agent started it, once each, also over a restart", () =>
+	onRoam(async (host) => {
+		const chat = await makeSession(host, await makeProject(host));
+		const prompts: string[] = [];
+		// The script builds its question and its result, so that the start in the chat does not contain them.
+		const request = inline(
+			host,
+			"comes-back",
+			`const colour = await input("Which " + "colour?"); return "THE " + colour;`,
+		);
+		const question = "Which colour?";
+		const result = "THE blue";
+
+		host.turns(({ prompt }) => {
+			prompts.push(prompt);
+
+			return prompt.includes("Go.")
+				? { script: `await ${TOOLS}__start(${JSON.stringify(request)}); return "STARTED";` }
+				: { text: "Noted." };
+		});
+		await go(host, chat);
+		const [asked] = await eventually(
+			async () => prompts.filter((prompt) => prompt.includes(question)),
+			(found) => found.length === 1,
+		);
+
+		assert.match(asked ?? "", /comes-back/);
+		assert.match(asked ?? "", /\banswer\b/i, "the message says how to answer");
+		const { run } = await host.show("comes-back");
+
+		await host.answer("comes-back", run.question?.id ?? 0, "blue");
+		await eventually(
+			async () => prompts.filter((prompt) => prompt.includes(result)),
+			(found) => found.length === 1,
+		);
+
+		await host.restartServer();
+		await host.restart();
+		await eventually(host.idle, (idle) => idle);
+		await host.show("comes-back");
+		await eventually(host.idle, (idle) => idle);
+
+		assert.equal(prompts.filter((prompt) => prompt.includes(question)).length, 1, "one turn for the question");
+		assert.equal(prompts.filter((prompt) => prompt.includes(result)).length, 1, "one turn for the end");
+		assert.equal(await countIn(host, chat, question), 1, "one message for the question");
+		assert.equal(await countIn(host, chat, result), 1, "one message for the end");
+	}));
+
+it("sends no message to any session for a run that a person starts", () =>
+	onRoam(async (host) => {
+		const chat = await makeSession(host, await makeProject(host));
+		const prompts: string[] = [];
+
+		host.turns(({ prompt }) => {
+			prompts.push(prompt);
+
+			return { text: "Noted." };
+		});
+
+		for (const [key, from] of [
+			["from-pi", host.pi],
+			["from-chat", chat],
+		] as const) {
+			await host.start(inline(host, key, `return "THE " + await input("Which one?");`), from);
+			const { run } = await eventually(
+				() => host.show(key),
+				(detail) => detail.run.state === "waiting",
+			);
+
+			await host.answer(key, run.question?.id ?? 0, "this one");
+			assert.equal((await host.show(key, 60_000)).run.result, "THE this one");
+		}
+
+		await eventually(host.idle, (idle) => idle);
+		assert.deepEqual(prompts, []);
+		assert.ok(!(await kindsIn(host, chat)).includes("pi.assistant"), "the chat took a turn");
+	}));
+
+it("sends no message for a run that an agent of a run starts", () =>
+	onRoam(async (host) => {
+		const prompts: string[] = [];
+		const inner = inline(host, "inner", `return "INNER " + await input("Which one?");`);
+
+		host.turns(({ prompt }) => {
+			prompts.push(prompt);
+
+			return prompt.includes("start the inner")
+				? { script: `await ${TOOLS}__start(${JSON.stringify(inner)}); return "STARTED";` }
+				: { text: "Noted." };
+		});
+		await host.start(inline(host, "outer", `await agent("start the inner"); return "OUTER";`));
+		const asked = await eventually(
+			() => host.show("inner").catch(() => undefined),
+			(detail) => detail?.run.state === "waiting",
+		);
+
+		await host.answer("inner", asked?.run.question?.id ?? 0, "this one");
+		assert.equal((await host.show("inner", 60_000)).run.result, "INNER this one");
+		assert.equal((await host.show("outer", 60_000)).run.result, "OUTER");
+		await eventually(host.idle, (idle) => idle);
+		assert.deepEqual(
+			prompts.filter((prompt) => prompt.includes("Workflow run inner")),
+			[],
+		);
+	}));
+
+it("places a message once when the server sends it again", () =>
+	onRoam(async (host) => {
+		const chat = await makeSession(host, await makeProject(host));
+		const prompts: string[] = [];
+		const news = [{ id: "thermoloop:again", text: "THE NEWS" }];
+
+		host.turns(({ prompt }) => {
+			prompts.push(prompt);
+
+			return { text: "Noted." };
+		});
+		const runtime = await host.server.host.registry(ServerRuntime, context);
+
+		// What a crash between the message and the write of the run sends again.
+		await host.server.host.root((ctx) => tell(runtime, chat, news, ctx), context);
+		await host.server.host.root((ctx) => tell(runtime, chat, news, ctx), context);
+		await eventually(host.idle, (idle) => idle);
+		assert.equal(await countIn(host, chat, "THE NEWS"), 1);
+		assert.equal(prompts.filter((prompt) => prompt.includes("THE NEWS")).length, 1);
+	}));
+
+it("shows the run in the main conversation of its session with one entry, also after a second start", () =>
+	onRoam(async (host) => {
+		const kind = thermoloopPlugin.id("run");
+		const request = inline(host, "shown", "await sleep(3600000);");
+
+		await host.start(request);
+		const session = await onlySession(host);
+		const isRun = (kinds: string[]) => kinds.filter((each) => each === kind).length;
+
+		await eventually(
+			() => kindsIn(host, session),
+			(kinds) => isRun(kinds) > 0,
+		);
+		await host.start(request);
+		await eventually(host.idle, (idle) => idle);
+		assert.equal(isRun(await kindsIn(host, session)), 1);
+	}));
+
+it("says no more that a run waits once its question was answered or declined", () =>
+	onRoam(async (host) => {
+		for (const settle of ["answer", "decline"] as const) {
+			const key = `settled-${settle}`;
+
+			await host.start(inline(host, key, `return input("Which one?").catch(() => "none");`));
+			const { request } = await onlyQuestion(host);
+
+			await host.asOwner(async (ctx) => {
+				const held = await ctx.get(Request, { request });
+
+				await (settle === "answer" ? held.answer?.({ answer: { text: "this one" } }, ctx) : held.decline?.({}, ctx));
+			});
+			await host.show(key, 60_000);
+			const view = await host.asOwner(async (ctx) => (await ctx.get(Request, { request })).read?.({}, ctx));
+
+			assert.notEqual(view?.outcome ?? null, null);
+			assert.doesNotMatch(`${view?.why} ${view?.description}`, /wait/i);
+			assert.equal(view?.type, RunQuestion.name);
+		}
 	}));

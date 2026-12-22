@@ -57,10 +57,10 @@ Each host has its own store. pi-agents and pi-workflows never use the store of P
 | **It gets a home** | The harness host of the project | A new session in the project |
 | **The engine runs the script** | The same | The same |
 | **A step needs an agent** | The host starts a conversation | The plugin starts a subagent |
-| **You watch** | `/subagent` or `workflows attach` opens the TUI | The session, on any device |
-| **It asks you something** | The chat that started it, or the CLI | The Inbox, also on the phone |
+| **You watch** | `/subagent` or `workflows attach` opens the TUI | The session of the run, on any device: an entry at the top of its chat shows the run live, with its steps and a Stop button |
+| **It asks you something** | The chat that started it, or the CLI | The Inbox, also on the phone, and a message to the chat whose agent started it |
 | **It waits** | No process | No process |
-| **It ends** | The result comes back to the chat | The same |
+| **It ends** | The result comes back to the chat | A message with the result comes to the chat whose agent started it |
 
 Every start carries a key. The same key gives the same run, so a retry never starts a second one. The workflows keep the keys: a host does not know them.
 
@@ -234,7 +234,9 @@ tlh and the published OG packages stay as they are until step 4.
 - Proven in Pi Roam, on its real server with a fake model: an agent starts a run from its chat, a question gets its answer from the Inbox, and an agent goes on after a kill in the middle of its turn.
 - Proven on a process of the harness host with a fake model, by the same suite: the entry of `pi-workflows` runs the workflows there, and the `workflows` command runs `judge` to its end.
 - Proven with a real model on the harness host: `workflows judge` on an open pull request of calibre, also with the host killed while the agent worked, and a script that a person wrote for the OG workflows, unchanged.
-- Not proven: a run of hours, a real model in Pi Roam, how a run looks there, the CLI over Tailscale, the TUI on another host than tlh.
+- Proven in Pi Roam, on its real server with a fake model: a run that an agent started tells the chat of that agent once when it asks and once when it ends, also after a restart of the server and of the sessions. The server sends each message before it keeps the report, with an id that Pi Roam places once, also when the server sends it again. A run that a person started tells no chat. A run that an agent of a run started tells no chat either: the message would go to the main agent of the session of that run, which works for no one.
+- How a run looks in Pi Roam: the start writes one entry of the run in the main conversation of its session. The entry holds only the key, and the page draws it from the verb `show`, live, for an owner of the Pi, with Stop. A write entry starts no turn and adds nothing to the context of the model. The coding app draws a session as its own transcript, so a view of the session or a header item does not show there, and the entry does. Proven on Pi Roam's page stand-ins and on its real server with a fake model; not yet seen in a real Pi Roam.
+- Not proven: a run of hours, a real model in Pi Roam, the CLI over Tailscale, the TUI on another host than tlh.
 - Known: a Pi Roam plugin may import a sibling folder of its repository by a relative path, and refuses a package linked from outside `node_modules`. So the folders import each other by relative paths, and `roam/` needs no build step.
 
 ## 15. Open

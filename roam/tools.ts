@@ -15,9 +15,14 @@ const DESCRIPTIONS: Readonly<Record<VerbName, string>> = {
 	start:
 		"Starts a run of a workflow of the project or of the kit, in a new session next to yours, and answers at once. " +
 		"The same `key` gives the same run, so repeat a start with its key. The agents of the run use your model, unless " +
-		"the config gives a role another one. You need bash on the machine of the server, where the run works.",
+		"the config gives a role another one. You need bash on the machine of the server, where the run works. When the run asks " +
+		"a question or ends, a message comes to this chat: do not wait for it with `show`. An agent of a run gets no " +
+		"message, and waits with `show`.",
 	list: "Lists the runs of this Pi, the newest first.",
-	show: "Shows a run with its steps and its log. With `wait`, it answers once the run ends or asks a question, or after that many milliseconds.",
+	show:
+		"Shows a run with its steps and its log. With `wait`, it answers once the run ends or asks a question, or after that " +
+		"many milliseconds. Outside a run, a run that you started sends a message to this chat when it asks or ends, so " +
+		"you need not wait.",
 	answer:
 		"Answers the open question of a run. `question` is the `question.id` of the run. A run does not take the answer of its own agents.",
 	stop: "Stops a run, with the agents and the commands that it runs.",

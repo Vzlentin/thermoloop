@@ -1,14 +1,18 @@
-// The plugin on the page: the switches of the agent tools in Settings, and the form of a question.
+// The plugin on the page: the switches of the agent tools in Settings, the form of a question, and the view of a run in
+// its session.
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { CheckRow, requestForm, StepsIcon } from "@earendil-works/pi-roam/v1/web";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
-import { RunQuestion, VERB_SWITCHES, WorkflowsKind } from "./contract.ts";
+import { entryRenderer } from "@earendil-works/pi-roam/v1/web/transcript";
+import { RunEntry, RunQuestion, VERB_SWITCHES, WorkflowsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { QuestionForm } from "./question-form.tsx";
+import { QuestionForm, QuestionTitle } from "./question-form.tsx";
+import { RunEntryView } from "./run-view.tsx";
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
-	requestForm(self, RunQuestion, QuestionForm);
+	requestForm(self, RunQuestion, QuestionForm, { description: QuestionTitle, keepDraft: true });
+	entryRenderer(self, RunEntry, RunEntryView);
 	switchesPage(self, WorkflowsKind, {
 		makeRow: CheckRow,
 		title: messages.message("kindTitle"),

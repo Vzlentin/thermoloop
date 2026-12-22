@@ -60,6 +60,8 @@ export interface RoamHost extends Omit<HostUnderTest, "turns"> {
 	asOwner<T>(call: (ctx: RootCtx) => Promise<T>): Promise<T>;
 	/** The sessions that have a process now. */
 	sessions(): Promise<SessionId[]>;
+	/** Stops the server and starts it again on the same data, as `TestServer.restart` does. */
+	restartServer(): Promise<void>;
 	close(): Promise<void>;
 }
 
@@ -100,7 +102,7 @@ export async function openRoamHost(): Promise<RoamHost> {
 		await rm(folder, { recursive: true, force: true });
 	};
 
-	const server = await testServer({ plugins: [repo, TEST_MODEL_PROVIDER, join(folder, "fake-model")] }, context).catch(
+	let server = await testServer({ plugins: [repo, TEST_MODEL_PROVIDER, join(folder, "fake-model")] }, context).catch(
 		async (error: unknown) => {
 			await closeModel();
 			throw error;
@@ -110,7 +112,7 @@ export async function openRoamHost(): Promise<RoamHost> {
 	const owner = await ownerOf(server, context);
 	const pi = await server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
 	const provider = await testModelProvider(server, { workspace: pi, by: owner }, context);
-	const page = await server.client(owner, context);
+	let page = await server.client(owner, context);
 	const choice = { provider, model: ids.model("faux-1"), thinking: "off" } as const;
 
 	const asOwner = <T>(call: (ctx: RootCtx) => Promise<T>) => page.root(call, context);
@@ -124,7 +126,9 @@ export async function openRoamHost(): Promise<RoamHost> {
 		server.host.root(async (ctx) => (await ctx.get(Probe, { session })).active({}, ctx), context);
 
 	return {
-		server,
+		get server() {
+			return server;
+		},
 		owner,
 		pi,
 		cwd: ids.folder(cwd),
@@ -146,6 +150,10 @@ export async function openRoamHost(): Promise<RoamHost> {
 			asOwner(async (ctx) => (await ctx.get(Runs, { workspace: pi })).answer({ key, question, text }, ctx)),
 		stop: (key) => asOwner(async (ctx) => (await ctx.get(Runs, { workspace: pi })).stop({ key }, ctx)),
 		sessions: async () => (await processes()).map(({ session }) => session),
+		async restartServer() {
+			server = await server.restart(context);
+			page = await server.client(owner, context);
+		},
 		async restart() {
 			const killed = await processes();
 			const runtime = await server.host.registry(ServerRuntime, context);

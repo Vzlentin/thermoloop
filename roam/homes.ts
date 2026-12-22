@@ -72,7 +72,8 @@ export function serveRunHomes(host: ServerHost): void {
 
 				const session = sessionOf(workspace);
 
-				await store.claim({ key, session, from }, root);
+				// Only the chat of an agent hears from the run.
+				await store.claim({ key, session, from: by.kind === "person" ? parent : from }, root);
 
 				return session;
 			}, ctx);

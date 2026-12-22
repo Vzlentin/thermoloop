@@ -102,6 +102,9 @@ export const RunIndex = thermoloopPlugin.remote("run-index", {
 	methods: { report: method(obj({ runs: arr(View) }), nul()) },
 });
 
+/** The entry that shows a run in the main conversation of its session. */
+export const RunEntry = thermoloopPlugin.entry<{ key: string }>("run");
+
 const DAY_MS = 86_400_000;
 
 /** The question of a run, as a card in the session of the run and in the Inbox. */
@@ -116,6 +119,19 @@ export const RunQuestion = thermoloopPlugin.request("question", {
 	notice: false,
 	lasts: 90 * DAY_MS,
 	title: messages.message("questionTitle"),
+	// For agents. The page shows `QuestionTitle` in its place.
 	describe: ({ text }) => text,
 	waiting: "The workflow waits for a person",
 });
+
+/** The `report` of a completed run's result, else the result: a string as it is, any other value as JSON. */
+export function reportOf(result: unknown): readonly string[] {
+	if (result === undefined || result === null) return [];
+
+	if (typeof result === "string") return [result];
+	const { report } = result as { report?: unknown };
+
+	if (Array.isArray(report) && report.every((line) => typeof line === "string")) return report;
+
+	return [JSON.stringify(result)];
+}

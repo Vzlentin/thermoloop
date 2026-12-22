@@ -9,20 +9,28 @@ A plugin source that is a folder needs `npm install` in that folder first.
 
 - **A session for each run.** It is in the project or place that the run starts from, and it works in the folder of the
   request. The same key gives the same run and the same session. A start that is refused leaves no session.
+- **The run in its session.** The chat of the session starts with the run: its title, its state, its phase, its steps
+  with the time each took, its question, and its result or its error. It changes while the run goes on. Commands are
+  folded. A press on an agent step opens its subagent, and a press on a run that the run started opens that run below
+  it. Only an owner of the Pi sees the run there, and can stop it.
 - **Agents as subagents.** Each agent of a run is in the Subagents bar of its session. A person can open it and write to
   it.
-- **Questions as requests.** A question of a run is a card in its session and in the Inbox. The first answer goes to the
-  run. A question that got its answer elsewhere leaves the Inbox. When a person declines it, or when it expires after 90
-  days, its step fails with "the question was declined" or "the question expired", and the script can catch that. It
-  also fails, with "the question was not shown", when Pi Roam takes no card for 5 minutes. When the session comes back
-  from the archive, the question gets a new card as soon as the session opens.
+- **Questions as requests.** A question of a run is a card in its session and in the Inbox. The card shows the question
+  as Markdown under a short title, "Question 1", and the Inbox shows the title. The first answer goes to the run. A question that got its answer
+  elsewhere leaves the Inbox. When a person declines it, or when it expires after 90 days, its step fails with "the
+  question was declined" or "the question expired", and the script can catch that. It also fails, with "the question was
+  not shown", when Pi Roam takes no card for 5 minutes. When the session comes back from the archive, the question gets
+  a new card as soon as the session opens.
 - **Workflows** (`vzlentin.thermoloop.workflows`): the agent tools, with one switch per tool in the Settings of a place.
 
 ## For agents
 
 The tools are in the namespace `vzlentin__thermoloop__workflows`:
 
-- `start({ key, workflow, args?, script?, cwd })` starts a run and answers at once.
+- `start({ key, workflow, args?, script?, cwd })` starts a run and answers at once. When the run asks a question or
+  ends, a message comes to the chat of the agent that started it and starts a turn, once each, also after a restart of
+  the server. So the agent need not wait with `show`. A run that a person started, or that an agent of a run started,
+  sends no message.
 - `list({ limit? })` gives the runs of this Pi, the newest first.
 - `show({ key, wait? })` gives a run with its steps and its log. With `wait`, it waits until the run ends or asks.
 - `answer({ key, question, text })` answers the open question of a run. It refuses the agents of the session of that run,

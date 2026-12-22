@@ -68,7 +68,7 @@ export function questionsOf(sources: Sources, flows: () => SharedFlows) {
 
 		return raiseAsAgents(
 			RunQuestion,
-			{ input: { run, question: id, text }, why: `The workflow run ${run} waits for an answer.` },
+			{ input: { run, question: id, text }, why: `From the workflow run ${run}.` },
 			withRequestInvocation(call, context),
 		);
 	};

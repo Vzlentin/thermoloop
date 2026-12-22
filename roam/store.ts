@@ -2,6 +2,7 @@
 import {
 	arr,
 	bool,
+	BACKGROUND_CONTEXT,
 	checkValue,
 	eq,
 	gt,
@@ -12,6 +13,7 @@ import {
 	obj,
 	opt,
 	query,
+	reportError,
 	type Schema,
 	SessionId,
 	sessionOf,
@@ -21,8 +23,10 @@ import {
 	unknown,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { RunView } from "../workflows/verbs.ts";
 import { schemasOf } from "./contract.ts";
+import { type News, newsOf, tell } from "./news.ts";
 import { thermoloopPlugin } from "./plugin.ts";
 import type { ServerHost } from "./principal.ts";
 
@@ -39,8 +43,9 @@ export const RunStore = thermoloopPlugin.local("run-store", {
 		 * one of its agents started that run, or a run above that run.
 		 */
 		isWithin: method(obj({ key: str(), session: SessionId }), bool()),
-		/** Gives the run a session, unless it has one. `from` is the session or the place that it starts from. */
+		/** Gives the run a session, unless it has one. `from` is the session of the agent that starts it, else a place. */
 		claim: method(obj({ key: str(), session: SessionId, from: WorkspaceId })),
+		/** Keeps the runs, and tells the chat whose agent started a run when that run asks a question or ends. */
 		report: method(obj({ session: SessionId, runs: arr(View) })),
 		/** The runs that a session reported, the newest first. */
 		list: method(obj({ limit: opt(int()) }), Views),
@@ -54,7 +59,10 @@ const RunRows = thermoloopPlugin.table("runs", {
 	columns: {
 		key: str(),
 		session: SessionId,
-		/** Only for the run that the session was made for, and not for its child runs. */
+		/**
+		 * The session of the agent that started the run, else the place of its session. Only for the run that the session
+		 * was made for, and not for its child runs.
+		 */
 		from: opt(WorkspaceId),
 		/** 0 before the first report. */
 		startedAt: int(),
@@ -68,6 +76,20 @@ const RunRows = thermoloopPlugin.table("runs", {
 export function serveRunStore(host: ServerHost): void {
 	host.serve(RunStore, (_params, self) => {
 		const rows = self.table(RunRows);
+		const runtime = self.registry(ServerRuntime);
+
+		/** Whether a run lives in `session`. Its main agent works for no one, so it gets no news. */
+		const hasRuns = async (tx: Tx, session: SessionId): Promise<boolean> => {
+			// `by_session`.
+			for await (const _ of tx.rows(
+				rows,
+				query(RunRows).where((run) => eq(run.session, session)),
+			)) {
+				return true;
+			}
+
+			return false;
+		};
 
 		/** The session `at` and the sessions of the runs above it. A session that no run was made in is a chat: none. */
 		const lineOf = async (tx: Tx, at: WorkspaceId): Promise<SessionId[]> => {
@@ -110,8 +132,34 @@ export function serveRunStore(host: ServerHost): void {
 
 					return null;
 				}, ctx),
-			report: ({ session, runs }, ctx) =>
-				self.tx(async (tx) => {
+			report: async ({ session, runs }, ctx) => {
+				// The news before the write, so a crash between the two sends them again, with the same ids.
+				const told = await self.tx(async (tx) => {
+					const found: { from: WorkspaceId; news: News[] }[] = [];
+
+					for (const run of runs) {
+						const known = await tx.get(rows, { key: run.key });
+
+						if (known?.session !== session || known.from === undefined) continue;
+						const before = checkValue(View, known.view) === undefined ? (known.view as RunView) : undefined;
+						const news = newsOf(session, before, run);
+
+						if (news.length > 0 && !(await hasRuns(tx, sessionOf(known.from)))) {
+							found.push({ from: known.from, news });
+						}
+					}
+
+					return found;
+				}, ctx);
+
+				for (const { from, news } of told) {
+					// A session that is gone takes no news, and the index goes on.
+					await tell(runtime, from, news, ctx).catch((error: unknown) =>
+						reportError("thermoloop: tell the chat of a run", error, BACKGROUND_CONTEXT),
+					);
+				}
+
+				return self.tx(async (tx) => {
 					for (const run of runs) {
 						const known = await tx.get(rows, { key: run.key });
 
@@ -129,7 +177,8 @@ export function serveRunStore(host: ServerHost): void {
 					}
 
 					return null;
-				}, ctx),
+				}, ctx);
+			},
 			list: ({ limit = Number.POSITIVE_INFINITY }, ctx) =>
 				self.tx(async (tx) => {
 					const views: RunView[] = [];
