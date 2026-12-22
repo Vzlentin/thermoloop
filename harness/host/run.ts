@@ -10,15 +10,13 @@ import * as durable from "@earendil-works/pi-durable";
 import { createRegistry, type Extension, Harness, type HarnessSettings } from "@earendil-works/pi-durable";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { childContext, PI_TRUST } from "../children/context.ts";
+import { childContext, savedTrust } from "../children/context.ts";
 import type { Place } from "../children/library.ts";
 import { piDefaults } from "../children/model.ts";
 import { onLines } from "../protocol/lines.ts";
 import { statePaths } from "../protocol/paths.ts";
 import { errorMessage, HOST_CLOSING, type Reply, STORE_LOCK_WAIT_MS } from "../protocol/requests.ts";
-import { savedTrust } from "../protocol/trust.ts";
 import type { Send } from "../tool.ts";
-import { BASH_TIMEOUT_SECONDS, bashTimeoutExtension } from "./bash-timeout.ts";
 import { type Connection, serveWatch, type WatchOptions } from "./connection.ts";
 import { deliver } from "./deliveries.ts";
 import { type Base, handleRequest } from "./dispatch.ts";
@@ -36,6 +34,9 @@ import { subagentTool } from "./tools.ts";
 /** The host exits after this long with no connection, no work, no sleep that ends, no busy entry and no request. */
 const IDLE_EXIT_MS = 5 * 60_000;
 const IDLE_CHECK_MS = 60_000;
+
+/** The time after which a bash call that sets no timeout stops. */
+const BASH_TIMEOUT_SECONDS = 300;
 
 /** How long the close waits for the replies to reach clients that do not read them. */
 const REPLY_WRITE_MS = 2000;
@@ -86,7 +87,7 @@ export async function runHost(options: {
 	const agentDir = getAgentDir();
 
 	// The settings and the packages of the host directory, as a Pi session there with the saved trust has them.
-	const projectTrusted = savedTrust(hostCwd, PI_TRUST);
+	const projectTrusted = savedTrust(hostCwd);
 	const settings = SettingsManager.create(hostCwd, agentDir, { projectTrusted });
 
 	const warn = (cause: unknown) => process.stderr.write(`warning: ${errorMessage(cause)}\n`);
@@ -136,13 +137,7 @@ export async function runHost(options: {
 	// The MCP servers of the host, which connect once the harness is open.
 	const mcp = new HostMcp({ registry, sandbox, agentDir, cwd: hostCwd, trusted: projectTrusted, models, warn });
 
-	const selected = [
-		childContext(),
-		subagentTool(send),
-		bashTimeoutExtension(bashTimeoutSeconds),
-		...mcp.extensions,
-		...entries.extensions,
-	];
+	const selected = [childContext(bashTimeoutSeconds), subagentTool(send), ...mcp.extensions, ...entries.extensions];
 
 	try {
 		for (const extension of selected) registry.install(extension);

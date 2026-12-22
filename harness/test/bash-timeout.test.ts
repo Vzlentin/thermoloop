@@ -3,7 +3,7 @@ import { type Host, runHost } from "../host/run.ts";
 import { MAIN_HOST, hostDir } from "../protocol/hosts.ts";
 import { scriptResults, cli, handleOf, models, requests, scripts, setUp, tearDown } from "./helpers.ts";
 
-const DEFAULT_LINE = "Command stopped after 1 seconds: it set no timeout. Set a timeout to run longer.";
+const DEFAULT_LINE = "Command timed out after 1 seconds";
 
 let host: Host | undefined;
 
@@ -26,7 +26,7 @@ async function run(prompt: string, calls: Parameters<typeof scripts.set>[1]): Pr
 }
 
 describe("the default timeout of a hosted bash call", () => {
-	it("stops a call that sets no timeout after the default, with a line that asks for a timeout", async () => {
+	it("stops a call that sets no timeout after the default", async () => {
 		const [result] = await run("No timeout", [
 			{ name: "bash", arguments: { command: "echo started; sleep 30; echo finished" } },
 		]);
@@ -44,13 +44,12 @@ describe("the default timeout of a hosted bash call", () => {
 		expect(result).toContain("done");
 	});
 
-	it("gives the timeout line of bash when the timeout of the model fires", async () => {
+	it("stops a call at the timeout that the model sets", async () => {
 		const [result] = await run("Model timeout", [
 			{ name: "bash", arguments: { command: "echo x; sleep 30", timeout: 1.5 } },
 		]);
 
 		expect(result).toContain("Command timed out after 1.5 seconds");
-		expect(result).not.toContain("Command stopped after");
 	});
 
 	it("states the default in the declaration of bash", async () => {
