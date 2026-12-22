@@ -5,15 +5,7 @@
 import { randomBytes } from "node:crypto";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import {
-	type ConversationId,
-	defineDoc,
-	type Harness,
-	InboxDoc,
-	LiveDoc,
-	type SubmissionId,
-	type Tx,
-} from "@earendil-works/pi-durable";
+import { type ConversationId, defineDoc, type Harness, InboxDoc, LiveDoc, type Tx } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { boundedReplay } from "../children/checkpoint.ts";
@@ -70,27 +62,22 @@ export async function spawnedHandle(harness: Harness, requestId: string): Promis
 export async function addRecord(
 	tx: Tx,
 	requestId: string,
-	child: {
-		readonly caller: string;
-		readonly conversationId: ConversationId;
-		readonly name: string | undefined;
-	},
+	{ caller, conversationId, name }: Pick<ChildRecord, "caller" | "conversationId"> & { name: string | undefined },
 ): Promise<void> {
 	const current = await tx.doc(ChildRecords);
 	let fresh = randomBytes(3).toString("hex");
 
 	while (Object.hasOwn(current.children, fresh)) fresh = randomBytes(3).toString("hex");
 
-	let record: ChildRecord = {
-		caller: child.caller,
+	current.children[fresh] = {
+		...(name === undefined ? {} : { name }),
+		caller,
 		createdAt: new Date().toISOString(),
-		conversationId: child.conversationId,
+		conversationId,
 		requests: [],
 		read: 0,
 	};
 
-	if (child.name !== undefined) record = { name: child.name, ...record };
-	current.children[fresh] = record;
 	current.requests[requestId] = fresh;
 }
 
@@ -114,19 +101,15 @@ export async function markUserAbort(harness: Harness, handle: string): Promise<v
 		const inputs = (await tx.doc(LiveDoc, record.conversationId)).run?.inputs ?? [];
 		const items = (await tx.doc(InboxDoc, record.conversationId)).items;
 		const queued = items.flatMap((item) => (item.mode !== "write" && item.onAbort !== "keep" ? [item.id] : []));
-		const ids: SubmissionId[] = [...inputs, ...queued];
-		const requestIds: string[] = [];
+		const aborted = new Set(record.abortedByUser);
 
-		for (const id of ids) {
+		for (const id of [...inputs, ...queued]) {
 			const requestId = (await tx.submission(id))?.requestId;
 
-			if (requestId !== undefined) requestIds.push(requestId);
+			if (requestId !== undefined) aborted.add(requestId);
 		}
 
-		const known = new Set(record.abortedByUser ?? []);
-		const added = [...new Set(requestIds)].filter((id) => !known.has(id));
-
-		if (added.length > 0) record.abortedByUser = [...known, ...added];
+		record.abortedByUser = [...aborted];
 	}, context);
 }
 
@@ -278,12 +261,12 @@ function cutAnswer(text: string): string {
 	const encoded = Buffer.from(text, "utf8");
 
 	if (encoded.length <= MAX_TEXT.bytes) return text;
-	// A UTF-8 continuation byte (`10xxxxxx`) at the cut means that a character starts before the cut and ends after it.
-	let end = MAX_TEXT.bytes;
+	// A stream leaves out the character that the cut splits.
+	const kept = new TextDecoder("utf-8", { ignoreBOM: true }).decode(encoded.subarray(0, MAX_TEXT.bytes), {
+		stream: true,
+	});
 
-	while (end > 0 && ((encoded[end] ?? 0) & 0xc0) === 0x80) end -= 1;
-
-	return `${encoded.toString("utf8", 0, end)}\n${CUT_LINE}`;
+	return `${kept}\n${CUT_LINE}`;
 }
 
 /** The requests whose answers a wait gives before its own, and the new `read` of the child record. */

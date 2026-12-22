@@ -6,7 +6,6 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import type { Models } from "@earendil-works/pi-ai/models";
 import * as durable from "@earendil-works/pi-durable";
 import type {
-	AgentChange,
 	Conversation,
 	ConversationId,
 	DocumentReader,
@@ -216,9 +215,6 @@ export type Child = {
 	close(context: Context): Promise<ConversationId[]>;
 };
 
-/** The last request of a conversation before an admission, and the ID of its submission when it has one. */
-type CurrentLast = { readonly request: string | null; readonly submission: SubmissionId | undefined };
-
 type OwnerState = { kind: "task"; taskId: number; group?: string } | { kind: "detached" };
 
 /** The kind of the document of each conversation that the library opened, with its lineage, owner and state. */
@@ -362,34 +358,6 @@ async function answerIn(tx: Tx, id: ConversationId, request: string): Promise<Ok
 	return { status: "ok", text, entry };
 }
 
-/**
- * The last request of `id` and the ID of its submission, read before the admission of a new request: `setLast`
- * needs them after it, when `tx` reads no more tables.
- */
-async function readLast(tx: Tx, id: ConversationId): Promise<CurrentLast> {
-	const request = (await tx.doc(ChildDoc, id)).lastRequest;
-	const submission = request === null ? undefined : (await tx.submissionByRequest(id, request))?.id;
-
-	return { request, submission };
-}
-
-/**
- * Makes `requestId`, admitted as `submission`, the last request of `id`, unless `current`, the last request before
- * the admission, has a newer submission, so a repeat of an older request does not move it back.
- */
-async function setLast(
-	tx: Tx,
-	id: ConversationId,
-	current: CurrentLast,
-	requestId: string,
-	submission: SubmissionId,
-): Promise<void> {
-	if (current.request === requestId) return;
-
-	if (current.submission !== undefined && current.submission > submission) return;
-	(await tx.doc(ChildDoc, id)).lastRequest = requestId;
-}
-
 /** The state of the turns of `id`. */
 async function turnState(place: Place, id: ConversationId, context: Context): Promise<TurnState> {
 	const live = await place.store.snapshot(durable.LiveDoc, id, context);
@@ -437,9 +405,12 @@ function makeChild(place: Place, id: ConversationId, childLineage: Lineage, conv
 	const sendIn = async (tx: Tx, input: Input, schema?: JsonObject) => {
 		// A request that is still pending keeps its ask.
 		if (await admitNew(tx, input.requestId)) await prepareAnswer(tx, id, input.requestId, schema);
-		const current = await readLast(tx, id);
+		const doc = await tx.doc(ChildDoc, id);
+		const last = doc.lastRequest === null ? undefined : await tx.submissionByRequest(id, doc.lastRequest);
 		const submission = await conversation.admit(tx, input);
-		await setLast(tx, id, current, input.requestId, submission);
+
+		// A repeat of an older request does not move the last one back.
+		if (last === undefined || last.id <= submission) doc.lastRequest = input.requestId;
 		await recordSubmission(tx, id, input.requestId, submission);
 	};
 
@@ -704,14 +675,13 @@ async function open(
 		if (known.conversation !== null) return undefined;
 
 		const child = await tx.createConversation({ ownership: { kind: "task", taskId: ownerTask } });
-		let change: AgentChange = { model, thinkingLevel };
-
-		if (cwd !== undefined) change = { ...change, cwd };
-
-		if (tools !== undefined) change = { ...change, tools };
-
-		if (spec.instructions !== undefined) change = { ...change, instructions: spec.instructions };
-		await durable.configure(tx, child.id, change);
+		await durable.configure(tx, child.id, {
+			model,
+			thinkingLevel,
+			...(cwd === undefined ? {} : { cwd }),
+			...(tools === undefined ? {} : { tools }),
+			...(spec.instructions === undefined ? {} : { instructions: spec.instructions }),
+		});
 		// The child keeps the extensions of the owner's agent, and selects the answer extension too.
 		const agent = await tx.doc(durable.AgentDoc, child.id);
 		const answerName = answerExtension.name;
@@ -734,16 +704,14 @@ async function open(
 			}
 		}
 
-		const state: ChildDocState = {
+		// The other fields start as `ChildDoc` says.
+		const state: Partial<ChildDocState> = {
 			key,
 			root,
 			parent: spec.parent ?? null,
 			depth,
 			limit,
 			owner: ownerState(owner),
-			children: [],
-			lastRequest: null,
-			closed: false,
 		};
 
 		Object.assign(await tx.doc(ChildDoc, child.id), state);
