@@ -18,8 +18,8 @@ import type { Children, Place } from "../children/library.ts";
 import { readEntries } from "../protocol/entries.ts";
 import { type ConfiguredOptions, readEntryOptions } from "../protocol/entry-options.ts";
 import { Json } from "../protocol/requests.ts";
+import type { WatchOptions } from "./connection.ts";
 import type { EntryDelivery } from "./deliveries.ts";
-import type { EntryWatchOptions } from "./entry-requests.ts";
 
 /** A request line of a type that an entry serves: a JSON object with its type. */
 export const EntryLine = Type.Intersect([Type.Object({ type: Type.String() }), Type.Record(Type.String(), Json)]);
@@ -48,7 +48,7 @@ const EntryRequest = Type.Union([
 	}),
 	Type.Object({
 		...EntryRequestFields,
-		watch: Type.Unsafe<(request: EntryLine, options: EntryWatchOptions) => Promise<JsonValue>>(
+		watch: Type.Unsafe<(request: EntryLine, options: WatchOptions) => Promise<JsonValue>>(
 			Type.Function([Type.Unknown(), Type.Unknown()], Type.Unknown()),
 		),
 		handle: Type.Optional(Type.Never()),

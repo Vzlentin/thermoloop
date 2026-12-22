@@ -173,7 +173,7 @@ export async function childTarget(handler: TargetHost, handle: string, record: C
 
 	return {
 		conversation: child.conversation,
-		info: () => childInfo(handler, handle, record),
+		info: () => childInfo(handler, handle),
 		send: async (input: Input, options?: SendOptions) => {
 			await child.send(input, context, options);
 		},

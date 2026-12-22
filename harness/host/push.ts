@@ -10,6 +10,7 @@ import type { CommitChange, CommitObservation, Conversation, Tx } from "@earendi
 import type { Answer, Child, Input } from "../children/library.ts";
 import { deliveryText } from "../protocol/labels.ts";
 import { type Delivery, HOST_CLOSING } from "../protocol/requests.ts";
+import type { Connection } from "./connection.ts";
 import { DELIVERIES_KIND, type QueuedDelivery, readDeliveries, removeDelivery, waitsDelivery } from "./deliveries.ts";
 import {
 	type ChildRecord,
@@ -30,15 +31,6 @@ const context = BACKGROUND_CONTEXT;
 
 /** What the push uses of the host. */
 export type PushHost = TargetHost & { readonly warn: (cause: unknown) => void };
-
-/**
- * The socket of a request, and a hook that runs `run` once the reply goes to the socket. `written` resolves once the
- * write ends, with false when it failed.
- */
-export type Connection = {
-	readonly socket: Socket;
-	afterReply(run: (written: Promise<boolean>) => void): void;
-};
 
 /** An open `answers` request. */
 type Listener = {
@@ -201,17 +193,17 @@ export class Push {
 	}
 
 	/**
-	 * Opens the `answers` request of `caller` on `reply`, in place of an older one, which gets an error. The reply comes
+	 * Opens the `answers` request of `caller` on its connection, in place of an older one, which gets an error. The reply comes
 	 * with the next deliveries that a sweep pushes to the caller. They become read only at its ack: when the write fails,
 	 * or the socket closes first, they stay unread for the next request or a `wait`.
 	 */
-	listen(caller: string, reply: Connection, signal: AbortSignal): Promise<readonly Delivery[]> {
+	listen(caller: string, { socket, signal, afterReply }: Connection): Promise<readonly Delivery[]> {
 		const deliveries = Promise.withResolvers<readonly Delivery[]>();
 		const ack = Promise.withResolvers<boolean>();
-		reply.afterReply((written) => void this.#awaitAck(reply.socket, written).then(ack.resolve));
+		afterReply((written) => void this.#awaitAck(socket, written).then(ack.resolve));
 
 		const listener: Listener = {
-			socket: reply.socket,
+			socket,
 			acked: ack.promise,
 			resolve: deliveries.resolve,
 			reject: deliveries.reject,

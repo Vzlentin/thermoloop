@@ -8,7 +8,6 @@ import type { Models } from "@earendil-works/pi-ai/models";
 import type * as Durable from "@earendil-works/pi-durable";
 import type {
 	AgentChange,
-	CommitChange,
 	Conversation,
 	ConversationId,
 	DocumentReader,
@@ -278,7 +277,7 @@ type CurrentLast = { readonly request: string | null; readonly submission: Submi
 type OwnerState = { kind: "task"; taskId: number; group?: string } | { kind: "detached" };
 
 /** The kind of the document of each conversation that the library opened, with its lineage, owner and state. */
-const CHILD_DOC_KIND = "pi-subagent.child";
+export const CHILD_DOC_KIND = "pi-subagent.child";
 
 type ChildDocState = {
 	key: string;
@@ -294,19 +293,6 @@ type ChildDocState = {
 	/** Ended until the next input. */
 	closed: boolean;
 };
-
-/**
- * Whether the child `id` is ended after `change`, a change of its document, such as the commit that ends or resumes it.
- * Nothing for another change.
- */
-export function endAfter(change: CommitChange, id: ConversationId): boolean | undefined {
-	if (change.type !== "document" || change.kind !== "change") return undefined;
-
-	if (change.record.kind !== CHILD_DOC_KIND || change.conversationId !== id) return undefined;
-
-	// SAFETY: only `ChildDoc` has the kind `CHILD_DOC_KIND`, and its value is a `ChildDocState`.
-	return (change.value as ChildDocState).closed;
-}
 
 export function createChildren(durable: typeof Durable): Children {
 	const ChildDoc = durable.defineDoc<ChildDocState>({

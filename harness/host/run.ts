@@ -19,16 +19,16 @@ import { errorMessage, HOST_CLOSING, type Reply, STORE_LOCK_WAIT_MS } from "../p
 import { savedTrust } from "../protocol/trust.ts";
 import type { Send } from "../tool.ts";
 import { BASH_TIMEOUT_SECONDS, bashTimeoutExtension } from "./bash-timeout.ts";
+import { type Connection, serveWatch, type WatchOptions } from "./connection.ts";
 import { deliver } from "./deliveries.ts";
 import { type Base, handleRequest } from "./dispatch.ts";
 import { loadEntries } from "./entries.ts";
-import { serveEntryRequest } from "./entry-requests.ts";
 import { ConversationEnvs } from "./envs.ts";
 import { HARNESS_INSTALL, watchInstall } from "./install.ts";
 import { takeLock } from "./lock.ts";
 import { HostMcp } from "./mcp.ts";
-import { type Connection, Push } from "./push.ts";
-import { CORE_TYPES, isPassive, parseLine } from "./request-lines.ts";
+import { Push } from "./push.ts";
+import { CORE_TYPES, isPassive, type Line, parseLine } from "./request-lines.ts";
 import { SESSION_END_MS, Sessions } from "./sessions.ts";
 import { library } from "./targets.ts";
 import { subagentTool } from "./tools.ts";
@@ -216,6 +216,17 @@ export async function runHost(options: {
 		promise.then(settle, settle);
 	};
 
+	const serve = (line: Line, connection: Connection): Promise<unknown> => {
+		const { signal } = connection;
+
+		if (line.kind === "core") return handleRequest(line.request, { ...base, signal, connection });
+		const { request, served } = line;
+
+		return served.handle === undefined
+			? serveWatch(connection, (watch: WatchOptions) => served.watch(request, watch))
+			: served.handle(request, { signal });
+	};
+
 	const server = createServer((socket) => {
 		connections.add(socket);
 		const abort = new AbortController();
@@ -227,7 +238,8 @@ export async function runHost(options: {
 			queue = queue.then(async () => {
 				let reply: Reply;
 				let afterReply: ((written: Promise<boolean>) => void) | undefined;
-				const connection: Connection = { socket, afterReply: (run) => (afterReply = run) };
+				const { signal } = abort;
+				const connection: Connection = { socket, signal, afterReply: (run) => (afterReply = run) };
 
 				try {
 					// A line that comes while the host closes runs no handler.
@@ -236,12 +248,7 @@ export async function runHost(options: {
 
 					if (!isPassive(parsed)) lastActivity = Date.now();
 
-					const value =
-						parsed.kind === "core"
-							? await handleRequest(parsed.request, { ...base, signal: abort.signal, connection })
-							: await serveEntryRequest(parsed.served, parsed.request, abort.signal, connection);
-
-					reply = { ok: true, value };
+					reply = { ok: true, value: await serve(parsed, connection) };
 				} catch (error) {
 					reply = { ok: false, error: errorMessage(error) };
 				}

@@ -11,8 +11,9 @@ import { type ModelChoice, subagentModel } from "../children/model.ts";
 import { CLI_CALLER } from "../protocol/env.ts";
 import { type ChildInfo, type Request, PROTOCOL_VERSION, type Replies, ThinkingLevel } from "../protocol/requests.ts";
 import { parseHandle, parseTarget, type Target } from "../protocol/target.ts";
+import { type Connection, serveWatch } from "./connection.ts";
 import { queueDelivery } from "./deliveries.ts";
-import type { Connection, Push } from "./push.ts";
+import type { Push } from "./push.ts";
 import { queryConversation } from "./query.ts";
 import {
 	addRecord,
@@ -45,7 +46,7 @@ import {
 	target,
 	turnRunning,
 } from "./targets.ts";
-import { serveWatch } from "./watch.ts";
+import { watchConversation } from "./watch.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -209,13 +210,13 @@ async function answers(request: Extract<Request, { type: "answers" }>, handler: 
 	if (handler.connection === undefined) throw new Error("answers needs a connection");
 	await handler.sessions.listen(request.caller, handler.connection.socket, request.session);
 
-	return handler.push.listen(request.caller, handler.connection, handler.signal);
+	return handler.push.listen(request.caller, handler.connection);
 }
 
 function watch(ref: Target, handler: Handler): Promise<Replies["watch"]> {
 	if (handler.connection === undefined) throw new Error("A watch needs a connection");
 
-	return serveWatch(handler, ref, handler.connection);
+	return serveWatch(handler.connection, (options) => watchConversation(handler, ref, options));
 }
 
 async function list(request: Extract<Request, { type: "list" }>, handler: Handler): Promise<Replies["list"]> {

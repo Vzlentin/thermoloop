@@ -30,7 +30,7 @@ describe("watch", () => {
 			const ended = () => watched.lines.findIndex((line) => line.child.state === "ended");
 			await until(() => watched.lines.slice(ended() + 1).some((line) => line.child.state === "idle"));
 
-			const changes = watched.lines.map((line) => JSON.stringify(line.change));
+			const changes = watched.lines.map((line) => JSON.stringify(line.ops));
 			expect(changes.some((change) => change.includes("Answer to Resume the watched"))).toBe(true);
 			expect(closed).toBe(false);
 		} finally {

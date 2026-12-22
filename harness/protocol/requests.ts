@@ -1,9 +1,9 @@
+import type { Op } from "@earendil-works/chord/delta";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { ConversationView } from "@earendil-works/pi-durable";
 import { type Static, Type } from "typebox";
 import { withTarget } from "./target.ts";
-import type { ViewChange } from "./view-change.ts";
 
 /** The version of the protocol between a client and the host, for information only: no side refuses on it. */
 export const PROTOCOL_VERSION = 1;
@@ -222,10 +222,10 @@ export type Replies = {
 };
 
 /**
- * An event of a watch after its reply, sent as `{ event: WatchLine }`: the change of one commit, or an empty change
- * after a rename, an end or a resume.
+ * An event of a watch after its reply: the ops of a commit, which `applyImmutable` of `@earendil-works/chord/delta`
+ * applies to the view, or none after another change of the child, such as a rename.
  */
-export type WatchLine = { readonly change: ViewChange; readonly child: ChildInfo };
+export type WatchLine = { readonly ops: readonly Op[]; readonly child: ChildInfo };
 
 /**
  * What the host pushes to a caller: the answers of a child, as `wait` gives them, or its error when `failed`,

@@ -7,7 +7,8 @@ import { type ConversationId, Harness } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import type { Owner, Place } from "../children/library.ts";
-import { type Connection, Push } from "../host/push.ts";
+import type { Connection } from "../host/connection.ts";
+import { Push } from "../host/push.ts";
 import { type ChildRecord, ChildRecords, markRead } from "../host/records.ts";
 import { type SavedSession, Sessions, SessionsDoc, savedSessions } from "../host/sessions.ts";
 import { library } from "../host/targets.ts";
@@ -134,10 +135,12 @@ function pushOn(): Push {
  */
 function fakeConnection(push: Push) {
 	const socket = new Socket();
+	const closing = new AbortController();
 	let afterReply: ((written: Promise<boolean>) => void) | undefined;
 
 	return {
-		connection: { socket, afterReply: (run) => (afterReply = run) } satisfies Connection,
+		abort: () => closing.abort(),
+		connection: { socket, signal: closing.signal, afterReply: (run) => (afterReply = run) } satisfies Connection,
 		written: () => {
 			afterReply?.(Promise.resolve(true));
 			afterReply = undefined;
@@ -188,7 +191,6 @@ describe("push close", () => {
 
 		const push = pushOn();
 		const fake = fakeConnection(push);
-		const signal = new AbortController();
 		let closed: Promise<void> | undefined;
 		let reopened: Push | undefined;
 
@@ -210,7 +212,7 @@ describe("push close", () => {
 		try {
 			expect(push.delivering()).toBe(false);
 			holdLook = true;
-			const listening = push.listen("settle-session", fake.connection, new AbortController().signal);
+			const listening = push.listen("settle-session", fake.connection);
 			await holdingLook.promise;
 			expect(push.delivering()).toBe(true);
 			releaseLook.resolve();
@@ -231,15 +233,15 @@ describe("push close", () => {
 			expect(await recordOf("settle")).toMatchObject({ read: 1 });
 
 			reopened = pushOn();
-			const again = reopened.listen("settle-session", fakeConnection(reopened).connection, signal.signal);
+			const late = fakeConnection(reopened);
+			const again = reopened.listen("settle-session", late.connection);
 			expect(await settlesWithin(again, 500)).toBe(false);
-			signal.abort();
+			late.abort();
 			await again.catch(() => undefined);
 		} finally {
 			releaseLook.resolve();
 			release.resolve();
 			held.mockRestore();
-			signal.abort();
 			// A reply that waits for its ack ends at the close of its socket, so the close below does not hang.
 			fake.written();
 			fake.connection.socket.destroy();

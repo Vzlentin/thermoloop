@@ -26,7 +26,7 @@ A command starts the host when none runs. The host of a command is `--host <name
 
 In the bash of an agent, the caller of a command is that agent. The `subagent` tool of a child does what the commands do. When a child finishes, the host sends its answer to its caller: as input to a child, or in the reply of the open `answers` request of a Pi session (`client/answers.ts`).
 
-A program that shows an agent opens a `watch` on it (`Client.watch` of `client/client.ts`): the whole conversation, then a line for each change, which `applyChange` of `protocol/view-change.ts` applies. An `input` request sends the words of the user, and `abort` stops the turn.
+A program that shows an agent opens a `watch` on it (`Client.watch` of `client/client.ts`): the whole conversation, then the ops of each change, which `applyImmutable` of `@earendil-works/chord/delta` applies. An `input` request sends the words of the user, and `abort` stops the turn.
 
 A child sees its folder as a Pi session there does: `AGENTS.md`, skills, trust and the MCP servers of `mcp.json`, which its codemode scripts call. It gets no Pi extensions. These keys of Pi's `settings.json` count: `subagentModel`, `subagentThinkingLevel`, `agentDepthLimit` (default 4) and `queryModel`.
 
