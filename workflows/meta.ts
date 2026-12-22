@@ -64,9 +64,12 @@ const literal = compile(Literal);
 export type Placement = "here" | "repo" | "worktree";
 
 export type Meta = {
+	readonly description: string | undefined;
 	/** Undefined for a script without `meta`, which takes any argument. */
 	readonly args: Readonly<Record<string, ArgSpec>> | undefined;
 	readonly placement: Placement;
+	/** The exit code of each status that the script returns. */
+	readonly exit: Readonly<Record<string, number>> | undefined;
 };
 
 /** The arguments that place a run, which the script does not get. */
@@ -90,7 +93,7 @@ export function programOf(source: string): string {
 export async function readMeta(source: string, name: string): Promise<Meta> {
 	const found = DECLARATION.exec(source);
 
-	if (found === null) return { args: undefined, placement: "here" };
+	if (found === null) return { description: undefined, args: undefined, placement: "here", exit: undefined };
 	const value = await evaluate(source.slice(found[0].length), name);
 
 	if (!literal.check(value)) {
@@ -99,14 +102,14 @@ export async function readMeta(source: string, name: string): Promise<Meta> {
 		throw new Error(`${name}: meta${problem?.path.replaceAll("/", ".")} ${problem?.message}`);
 	}
 
-	const { args = {}, worktree = false, repo = false } = value;
+	const { description, args = {}, worktree = false, repo = false, exit } = value;
 
 	if (worktree && repo) throw new Error(`${name}: meta.repo is for a script without meta.worktree`);
 	const placement = worktree ? "worktree" : repo ? "repo" : "here";
 
 	checkSpecs(args, placement, name);
 
-	return { args, placement };
+	return { description, args, placement, exit };
 }
 
 /** The value of the object literal that `text` starts with. */

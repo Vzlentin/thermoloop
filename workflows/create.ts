@@ -29,8 +29,10 @@ export async function createRun(
 
 	if (source === undefined) throw new Error(`no workflow ${workflow}`);
 	checkPrompts(source, workflow, bundle.prompts);
-	const unplaced = { workflow, meta: await readMeta(source, workflow), args, cwd, key, runsDir };
-	const base = { workflow, source, startedAt, steps: [], log: [] };
+	const meta = await readMeta(source, workflow);
+	const unplaced = { workflow, meta, args, cwd, key, runsDir };
+	const exit = meta.exit === undefined ? {} : { exit: meta.exit };
+	const base = { workflow, source, ...exit, startedAt, steps: [], log: [] };
 
 	if (parent === undefined) return { ...base, ...(await placeRoot(unplaced)), root: key, prompts: {} };
 	const { prompts, ...placed } = await placeChild(unplaced, bundle);

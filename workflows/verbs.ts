@@ -43,6 +43,8 @@ export const RunView = obj({
 	question: opt(obj({ id: int({ minimum: 1 }), text: str() })),
 	/** What the script returned. */
 	result: opt(unknown()),
+	/** The exit code of a completed run, from `meta.exit` by the status of its result. */
+	exit: opt(int()),
 	error: opt(str()),
 	/** The key of the run that started this one. */
 	parent: opt(str()),
