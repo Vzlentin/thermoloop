@@ -1,0 +1,234 @@
+# Thermoloop: how it fits together
+
+One repository, `thermoloop`. One kit of workflows and one engine, which run the same way in pi-coding-agent and in Pi Roam.
+
+**Open** marks what is not agreed yet. Everything else is decided or follows from a decision.
+
+## 1. The idea
+
+Pi Roam and the harness are both hosts of **pi-durable**. So pi-durable is the common language, and thermoloop invents none of its own:
+
+- The workflows are **one pi-durable extension**. A host installs it.
+- An agent is a **pi-durable conversation**. The TUI and the page of Pi Roam both show its view.
+- A step is a **tool call**. A script calls the tools that its host has.
+
+One conformance suite (`workflows/test/conformance.ts`) runs against every host, so "the same everywhere" is a check.
+
+The rule that keeps it clean: **what pi-durable can express is written once, in the shared part. A host only adds what needs a place, a person or a screen.**
+
+```mermaid
+flowchart TB
+  KIT["kit: scripts and prompts"] --> WF["workflows: one pi-durable extension and five verbs"]
+  WF --> PIW["pi-workflows"]
+  WF --> ROAM["Pi Roam plugin, with the board"]
+  HAR["harness: agents and store on a machine with Pi"] --> PIA["pi-agents"]
+  TUI["tui: shows a conversation"] --> PIA
+  PIA --> PIW
+```
+
+An arrow means "is part of". Three packages reach a user, and each one only assembles:
+
+| Package | Is |
+| --- | --- |
+| **pi-agents** | harness + tui |
+| **pi-workflows** | pi-agents + workflows + kit |
+| **Pi Roam plugin** | workflows + kit + the board |
+
+## 2. How it composes
+
+Each host has its own store. pi-agents and pi-workflows never use the store of Pi Roam, and never need Pi Roam.
+
+| Installed | What works |
+| --- | --- |
+| **pi-agents alone** | Agents from a Pi chat, `/subagent`, the TUI. No workflows |
+| **pi-workflows** | All of that, plus the workflows. It brings pi-agents with it, as today |
+| **The Pi Roam plugin alone** | The workflows and the board in Pi Roam. Its agents are Pi Roam's own subagents: no pi-agents, no harness |
+| **Both on one machine** | Both work side by side, with two stores. Each run lives where it started |
+
+- The shared part is code and configuration: the kit, the engine and the config files. It is never data.
+- Both stores are pi-durable stores, and each has one writer: the harness host, or the worker of the session. Two hosts on one store would break that.
+- The `workflows` CLI starts a run in the harness by default. With a sign-in, it can start one in a Pi Roam.
+
+## 3. One run, in both places
+
+| Step | In Pi | In Pi Roam |
+| --- | --- | --- |
+| **You start it** | `workflows ship plan.md`, or you ask the agent in chat | You ask the agent in chat, or use the CLI |
+| **It gets a home** | The harness host of the project | A new session in the project |
+| **The engine runs the script** | The same | The same |
+| **A step needs an agent** | The host starts a conversation | The plugin starts a subagent |
+| **You watch** | `/subagent` or `workflows attach` opens the TUI | The session, on any device |
+| **It asks you something** | The chat that started it, or the CLI | The Inbox, also on the phone |
+| **It waits** | No process | No process |
+| **It ends** | The result comes back to the chat | The same |
+
+Every start carries a key. The same key gives the same run, so a retry never starts a second one. The harness host already works this way.
+
+## 4. The seam between the workflows and a host
+
+**A host gives two things:**
+
+| | In Pi | In Pi Roam |
+| --- | --- | --- |
+| `agent`: a tool that runs one turn of an agent and gives its answer | A child of the harness | A subagent |
+| Show a question to a person | An ask of the harness | A Pi request |
+
+The question itself, its wait and its answer are part of the workflows: every answer comes back through the verb `answer`.
+
+The shell is the `bash` tool of pi-durable, which both hosts have. The durable wait is part of the workflows.
+
+**The workflows give five verbs:** `start`, `list`, `show`, `answer`, `stop`. Each is defined once, with its schema. Every door only calls them:
+
+| Door | Calls |
+| --- | --- |
+| The `workflows` CLI and `/workflows` | The verbs, through the socket of the harness |
+| The `workflow` tool in Pi and in Pi Roam | The verbs, with the same schema |
+| A button in Pi Roam, "Start" on a card | The verbs, through the plugin |
+
+The functions that a script can call (`agent`, `session`, `sh`, `ok`, `input`, `run`, `parallel`, `pipeline`, `prompts`, `phase`, `log`) keep their OG names, so the scripts that people wrote keep working.
+
+### One definition each
+
+| Concept | Defined in | Never in |
+| --- | --- | --- |
+| How a script runs, resumes and waits | workflows | a host, the kit |
+| The record of a run and its steps | workflows | the CLI, a page, the TUI |
+| The verbs and their schemas | workflows | a door |
+| The config: its shape and its reading | workflows | a host |
+| What `ship` or `land` does | kit | anywhere else |
+| How an agent runs on a machine with Pi | harness, for `/subagent` and for the workflows | workflows |
+| How a conversation looks in a terminal | tui | pi-agents, pi-workflows |
+| The board | the Pi Roam plugin | everything else |
+
+Two things exist twice on purpose: starting an agent and asking a person. That is the difference between the two hosts. A lint rule checks the arrows of section 1, so a shared package cannot import a host.
+
+## 5. Where each fact lives
+
+| Fact | Its one place |
+| --- | --- |
+| The workflows and prompts | The `thermoloop` repository. A project can add or replace one in its `.workflows/` |
+| Settings: the model of each role, protected paths, rounds, how `land` ends | `config.json`, global then project (section 6) |
+| The cards of the board | Pi Roam (section 8) |
+| The state of a run and its agents | The store of its host: the project's in Pi, the session's in Pi Roam |
+| What the run was asked | The run keeps its own copy of the text, the settings and the kit version |
+| The code | Git. A run works in a worktree and a branch of its own |
+
+Both hosts read the same files. A run lives in the host that started it: Pi Roam does not show the runs of the harness, nor the other way round.
+
+## 6. Configuration
+
+One file name, two places. The project wins over the global one, key by key.
+
+| Place | File |
+| --- | --- |
+| **Global** | `~/.config/workflows/config.json` |
+| **Project** | `.workflows/config.json` in the repository |
+
+```json
+{
+  "roles": { "judge": { "model": "anthropic/claude-opus-5-5", "thinking": "high" } },
+  "protected": [".github/**", "AGENTS.md", ".workflows/**"],
+  "rounds": 3,
+  "land": { "end": "ready", "merge": "merge" }
+}
+```
+
+- Both hosts read the same files. Pi Roam reads the global file of the machine that it runs on.
+- `roles` takes the place of `agents.json`, with the same content. When an old `agents.json` is there, a run stops and says to move it.
+- A project's own scripts and prompts stay beside it, in `.workflows/scripts` and `.workflows/prompts`.
+- A run that edits a protected path is stopped by the check of its diff, and `.workflows/` is protected.
+
+## 7. The workflows
+
+```mermaid
+flowchart LR
+  G["goal"] --> C["check the goal, split, ask once if needed"]
+  C --> T["tests first"]
+  T --> P["build each part, run the checks"]
+  P --> R["thermoloop on the whole branch"]
+  R --> J["judge"]
+  J -->|fail, once| X["fix"]
+  X --> R
+  J -->|pass| B["branch ready"]
+  B -.->|when you say so| L["land"]
+```
+
+- **campaign** is this whole line. One part by default. An extra part needs a reason: it does not fit one agent session, or later parts build on it. Only a part that others build on gets its own review.
+- **ship** is a campaign of one part.
+- **thermoloop** and **judge** also run alone, on a branch or a pull request.
+- **land** is separate, runs when Val says so, and does not ask for a judge.
+
+**land**, step by step:
+
+1. Fetch, then rebase onto the latest `main`. Stop on a conflict.
+2. Run the repository's checks on the rebased code.
+3. Push. Open or use a pull request when the repository requires one, or when its CI only runs on pull requests. When a push to `main` is refused, take the pull request route.
+4. Wait for the CI of that exact commit. When CI is expected and none starts, stop and ask. With no CI in the repository, step 2 is enough.
+5. Merge that exact commit. When `main` moved, go back to step 1.
+6. Wait for the CI of `main`. When it is red, say so and revert nothing.
+7. Remove the branch and the worktree.
+
+A project setting ends it at **merge** or at **ready**, after step 4, for a colleague to merge. Another gives the merge method. calibre is on "ready".
+
+## 8. The board
+
+A board in Pi Roam, for Val and not for the agents.
+
+- A card has a title, a text and a column. Val writes it and moves it.
+- "Start" on a card runs a workflow with its text. The card then shows its runs and whether one waits for him.
+- Nothing about the board goes into a prompt: no digest, no rules, no catch-up.
+- No contract, no parley, and no second copy of the work: the card's text is the text.
+- An agent can add a card when Val asks for it, in Pi Roam only. It cannot edit, move or remove one.
+
+Pi without Pi Roam has no board. There, a run takes a text or a file.
+
+## 9. Rules
+
+- Agents start runs freely, answer asks and land when Val tells them to. His instruction is the permission.
+- Agents work as the owner on the machine. A check of the diff stops a run that edited a protected path (tests' configuration, CI, `AGENTS.md`, `.workflows/`). The risk that `bash` can edit other files is accepted for now.
+- A run that waits may not survive an upgrade of the engine or of its host. It then fails with a clear message, and a new run starts from its branch.
+
+## 10. What goes
+
+- **tlh:** the daemon, the web server, the pages and the protocol, about 10,000 source lines, and its own agent harness. The TUI moves.
+- **OG projects and pi-projects:** retired, with the board, items, parleys and rules.
+- **OG harness:** all that served projects goes too: the host agent and its catch-up, the parley and item hooks, the served web folders, the todo classifier. The TUI replaces the mirror sessions.
+- The OG repositories harness and workflows are archived when their code is in `thermoloop`.
+
+## 11. For existing users
+
+- They run `pi update --extensions`. Same packages, same commands, same scripts. One edit by hand: the content of `agents.json` moves into `config.json`.
+- They need Node 24 or later (agreed, 22 Dec).
+- Runs in progress finish on the old version first.
+
+## 12. The repository
+
+```text
+thermoloop/
+├── workflows/      # the extension, the engine (psychoscript), the verbs, the config
+├── kit/            # scripts and prompts
+├── harness/        # agents, their store and their socket on a machine with Pi
+├── tui/            # shows and steers a conversation
+├── pi-agents/      # published: harness + tui, and /subagent
+├── pi-workflows/   # published: pi-agents + workflows + kit, and the workflows CLI
+└── roam/           # the Pi Roam plugin: workflows + kit + the board
+```
+
+## 13. The road
+
+1. `workflows`, `judge` from the kit, and both hosts. Proof: one real judge on calibre and one existing OG script, each from Pi and from Pi Roam.
+2. `thermoloop`, `ship` and `land`. The TUI on the harness host.
+3. `campaign`, with its questions to Val. The board.
+4. Publish pi-agents and pi-workflows. Retire tlh, archive the OG repositories.
+
+tlh and the published OG packages stay as they are until step 4.
+
+## 14. What is proven, and what is not
+
+- Proven with a fake model: the same shared folder (222 lines, a prototype) was installed on bare pi-durable and in Pi Roam. Both ran the same review loop to the same result, after a hard kill and after a worker restart. In both, a second start with the same key gave the same run. The part that installs it in Pi Roam is 9 lines. A run started by code in a new Pi Roam session. The CLI signed in to a local Pi Roam and started a run.
+- Not proven: a real model, a run of hours, the `ask` tool, the extension inside the harness host itself, an OG script on the new engine, how a run looks in Pi Roam, the CLI over Tailscale, the TUI on another host than tlh.
+- Known: a Pi Roam plugin may import a sibling folder of its repository by a relative path, and refuses a package linked from outside `node_modules`. So the folders import each other by relative paths, and `roam/` needs no build step.
+
+## 15. Open
+
+Nothing now.

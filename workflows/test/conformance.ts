@@ -1,0 +1,278 @@
+import assert from "node:assert/strict";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { AgentCall } from "../host.ts";
+import type { RunDetail, RunView, StartRequest } from "../verbs.ts";
+
+/** What the fake model of a host under test does with one agent turn. */
+export type FakeTurn = Pick<AgentCall, "prompt"> & { readonly model: string | undefined };
+export type FakeAnswer = { readonly text: string } | { readonly result: unknown } | { readonly fail: string };
+
+/** A real host on a fake model. `answer` decides each turn from its prompt, so the order of parallel turns is free. */
+export interface HostUnderTest {
+	/** A folder of the test's own that runs may work in. */
+	readonly cwd: string;
+	/** The folder that the host reads as `~/.config/workflows`. */
+	readonly configDir: string;
+	/** A model that the host knows, as `<provider>/<id>`, and that is not its default. */
+	readonly otherModel: string;
+	turns(answer: (turn: FakeTurn) => FakeAnswer): void;
+	start(request: StartRequest): Promise<RunView>;
+	list(): Promise<readonly RunView[]>;
+	show(key: string, wait?: number): Promise<RunDetail>;
+	answer(key: string, question: number, text: string): Promise<RunView>;
+	stop(key: string): Promise<RunView>;
+	/** Ends the process that holds the runs, without a clean end when the host can, and opens the same store again. */
+	restart(): Promise<void>;
+}
+
+export interface ConformanceCase {
+	readonly name: string;
+	run(host: HostUnderTest): Promise<void>;
+}
+
+const WAIT = 60_000;
+
+async function until(host: HostUnderTest, key: string, done: (detail: RunDetail) => boolean): Promise<RunDetail> {
+	const end = Date.now() + WAIT;
+
+	for (;;) {
+		const detail = await host.show(key);
+
+		if (done(detail)) return detail;
+		assert.ok(Date.now() < end, `gave up on ${key}: ${JSON.stringify(detail)}`);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+}
+
+async function resultOf(host: HostUnderTest, key: string): Promise<unknown> {
+	const { run } = await host.show(key, WAIT);
+
+	assert.equal(run.state, "completed", JSON.stringify(run));
+
+	return run.result;
+}
+
+const script = (host: HostUnderTest, key: string, program: string, args?: Record<string, unknown>): StartRequest => ({
+	key,
+	workflow: "test",
+	script: program,
+	cwd: host.cwd,
+	...(args === undefined ? {} : { args }),
+});
+
+const LOOP = `
+const seen = [await agent("build: " + args.item)];
+for (let round = 1; round <= 3; round++) {
+	const review = await agent("review " + round);
+	seen.push(review);
+	await sleep(1500);
+	if (review === "SHIP") break;
+	seen.push(await agent("fix: " + review));
+}
+return seen;`;
+
+/** The behaviour that every host of the workflows must have. */
+export const CONFORMANCE: readonly ConformanceCase[] = [
+	{
+		name: "resumes a loop of agents after a restart and runs no finished step again",
+		async run(host) {
+			const prompts: string[] = [];
+
+			host.turns(({ prompt }) => {
+				prompts.push(prompt);
+
+				if (prompt.includes("build: it")) return { text: "BUILT" };
+
+				if (prompt.includes("review 1")) return { text: "one" };
+
+				return { text: prompt.includes("review 2") ? "SHIP" : "FIXED" };
+			});
+			await host.start(script(host, "loop", LOOP, { item: "it" }));
+			await until(host, "loop", ({ steps }) => steps.some(({ kind }) => kind === "sleep"));
+			await host.restart();
+			assert.deepEqual(await resultOf(host, "loop"), ["BUILT", "one", "FIXED", "SHIP"]);
+			assert.equal(prompts.filter((prompt) => prompt.includes("build: it")).length, 1);
+		},
+	},
+	{
+		name: "gives the same run for the same key, also at once and after a restart",
+		async run(host) {
+			const request = script(host, "same", `await sh("echo x >> count"); return 1;`);
+			const [first, second] = await Promise.all([host.start(request), host.start(request)]);
+
+			assert.equal(first.startedAt, second.startedAt);
+			await resultOf(host, "same");
+			await host.restart();
+			assert.equal((await host.start(request)).state, "completed");
+			assert.equal(await readFile(join(host.cwd, "count"), "utf8"), "x\n");
+			assert.equal((await host.list()).filter(({ key }) => key === "same").length, 1);
+		},
+	},
+	{
+		name: "runs agents in parallel and gives each its own answer",
+		async run(host) {
+			host.turns(({ prompt }) => ({ text: prompt.includes("left") ? "L" : "R" }));
+			await host.start(script(host, "parallel", `return parallel([() => agent("left"), () => agent("right")]);`));
+			assert.deepEqual(await resultOf(host, "parallel"), ["L", "R"]);
+		},
+	},
+	{
+		name: "gives an answer that matches a schema",
+		async run(host) {
+			host.turns(() => ({ result: { verdict: "PASS" } }));
+			const schema = `{ type: "object", required: ["verdict"], properties: { verdict: { enum: ["PASS", "FAIL"] } } }`;
+
+			await host.start(script(host, "schema", `return (await agent("judge", { schema: ${schema} })).verdict;`));
+			assert.equal(await resultOf(host, "schema"), "PASS");
+		},
+	},
+	{
+		name: "keeps a session's conversation over its turns and a restart",
+		async run(host) {
+			host.turns(({ prompt }) => ({ text: prompt.includes("second") ? "2" : "1" }));
+			await host.start(
+				script(
+					host,
+					"session",
+					`const s = session("reviewer"); return [await s.ask("first"), await sleep(1500), await s.ask("second")];`,
+				),
+			);
+			await until(host, "session", ({ steps }) => steps.some(({ kind }) => kind === "sleep"));
+			await host.restart();
+			const result = await resultOf(host, "session");
+
+			assert.ok(Array.isArray(result));
+			assert.deepEqual([result[0], result[2]], ["1", "2"]);
+			const agents = (await host.show("session")).steps.filter(({ kind }) => kind === "agent");
+
+			assert.equal(agents.length, 2);
+			assert.ok(agents[0]?.conversation);
+			assert.equal(agents[0].conversation, agents[1]?.conversation);
+		},
+	},
+	{
+		name: "takes the model of a role from the config, the project over the global one",
+		async run(host) {
+			const models: (string | undefined)[] = [];
+
+			host.turns(({ model }) => {
+				models.push(model);
+
+				return { text: "ok" };
+			});
+			await mkdir(join(host.cwd, ".workflows"), { recursive: true });
+			await writeFile(join(host.configDir, "config.json"), JSON.stringify({ roles: { judge: { model: "no/such" } } }));
+			await writeFile(
+				join(host.cwd, ".workflows", "config.json"),
+				JSON.stringify({ roles: { judge: { model: host.otherModel } } }),
+			);
+			await host.start(script(host, "role", `return agent("hi", { as: "judge" });`));
+			assert.equal(await resultOf(host, "role"), "ok");
+			assert.deepEqual(models, [host.otherModel]);
+		},
+	},
+	{
+		name: "fails the script on a failed agent, and settles it when asked",
+		async run(host) {
+			host.turns(() => ({ fail: "out of tokens" }));
+			await host.start(script(host, "settled", `return typeof (await agent("x", { settle: true })).error;`));
+			assert.equal(await resultOf(host, "settled"), "string");
+			await host.start(script(host, "thrown", `return agent("x");`));
+			const { run, steps } = await host.show("thrown", WAIT);
+
+			assert.equal(run.state, "failed");
+			assert.ok(run.error);
+			assert.equal(steps[0]?.state, "failed");
+		},
+	},
+	{
+		name: "runs commands: output, failure with its stderr, settle and ok",
+		async run(host) {
+			await host.start(
+				script(
+					host,
+					"sh",
+					`const out = await sh("printf 'a\\nb\\n'");
+const failed = await sh("echo bad >&2; exit 3", { settle: true });
+return { out, failed: failed.error, yes: await ok("true"), no: await ok(["false"]), args: await sh(["printf", "%s", "$HOME"]) };`,
+				),
+			);
+			const result = JSON.stringify(await resultOf(host, "sh"));
+
+			assert.match(result, /"out":"a\\nb"/);
+			assert.match(result, /exited with 3.*bad/);
+			assert.match(result, /"yes":true,"no":false,"args":"\$HOME"/);
+		},
+	},
+	{
+		name: "runs a project workflow as a child run, over the kit's one of that name",
+		async run(host) {
+			const folder = join(host.cwd, ".workflows", "scripts");
+
+			await mkdir(folder, { recursive: true });
+			await writeFile(
+				join(folder, "judge.js"),
+				`export const meta = { args: { n: { type: "number", default: 2 } } };\nphase("double"); return { status: "ok", n: args.n * 2 };`,
+			);
+			await host.start(script(host, "parent", `return [(await run("judge", { n: 4 })).n, (await run("judge")).n];`));
+			assert.deepEqual(await resultOf(host, "parent"), [8, 4]);
+			const children = (await host.list()).filter(({ parent }) => parent === "parent");
+
+			assert.equal(children.length, 2);
+		},
+	},
+	{
+		name: "waits for a person, over a restart, and takes one answer to the open question only",
+		async run(host) {
+			await host.start(
+				script(host, "ask", `const a = await input("Which?"); const b = await input("Sure?"); return [a, b];`),
+			);
+			const first = await until(host, "ask", ({ run }) => run.state === "waiting");
+
+			assert.equal(first.run.question?.text, "Which?");
+			await host.restart();
+			const id = first.run.question?.id ?? 0;
+
+			await host.answer("ask", id, "this one");
+			const second = await until(host, "ask", ({ run }) => run.question !== undefined && run.question.id !== id);
+
+			await assert.rejects(host.answer("ask", id, "too late"));
+			await host.answer("ask", second.run.question?.id ?? 0, "yes");
+			assert.deepEqual(await resultOf(host, "ask"), ["this one", "yes"]);
+		},
+	},
+	{
+		name: "stops a run and the command it runs",
+		async run(host) {
+			await host.start(script(host, "stop", `await sh("sleep 3; touch late"); return 1;`));
+			await until(host, "stop", ({ steps }) => steps.length > 0);
+			assert.equal((await host.stop("stop")).state, "stopped");
+			await new Promise((resolve) => setTimeout(resolve, 3500));
+			await assert.rejects(readFile(join(host.cwd, "late")));
+			assert.equal((await host.show("stop")).run.state, "stopped");
+		},
+	},
+	{
+		name: "records phases, the title, the log and a failed script",
+		async run(host) {
+			await host.start(
+				script(
+					host,
+					"record",
+					`title("My run"); phase("One"); await sh("true"); log("a line"); phase("Two"); await sh("true"); throw new Error("boom");`,
+				),
+			);
+			const { run, steps, log } = await host.show("record", WAIT);
+
+			assert.equal(run.state, "failed");
+			assert.match(run.error ?? "", /boom/);
+			assert.equal(run.title, "My run");
+			assert.deepEqual(
+				steps.map(({ phase }) => phase),
+				["One", "Two"],
+			);
+			assert.deepEqual(log, ["a line"]);
+		},
+	},
+];

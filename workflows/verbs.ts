@@ -1,0 +1,77 @@
+import type { Context } from "@earendil-works/chord/context";
+import type { Harness } from "@earendil-works/pi-durable";
+import { arr, int, map, obj, oneOf, opt, type Static, str, unknown } from "@earendil-works/pi-schema";
+
+const Key = str({ minLength: 1, maxLength: 200, description: "The run's key. The same key is the same run." });
+
+export const StartRequest = obj({
+	key: Key,
+	workflow: str({ minLength: 1, description: "The name of a workflow of the project or of the kit" }),
+	/** The program itself, for a workflow that is no file. */
+	script: opt(str({ minLength: 1 })),
+	args: opt(map(unknown())),
+	cwd: str({ minLength: 1, description: "The folder that the run works in" }),
+});
+export type StartRequest = Static<typeof StartRequest>;
+
+export const StepView = obj({
+	id: int({ minimum: 1 }),
+	kind: oneOf(["agent", "sh", "input", "run", "sleep"]),
+	label: str(),
+	phase: opt(str()),
+	state: oneOf(["running", "done", "failed"]),
+	/** The conversation of an agent step, to open it. */
+	conversation: opt(str()),
+	/** The key of a child run. */
+	run: opt(str()),
+	startedAt: int(),
+	endedAt: opt(int()),
+	error: opt(str()),
+});
+export type StepView = Static<typeof StepView>;
+
+export const RunView = obj({
+	key: Key,
+	workflow: str(),
+	title: str(),
+	cwd: str(),
+	/** `waiting`: a question is open. `failed`: the script threw. A script that returned is `completed`, whatever its status. */
+	state: oneOf(["running", "waiting", "completed", "failed", "stopped"]),
+	phase: opt(str()),
+	startedAt: int(),
+	endedAt: opt(int()),
+	question: opt(obj({ id: int({ minimum: 1 }), text: str() })),
+	/** What the script returned. */
+	result: opt(unknown()),
+	error: opt(str()),
+	/** The key of the run that started this one. */
+	parent: opt(str()),
+});
+export type RunView = Static<typeof RunView>;
+
+export const RunDetail = obj({ run: RunView, steps: arr(StepView), log: arr(str()) });
+export type RunDetail = Static<typeof RunDetail>;
+
+/**
+ * The five verbs. Every door (CLI, tool, button) validates against `input` and calls `Verbs`, and adds nothing of its
+ * own.
+ */
+export const VERBS = {
+	start: { input: StartRequest, output: RunView },
+	list: { input: obj({ limit: opt(int({ minimum: 1 })) }), output: arr(RunView) },
+	/** With `wait`, answers once the run is no longer `running`, or after that many milliseconds. */
+	show: { input: obj({ key: Key, wait: opt(int({ minimum: 1 })) }), output: RunDetail },
+	/** Refuses a question that is not open, so an answer never reaches a later question. */
+	answer: { input: obj({ key: Key, question: int({ minimum: 1 }), text: str({ minLength: 1 }) }), output: RunView },
+	stop: { input: obj({ key: Key }), output: RunView },
+} as const;
+
+export type VerbName = keyof typeof VERBS;
+
+export type Verbs = {
+	readonly [V in VerbName]: (
+		input: Static<(typeof VERBS)[V]["input"]>,
+		harness: Harness,
+		context: Context,
+	) => Promise<Static<(typeof VERBS)[V]["output"]>>;
+};

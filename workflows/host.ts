@@ -1,0 +1,48 @@
+import type { Context } from "@earendil-works/chord/context";
+import type { ToolExecutionApi } from "@earendil-works/pi-durable";
+import { arr, map, obj, opt, type Static, str, unknown } from "@earendil-works/pi-schema";
+
+/** A model as `<provider>/<id>`, the way config.json writes it. A host maps it to its own model reference. */
+export const ModelName = str({ pattern: "^[^/]+/.+$" });
+
+/** One turn of one agent. The host's agent tool takes it. */
+export const AgentCall = obj({
+	/** Shown to people. */
+	name: str({ minLength: 1 }),
+	prompt: str({ minLength: 1 }),
+	cwd: str({ minLength: 1 }),
+	model: opt(ModelName),
+	thinking: opt(str({ minLength: 1 })),
+	/** The tools the agent may use, left out for the host's usual ones. */
+	tools: opt(arr(str())),
+	/** A JSON Schema the answer must match. */
+	schema: opt(map(unknown())),
+	/** The conversation to go on with, as an earlier `AgentAnswer` gave it. Left out for a new one. */
+	conversation: opt(str({ minLength: 1 })),
+});
+export type AgentCall = Static<typeof AgentCall>;
+
+/** What the turn gave: `result` when the call had a schema, else `text`. A turn without an answer is a tool error. */
+export const AgentAnswer = obj({
+	conversation: str({ minLength: 1 }),
+	text: opt(str()),
+	result: opt(unknown()),
+});
+export type AgentAnswer = Static<typeof AgentAnswer>;
+
+/** A question that waits for a person. */
+export type Question = { readonly run: string; readonly id: number; readonly text: string };
+
+/** What a host gives the workflows. */
+export interface Host {
+	/** The name of the host's tool that takes `AgentCall` and answers `AgentAnswer`. Every run can call it. */
+	readonly agentTool: string;
+	/** The folder that holds one folder per run (`runDir` in a script). */
+	readonly runsDir: string;
+	/** The folder of `~/.config/workflows`. */
+	readonly configDir: string;
+	/** The folder of the kit, with `scripts/`, `lib/` and `prompts/`. */
+	readonly kitDir: string;
+	/** Shows a question to a person. The answer comes back through the verb `answer`. It can run twice for one question. */
+	showQuestion?(question: Question, api: ToolExecutionApi, context: Context): Promise<void>;
+}
