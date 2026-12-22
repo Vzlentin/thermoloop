@@ -16,8 +16,8 @@ import {
 } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import { boundedReplay } from "../children/checkpoint.ts";
 import type { Answer, Child } from "../children/library.ts";
-import { boundedReplay } from "../protocol/checkpoint.ts";
 import { CUT_LINE, MAX_TEXT } from "../protocol/requests.ts";
 
 const context = BACKGROUND_CONTEXT;

@@ -22,7 +22,7 @@ import type {
 	ToolRegistration,
 	Tx,
 } from "@earendil-works/pi-durable";
-import { boundedReplay } from "../protocol/checkpoint.ts";
+import { boundedReplay } from "./checkpoint.ts";
 import { type Defaults, resolveModel } from "./model.ts";
 import { complete, createAnswers } from "./respond.ts";
 

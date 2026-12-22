@@ -108,36 +108,26 @@ export type EntryHandles = {
 	/**
 	 * Queues `delivery` in the commit `tx` of the entry, so that the push sends its text once for its key to its `to`:
 	 * as input to a conversation that the children library opened, or in the reply to the `answers` request of a Pi
-	 * session. Another `to` of digits, and `cli`, throw. Any other `to` is a Pi session: its delivery waits, also when
-	 * the host does not know the session now, until a caller with that ID opens an `answers` request. It gives whether it queued the delivery: false when the key waits for `to`,
-	 * or `to` got it.
+	 * session. Another `to` of digits, and `cli`, throw. Any other `to` is a Pi session: its delivery waits until a
+	 * caller with that ID opens an `answers` request, also when the host does not know the session now. It gives whether
+	 * it queued the delivery: false when the key waits for `to`, or `to` got it.
 	 */
 	readonly deliver: (tx: Tx, delivery: EntryDelivery) => Promise<boolean>;
 	/** Writes a warning to the host's log. */
 	readonly warn: (cause: unknown) => void;
 };
 
-/** A `package.json`, which is a JSON object. */
-const PackageJson = Type.Object({});
-
-/** The name of a package, the key of its entries in `entry-options.json`. */
-const PackageName = Type.Object({ name: Type.String() });
-
-/** The part of a package's `package.json` that names its entries. */
+/** The part of a `package.json` that names its entries, and the name that is the key of their options. */
 const Manifest = Type.Object({
+	name: Type.Optional(Type.String()),
 	piDurable: Type.Optional(Type.Object({ extensions: Type.Optional(Type.Array(Type.String())) })),
 });
 
 /**
- * The `piDurable` entries of the installed packages in Pi's settings for the host directory, then the entries of
- * `entries.json` (see `readEntries`), as one entry whose `close()` closes each of them and passes its errors to
- * `handles.warn`. When an entry fails to load, returns an invalid result, or serves a request type of an earlier entry
- * or of `coreTypes`, which the host owns, the entries loaded before it close. Missing packages are skipped, not
- * installed, and so is an entry module of `entries.json` that does not exist, such as one of an uninstalled package,
- * with a warning. Each entry gets the options of its key in `entry-options.json` (see `readEntryOptions`) as the second
- * argument of its default export, or undefined when the file has none for its key. The key is the `name` of the package
- * of a `piDurable` entry and the name of an `entries.json` entry. An invalid options file throws before any entry
- * loads.
+ * Loads the `piDurable` entries of the installed packages in Pi's settings for the host directory, then the entries of
+ * `entries.json`, each with the options of its key in `entry-options.json`: the name of its package, or its own. It
+ * skips a missing package, and warns about a missing module. When an entry fails to load, returns an invalid result, or
+ * serves a request type of an earlier entry or of `coreTypes`, the entries loaded before it close.
  */
 export async function loadEntries(
 	agentDir: string,
@@ -158,13 +148,8 @@ export async function loadEntries(
 		const path = join(root, "package.json");
 		const manifest: unknown = JSON.parse(await readFile(path, "utf8").catch(() => "{}"));
 
-		if (!Value.Check(PackageJson, manifest)) {
-			warn(`${path} is not a valid package.json`);
-			continue;
-		}
-
 		if (!Value.Check(Manifest, manifest)) {
-			warn(`${path} has an invalid piDurable field`);
+			warn(`${path} has an invalid name or piDurable field`);
 			continue;
 		}
 
@@ -172,28 +157,24 @@ export async function loadEntries(
 
 		if (extensions.length > 0) files.add(path);
 
-		const configured = Value.Check(PackageName, manifest) ? options.get(manifest.name) : undefined;
-
 		for (const extension of extensions) {
 			const module = resolvePath(root, extension);
 
-			if (!modules.has(module)) modules.set(module, configured);
+			if (!modules.has(module)) modules.set(module, options.get(manifest.name ?? ""));
 		}
 	}
 
 	for (const [name, module] of Object.entries(readEntries())) {
-		if (existsSync(module)) {
-			if (!modules.has(module)) modules.set(module, options.get(name));
-			files.add(module);
+		if (!existsSync(module)) {
+			warn(`The entry ${name} has no module at ${module}; the host skips it`);
 			continue;
 		}
 
-		warn(`The entry ${name} has no module at ${module}; the host skips it`);
+		if (!modules.has(module)) modules.set(module, options.get(name));
+		files.add(module);
 	}
 
 	const entries: Entry[] = [];
-	/** The module that serves each request type. */
-	const owners = new Map<string, string>();
 	const requests = new Map<string, EntryRequest>();
 
 	const close = async () => {
@@ -217,17 +198,11 @@ export async function loadEntries(
 
 			for (const request of result.requests ?? []) {
 				const { type } = request;
-				const other = owners.get(type);
 
-				if (coreTypes.has(type)) {
-					throw new Error(`The entry ${module} serves the request type ${type}, which the host owns`);
+				if (coreTypes.has(type) || requests.has(type)) {
+					throw new Error(`The entry ${module} serves the request type ${type}, which the host has already`);
 				}
 
-				if (other !== undefined) {
-					throw new Error(`The entries ${other} and ${module} both serve the request type ${type}`);
-				}
-
-				owners.set(type, module);
 				requests.set(type, request);
 			}
 		}

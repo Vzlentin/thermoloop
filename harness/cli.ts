@@ -135,6 +135,21 @@ function listArgs(args: string[]): ToolArgs {
 	return { action: "list" };
 }
 
+/** The arguments of `query`: a handle or `--file <path>`, then the question. */
+function queryArgs(args: string[]): ToolArgs {
+	const [first, ...rest] = args;
+
+	if (first === undefined) usage();
+
+	const question = (first === "--file" ? rest.slice(1) : rest).join(" ").trim();
+
+	if (question === "") usage();
+
+	return first === "--file"
+		? { action: "query", file: valueAfter(args, 0, first), question }
+		: { action: "query", handle: first, question };
+}
+
 /** Adds the host `name` with the real path of `dir` to `hosts.json`. */
 function createCommand(args: string[]): void {
 	const [name, option, dir] = args;
@@ -176,11 +191,7 @@ async function hostCommand(args: string[], name: string): Promise<void> {
 
 	runtime.createContext = () => runner.createContext();
 
-	const host = await runHost({
-		host: name,
-		cwd,
-		models: modelRuntime,
-	});
+	const host = await runHost({ host: name, cwd, models: modelRuntime });
 
 	if (host === undefined) {
 		process.stderr.write(`Another harness host runs (pid ${process.pid} exits)\n`);
@@ -190,21 +201,6 @@ async function hostCommand(args: string[], name: string): Promise<void> {
 	for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void host.close());
 	await host.closed;
 	process.exit(0);
-}
-
-/** The arguments of `query`: a handle or `--file <path>`, then the question. */
-function queryArgs(args: string[]): ToolArgs {
-	const [first, ...rest] = args;
-
-	if (first === undefined) usage();
-
-	const question = (first === "--file" ? rest.slice(1) : rest).join(" ").trim();
-
-	if (question === "") usage();
-
-	return first === "--file"
-		? { action: "query", file: valueAfter(args, 0, first), question }
-		: { action: "query", handle: first, question };
 }
 
 /**

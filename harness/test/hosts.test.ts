@@ -3,7 +3,7 @@ import { mkdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { connect } from "../client/client.ts";
-import { hostsPath, resolveHost } from "../protocol/hosts.ts";
+import { hostsPath, hostOf } from "../protocol/hosts.ts";
 import { statePaths } from "../protocol/paths.ts";
 import { cli, handleOf, root, setUp, startHost, startHostProcess, tearDown, until } from "./helpers.ts";
 
@@ -51,8 +51,8 @@ describe("hosts", () => {
 			[{ HARNESS_HOST: "main" }, "/a/foo", "main"],
 		];
 
-		for (const [env, cwd, host] of cases) expect(resolveHost(env, cwd, hosts)).toBe(host);
-		expect(() => resolveHost({ HARNESS_HOST: "nope" }, "/a/foo", hosts)).toThrow("Unknown harness host: nope");
+		for (const [env, cwd, host] of cases) expect(hostOf(undefined, env, cwd, hosts)).toBe(host);
+		expect(() => hostOf(undefined, { HARNESS_HOST: "nope" }, "/a/foo", hosts)).toThrow("Unknown harness host: nope");
 	});
 
 	it("compares the current directory and the host directories by their real paths", async () => {
@@ -76,7 +76,7 @@ describe("hosts", () => {
 			[{ p: missing }, real, "main"],
 		];
 
-		for (const [hosts, cwd, host] of cases) expect(resolveHost({}, cwd, hosts)).toBe(host);
+		for (const [hosts, cwd, host] of cases) expect(hostOf(undefined, {}, cwd, hosts)).toBe(host);
 	});
 
 	it("prints the usage for a word that is not a command, also with a host", async () => {

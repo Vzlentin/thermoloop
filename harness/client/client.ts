@@ -7,12 +7,12 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { hostOf } from "../protocol/hosts.ts";
-import { onLines } from "../protocol/lines.ts";
 import { cliPath, statePaths } from "../protocol/paths.ts";
 import {
 	type EntryRequestLine,
 	errorMessage,
 	HOST_CLOSING,
+	onLines,
 	type Replies,
 	type Request,
 	STORE_LOCK_WAIT_MS,

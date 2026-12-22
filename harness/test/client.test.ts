@@ -3,7 +3,7 @@ import { createConnection, createServer, type Server, type Socket } from "node:n
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { Client, HostUnreachableError } from "../client/client.ts";
-import { onLines } from "../protocol/lines.ts";
+import { onLines } from "../protocol/requests.ts";
 
 let server: Server | undefined;
 let dir: string | undefined;

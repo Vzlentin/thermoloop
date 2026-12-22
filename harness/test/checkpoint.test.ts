@@ -12,9 +12,9 @@ import {
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { boundedReplay } from "../children/checkpoint.ts";
 import { createAnswers } from "../children/respond.ts";
 import { ChildRecords } from "../host/records.ts";
-import { boundedReplay } from "../protocol/checkpoint.ts";
 import { models, root, setUp, tearDown } from "./helpers.ts";
 
 const context = BACKGROUND_CONTEXT;

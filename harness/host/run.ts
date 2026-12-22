@@ -15,9 +15,8 @@ import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlit
 import { childContext, savedTrust } from "../children/context.ts";
 import type { Place } from "../children/library.ts";
 import { piDefaults } from "../children/model.ts";
-import { onLines } from "../protocol/lines.ts";
 import { statePaths } from "../protocol/paths.ts";
-import { errorMessage, HOST_CLOSING, type Reply, STORE_LOCK_WAIT_MS } from "../protocol/requests.ts";
+import { errorMessage, HOST_CLOSING, onLines, type Reply, STORE_LOCK_WAIT_MS } from "../protocol/requests.ts";
 import type { Send } from "../tool.ts";
 import { type Connection, serveWatch, type WatchOptions } from "./connection.ts";
 import { deliver } from "./deliveries.ts";

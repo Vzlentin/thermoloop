@@ -1,10 +1,8 @@
 /**
- * The connection to one configured MCP server, as Pi's `McpServerConnection`: its state, the connect with retries, the
- * transport, a new session when the server forgot one, and the sign-in that the server needs.
+ * The connection to one configured MCP server, as Pi's `McpServerConnection`: its transport, a new session when the server forgot one, and the sign-in that the server needs.
  */
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import type { Models } from "@earendil-works/pi-ai/models";
 import { VERSION } from "@earendil-works/pi-coding-agent";
@@ -13,7 +11,6 @@ import {
 	createMcpToolName,
 	McpAuthRequiredError,
 	McpClient,
-	McpHttpError,
 	McpSessionExpiredError,
 	StdioTransport,
 	StreamableHttpTransport,
@@ -26,9 +23,6 @@ import { type McpServerEntry, toolExposure } from "./mcp-config.ts";
 
 const DEFAULT_TIMEOUT_SECONDS = 60;
 const STDERR_TAIL_CHARS = 2000;
-
-/** The waits before the next attempts to connect to an HTTP server that failed with a transient error. */
-const CONNECT_RETRY_DELAYS_MS = [250, 1000];
 
 /** A tool of a server that scripts can call. */
 export type NamedTool = {
@@ -48,7 +42,7 @@ export class McpServer {
 	instructions: string | undefined;
 	readonly #options: ServerOptions;
 	readonly #auth: McpAuthProvider | undefined;
-	/** Aborted by `close()`; stops a connect in progress, the waits between its attempts too. */
+	/** Aborted by `close()`; stops a connect in progress. */
 	readonly #shutdown = new AbortController();
 	#client: McpClient | undefined;
 	#opening: Promise<McpClient> | undefined;
@@ -75,9 +69,13 @@ export class McpServer {
 
 		if (this.#client?.connectionState === "connected") return Promise.resolve(this.#client);
 
-		this.#opening ??= this.#open().finally(() => {
-			this.#opening = undefined;
-		});
+		this.#opening ??= this.#connect()
+			.catch((cause: unknown) => {
+				throw this.#connectFailed(cause);
+			})
+			.finally(() => {
+				this.#opening = undefined;
+			});
 
 		return this.#opening;
 	}
@@ -122,25 +120,7 @@ export class McpServer {
 		}
 	}
 
-	async #open(): Promise<McpClient> {
-		const retries = "url" in this.entry.config ? CONNECT_RETRY_DELAYS_MS : [];
-
-		for (let attempt = 0; ; attempt++) {
-			try {
-				return await this.#connectOnce();
-			} catch (error) {
-				const delay = retries[attempt];
-				const closed = () => this.#shutdown.signal.aborted;
-
-				if (closed() || delay === undefined || !isTransient(error)) throw this.#connectFailed(error);
-				await sleep(delay, undefined, { signal: this.#shutdown.signal }).catch(() => undefined);
-
-				if (closed()) throw this.#connectFailed(error);
-			}
-		}
-	}
-
-	async #connectOnce(): Promise<McpClient> {
+	async #connect(): Promise<McpClient> {
 		const { cwd } = this.#options;
 
 		const client = new McpClient({
@@ -297,15 +277,6 @@ function namedTools(entry: McpServerEntry, tools: readonly Tool[]): NamedTool[] 
 
 		return exposure === "hidden" ? [] : [{ name, tool, direct: exposure === "direct" }];
 	});
-}
-
-/** Network failures and servers that are overloaded or restart, which are worth another attempt. */
-function isTransient(cause: unknown): boolean {
-	if (cause instanceof McpHttpError) {
-		return cause.status === 408 || cause.status === 429 || (cause.status >= 500 && cause.status !== 501);
-	}
-
-	return cause instanceof TypeError;
 }
 
 /** `~` and `~/…` name the home directory, as in a shell. */

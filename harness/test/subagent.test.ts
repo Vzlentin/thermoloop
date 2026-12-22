@@ -25,8 +25,8 @@ import { ChildRecords } from "../host/records.ts";
 import type { Host } from "../host/run.ts";
 import { subagentTool } from "../host/tools.ts";
 import { entriesPath, setEntry } from "../protocol/entries.ts";
-import { onLines } from "../protocol/lines.ts";
 import { statePaths } from "../protocol/paths.ts";
+import { onLines } from "../protocol/requests.ts";
 import { runTool, type Send, type ToolArgs } from "../tool.ts";
 import {
 	aborted,
@@ -1542,10 +1542,9 @@ describe("subagent", () => {
 		try {
 			await (await startHost()).close();
 
-			const lines = [
-				`${join(notObject, "package.json")} is not a valid package.json`,
-				`${join(invalidField, "package.json")} has an invalid piDurable field`,
-			];
+			const lines = [notObject, invalidField].map(
+				(folder) => `${join(folder, "package.json")} has an invalid name or piDurable field`,
+			);
 
 			expect(stderr.mock.calls.map(([text]) => String(text))).toEqual(
 				expect.arrayContaining(lines.map((line) => `warning: ${line}\n`)),

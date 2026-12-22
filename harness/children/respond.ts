@@ -9,8 +9,8 @@ import type * as Durable from "@earendil-works/pi-durable";
 import type { ConversationId, Extension, HookApi, JsonObject, SubmissionId, Tx } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { boundedReplay } from "../protocol/checkpoint.ts";
 import { errorMessage, Json } from "../protocol/requests.ts";
+import { boundedReplay } from "./checkpoint.ts";
 
 /**
  * The user message that asks again for a `respond` call after an answer of a `schema` ask without one. A reminder is
