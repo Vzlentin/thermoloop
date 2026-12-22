@@ -33,7 +33,7 @@ export type ChildRecord = {
 /** A request of the caller. Without `notify`, its answer is not pushed and does not hold the caller. */
 type ChildRequest = { id: string; notify: boolean };
 
-export type ChildrenState = { children: Record<string, ChildRecord>; requests: Record<string, string> };
+type ChildrenState = { children: Record<string, ChildRecord>; requests: Record<string, string> };
 
 /** The children by handle, and the handle of each spawn request ID. */
 export const ChildRecords = defineDoc<ChildrenState>({

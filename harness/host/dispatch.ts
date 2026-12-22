@@ -68,7 +68,7 @@ export type Base = TargetHost & {
 	readonly sessions: Sessions;
 };
 
-export type Handler = Base & {
+type Handler = Base & {
 	/** Aborted when the connection of the request closes. */
 	readonly signal: AbortSignal;
 	/** The socket of the request. The in-process tool has none. */

@@ -29,7 +29,7 @@ import { childOf, type TargetHost, turnEnded, turnRunning, turnRunningIn } from 
 const context = BACKGROUND_CONTEXT;
 
 /** What the push uses of the host. */
-export type PushHost = TargetHost & { readonly warn: (cause: unknown) => void };
+type PushHost = TargetHost & { readonly warn: (cause: unknown) => void };
 
 /** An open `answers` request. */
 type Listener = {

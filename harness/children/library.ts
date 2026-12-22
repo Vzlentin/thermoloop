@@ -177,7 +177,7 @@ export type Child = {
 	 */
 	sendIn(tx: Tx, input: Input): Promise<void>;
 	/**
-	 * Admits `input` as `sendIn` does, for a caller that waits for no answer, such as a user answer to a conversation
+	 * Admits `input` as `sendIn` does, for a caller that waits for no answer, such as a delivery to a conversation
 	 * that a task owns: it prepares no answer and does not change the last request. A new request ID resumes an ended
 	 * child in the commit that admits the input.
 	 */

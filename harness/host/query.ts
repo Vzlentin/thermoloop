@@ -35,7 +35,7 @@ The transcript has the messages of the user, the text of the assistant, and each
 Answer from the transcript only. When it does not have the answer, say so.`;
 
 /** What a query uses of the host. */
-export type QueryHost = Pick<TargetHost, "harness" | "place"> & {
+type QueryHost = Pick<TargetHost, "harness" | "place"> & {
 	/** The directory of the host. Its Pi sessions are the files that a query can read. */
 	readonly cwd: string;
 	/** Pi's agent directory, which holds the folders of the Pi sessions. */

@@ -46,7 +46,7 @@ export const STORE_LOCK_WAIT_MS = 60_000;
 /** The states of a child, as the host reports them. */
 export const CHILD_STATES = ["busy", "idle", "error", "ended"] as const;
 
-export type ChildState = (typeof CHILD_STATES)[number];
+type ChildState = (typeof CHILD_STATES)[number];
 
 /**
  * One agent as the host reports it. Provider, model and thinking level come from its agent. The `name` of a

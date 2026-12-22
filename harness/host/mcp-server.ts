@@ -251,7 +251,7 @@ export class McpServer {
 	}
 }
 
-export type ServerOptions = {
+type ServerOptions = {
 	readonly cwd: string;
 	readonly agentDir: string;
 	readonly models: Models;
