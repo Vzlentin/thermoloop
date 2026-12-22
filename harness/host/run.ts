@@ -23,7 +23,7 @@ import { deliver } from "./deliveries.ts";
 import { type Base, handleRequest } from "./dispatch.ts";
 import { loadEntries, type LoadedEntries } from "./entries.ts";
 import { ConversationEnvs } from "./envs.ts";
-import { HARNESS_INSTALL, watchInstall } from "./install.ts";
+import { fileStamp, HARNESS_INSTALL, watchInstall } from "./install.ts";
 import { takeLock } from "./lock.ts";
 import { HostMcp } from "./mcp.ts";
 import { Push } from "./push.ts";
@@ -78,6 +78,8 @@ export async function runHost(options: {
 		install = HARNESS_INSTALL,
 	} = options;
 
+	const manifest = join(install, "package.json");
+	const manifestStamp = fileStamp(manifest);
 	const { dir: stateDir, socket: socketPath } = statePaths(host);
 	mkdirSync(stateDir, { recursive: true, mode: 0o700 });
 	const lock = takeLock(stateDir);
@@ -318,7 +320,7 @@ export async function runHost(options: {
 
 	// An update of the harness or of an entry closes the host at once, and the next command that starts a host runs the
 	// new code. The close does not wait for the turns: a call that runs ends as interrupted at the next start.
-	const stopWatch = watchInstall([join(install, "package.json"), ...opened.entries.files], (path) => {
+	const stopWatch = watchInstall(new Map([[manifest, manifestStamp], ...opened.entries.files]), (path) => {
 		if (closing === undefined) process.stderr.write(`The host closes: ${path} changed\n`);
 		void close();
 	});

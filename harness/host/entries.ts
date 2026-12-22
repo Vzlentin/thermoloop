@@ -20,6 +20,7 @@ import { entriesPath, type EntryOptions, readEntries, readEntryOptions } from ".
 import { Json } from "../protocol/requests.ts";
 import type { WatchOptions } from "./connection.ts";
 import type { EntryDelivery } from "./deliveries.ts";
+import { fileStamp } from "./install.ts";
 
 /** A request line of a type that an entry serves: a JSON object with its type. */
 export const EntryLine = Type.Intersect([Type.Object({ type: Type.String() }), Type.Record(Type.String(), Json)]);
@@ -85,8 +86,11 @@ export type LoadedEntries = {
 	open(harness: Harness): Promise<void>;
 	/** Whether an entry is busy. */
 	busy(): boolean;
-	/** `entries.json`, each module that it names, and the `package.json` of each Pi package that gives an entry. */
-	readonly files: readonly string[];
+	/**
+	 * `entries.json`, each module that it names, and the `package.json` of each Pi package that gives an entry, each with
+	 * its stamp from before the host read it.
+	 */
+	readonly files: ReadonlyMap<string, string>;
 	/** Whether `entries.json` now names other entries than the loaded ones. */
 	stale(): boolean;
 	close(): Promise<void>;
@@ -140,7 +144,7 @@ export async function loadEntries(
 	const options = readEntryOptions();
 	/** The options of each module. */
 	const modules = new Map<string, EntryOptions | undefined>();
-	const files = new Set([entriesPath()]);
+	const files = new Map([[entriesPath(), fileStamp(entriesPath())]]);
 	const named = readEntries();
 
 	const roots = new DefaultPackageManager({ cwd, agentDir, settingsManager: settings })
@@ -149,6 +153,7 @@ export async function loadEntries(
 
 	for (const root of new Set(roots)) {
 		const path = join(root, "package.json");
+		const stamp = fileStamp(path);
 		const manifest: unknown = JSON.parse(await readFile(path, "utf8").catch(() => "{}"));
 
 		if (!Value.Check(Manifest, manifest)) {
@@ -158,7 +163,7 @@ export async function loadEntries(
 
 		const extensions = manifest.piDurable?.extensions ?? [];
 
-		if (extensions.length > 0) files.add(path);
+		if (extensions.length > 0) files.set(path, stamp);
 
 		for (const extension of extensions) {
 			const module = resolvePath(root, extension);
@@ -174,7 +179,7 @@ export async function loadEntries(
 		}
 
 		if (!modules.has(module)) modules.set(module, options.get(name));
-		files.add(module);
+		files.set(module, fileStamp(module));
 	}
 
 	const entries: Entry[] = [];
@@ -221,7 +226,7 @@ export async function loadEntries(
 			for (const entry of entries) await entry.open?.({ harness });
 		},
 		busy: () => entries.some((entry) => entry.busy?.() === true),
-		files: [...files],
+		files,
 		stale: () => !isDeepStrictEqual(readEntries(), named),
 		close,
 	};

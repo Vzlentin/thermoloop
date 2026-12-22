@@ -92,6 +92,25 @@ describe("the close of the host when its install changes", () => {
 		expect(await closesWithin(host.closed, 30_000)).toBe(true);
 	});
 
+	it("closes when the module of an entry changes while the host starts", async () => {
+		const module = join(root, "early.mjs");
+		await writeFile(
+			module,
+			`import { appendFileSync } from "node:fs";
+export default () => ({
+	extensions: [],
+	open: async () => appendFileSync(${JSON.stringify(module)}, "// changed"),
+	close: async () => {},
+});
+`,
+		);
+		setEntry("early", module);
+
+		host = await startHost(MAIN_HOST, { install });
+
+		expect(await closesWithin(host.closed, 30_000)).toBe(true);
+	});
+
 	it("closes when a new entry is set, and serves no request before that", async () => {
 		const module = join(root, "late.mjs");
 		await writeFile(module, "export default () => ({ extensions: [], close: async () => {} });\n");
