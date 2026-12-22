@@ -1,10 +1,11 @@
 // The verbs over the record of the runs.
 import { stat } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import type { Harness, TaskId, Tx } from "@earendil-works/pi-durable";
 import { loadBundle } from "./bundle.ts";
 import { TOOLS } from "./call.ts";
+import { mergeRoles } from "./config.ts";
 import { createRun } from "./create.ts";
 import type { Host } from "./host.ts";
 import { endQuestion } from "./question.ts";
@@ -21,7 +22,13 @@ export function verbsOf(host: Host, records: Records): Verbs {
 		async start(request, harness, context) {
 			const { key, cwd } = request;
 
-			const exists = async () => (await harness.snapshot(records.Run, key, context)) !== undefined;
+			const exists = async () => {
+				const run = await harness.snapshot(records.Run, key, context);
+
+				if (run !== undefined) checkFolder(key, run, cwd);
+
+				return run !== undefined;
+			};
 
 			if (await exists()) return view(harness, key, context);
 
@@ -38,6 +45,8 @@ export function verbsOf(host: Host, records: Records): Verbs {
 
 				if (!added && run.worktree !== undefined) await discardClone(run.worktree);
 				harness.resume();
+
+				if (!added) await exists();
 			} catch (error) {
 				// Another start of the key can come first, and then its worktree is in the way of this one.
 				if (!(await exists())) throw error;
@@ -79,12 +88,22 @@ export function verbsOf(host: Host, records: Records): Verbs {
 	};
 }
 
+/** Throws when the run of `key` was started in another folder than `cwd`. */
+function checkFolder(key: string, { startedIn }: Readonly<RunRecord>, cwd: string): void {
+	if (resolve(startedIn) !== resolve(cwd))
+		throw new Error(`the key ${key} belongs to a run of ${startedIn}: take another key`);
+}
+
 /** The bundle and the record of a new run. */
-async function load(host: Host, { key, workflow, script, args = {}, cwd }: StartRequest) {
+async function load(host: Host, { key, workflow, script, args = {}, cwd, roles, caller }: StartRequest) {
 	if (!isAbsolute(cwd)) throw new Error(`cwd must be an absolute path: ${cwd}`);
 
 	if (!(await stat(cwd).catch(() => undefined))?.isDirectory()) throw new Error(`cwd is not a folder: ${cwd}`);
 	const bundle = await loadBundle(host.kitDir, host.configDir, cwd);
+
+	if (roles !== undefined) bundle.config.roles = mergeRoles(roles, bundle.config.roles ?? {});
+
+	if (caller !== undefined) bundle.caller = caller;
 
 	const run = await createRun(host, bundle, {
 		key,

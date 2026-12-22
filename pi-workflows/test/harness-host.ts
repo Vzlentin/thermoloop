@@ -13,18 +13,24 @@ import type { FakeAnswer, FakeTurn, HostUnderTest } from "../../workflows/test/c
 import { MODELS, PROVIDER } from "../../workflows/test/protocol.ts";
 import { harnessDoor } from "../door.ts";
 
+const PACKAGE = fileURLToPath(new URL("..", import.meta.url));
+
 /** The entry that serves the fake model. */
 export const FAKE_MODEL = fileURLToPath(new URL("fixtures/fake-model.ts", import.meta.url));
 
-/** What the fake model got: `users` counts the user messages of the conversation. */
+/**
+ * What the fake model got: `users` counts the user messages of the conversation, and `thinking` is the thinking level
+ * of the request, when it has one.
+ */
 export type Turn = FakeTurn & {
 	readonly model: string;
+	readonly thinking?: string;
 	readonly users: number;
 	readonly system: string;
 	readonly tools: readonly string[];
 };
 
-/** A host process of the harness with the entry of the workflows, in temporary folders. */
+/** A host process of the harness with the installed package, in temporary folders. */
 export type HarnessHost = Omit<HostUnderTest, "turns"> & {
 	turns(answer: (turn: Turn, gone: AbortSignal) => FakeAnswer | Promise<FakeAnswer>): void;
 };
@@ -53,6 +59,7 @@ export function onHarness(name: string, run: (host: HarnessHost) => Promise<void
 					retry: { maxRetries: 5, baseDelayMs: 10 },
 					defaultProvider: PROVIDER,
 					defaultModel: MODELS[0],
+					packages: [PACKAGE],
 				}),
 			);
 			const [cwd, configDir] = [join(root, "work"), join(root, "config", "workflows")];
@@ -60,13 +67,12 @@ export function onHarness(name: string, run: (host: HarnessHost) => Promise<void
 			await mkdir(cwd);
 			await mkdir(configDir, { recursive: true });
 
-			// The first call sets the entry and starts the host, which can take longer than the call waits.
-			await harnessDoor.call("list", {}).catch(() => {});
 			(await startHostProcess()).close();
 
 			await run({
 				cwd,
 				configDir,
+				defaultModel: `${PROVIDER}/${MODELS[0]}`,
 				otherModel: `${PROVIDER}/${MODELS[1]}`,
 				turns(next) {
 					answer = next;
@@ -92,7 +98,7 @@ export function onHarness(name: string, run: (host: HarnessHost) => Promise<void
 }
 
 /** Kills the host, when one runs, and waits for its end. */
-async function kill(): Promise<void> {
+export async function kill(): Promise<void> {
 	const client = await connect({ start: false });
 
 	if (client === undefined) return;

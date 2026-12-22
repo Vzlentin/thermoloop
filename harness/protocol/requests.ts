@@ -18,6 +18,11 @@ export const QUERY_CUT_LINE = `[The conversation is longer than ${MAX_TEXT.text}
 /** The error of each open request of a host that stops. */
 export const HOST_CLOSING = "The host is closing";
 
+/** The error of a request of `type`, which no entry of the host serves. */
+export function notServed(type: string): string {
+	return `no loaded entry serves request type "${type}"`;
+}
+
 /**
  * pi-ai's thinking levels, in its order. pi-ai exports them only from a module that the protocol must not load at run
  * time, so this is a copy, and a test checks it against pi-ai's `MODEL_THINKING_LEVELS`.

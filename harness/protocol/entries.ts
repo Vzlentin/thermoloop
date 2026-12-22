@@ -1,6 +1,6 @@
 /**
- * The entries that the host loads, by name, and their options. A package sets its entry before it sends a request to
- * it, so the host does not depend on Pi's package settings.
+ * The entries of `entries.json`, by name, and the options of each entry. The host also loads the `piDurable` entries of
+ * Pi's packages, so only a module that no installed package names needs an entry here.
  */
 import { isAbsolute } from "node:path";
 import { type Static, Type } from "typebox";

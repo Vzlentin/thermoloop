@@ -4,6 +4,19 @@ One repository, `thermoloop`. One kit of workflows and one engine, which run the
 
 **Open** marks what is not agreed yet. Everything else is decided or follows from a decision.
 
+## 0. Where this goes
+
+Pi Roam becomes the one place where Val works with agents, from the first idea to merged code, on every project and from every device. He brings the vision and the decisions, and agents do the rest. It replaces tlh, Orda and the OG stack. He wants four things: to see everything at a glance, to be asked only what matters, to trust the result, and to have less to maintain. A part that serves none of them does not belong here.
+
+The order, each step on his real work before the next one:
+
+1. Workflows in Pi Roam: start, watch, answer, read the result.
+2. `land`, then the board: what runs, what waits for him, what is next.
+3. A chief of staff: an ordinary agent with the workflow tools and the board, not a new system.
+4. Memory and IPython, once real use shows what is missing.
+
+An idea is thought through in a chat, and what comes out is the text of a card. Pi without Pi Roam keeps the same parts for other people: pi-agents and pi-workflows.
+
 ## 1. The idea
 
 Pi Roam and the harness are both hosts of **pi-durable**. So pi-durable is the common language, and thermoloop invents none of its own:
@@ -41,7 +54,7 @@ Each host has its own store. pi-agents and pi-workflows never use the store of P
 | Installed | What works |
 | --- | --- |
 | **pi-agents alone** | Agents from a Pi chat, `/subagent`, the TUI. No workflows |
-| **pi-workflows** | All of that, plus the workflows. It brings pi-agents with it, as today |
+| **pi-workflows** | All of that, plus the workflows. It brings pi-agents with it: its `package.json` names the extension and the skills of pi-agents. Pi loads a file once, so both packages of one checkout can be installed |
 | **The Pi Roam plugin alone** | The workflows and the board in Pi Roam. Its agents are Pi Roam's own subagents: no pi-agents, no harness |
 | **Both on one machine** | Both work side by side, with two stores. Each run lives where it started |
 
@@ -57,12 +70,14 @@ Each host has its own store. pi-agents and pi-workflows never use the store of P
 | **It gets a home** | The harness host of the project | A new session in the project |
 | **The engine runs the script** | The same | The same |
 | **A step needs an agent** | The host starts a conversation | The plugin starts a subagent |
-| **You watch** | `/subagent` or `workflows attach` opens the TUI | The session of the run, on any device: an entry at the top of its chat shows the run live, with its steps and a Stop button |
+| **You watch** | `/subagent` or `harness attach` opens the TUI | The session of the run, on any device: an entry at the top of its chat shows the run live, with its steps and a Stop button |
 | **It asks you something** | The chat that started it, or the CLI | The Inbox, also on the phone, and a message to the chat whose agent started it |
 | **It waits** | No process | No process |
-| **It ends** | The result comes back to the chat | A message with the result comes to the chat whose agent started it |
+| **It ends** | The result comes back to the chat that started it | A message with the result comes to the chat whose agent started it |
 
-Every start carries a key. The same key gives the same run, so a retry never starts a second one. The workflows keep the keys: a host does not know them.
+In Pi, the extension of the chat that started a run follows it with the verbs `show` and `wait`. It posts the end of the run and each question as a message in the chat, once each. Those messages in the session mark what the chat has, so a reload of Pi gives nothing twice, and a run that ended while Pi was closed comes back when the session starts.
+
+Every start carries a key. The same key gives the same run, so a retry never starts a second one. The workflows keep the keys: a host does not know them. Every project without a host of its own shares one host, so a start with the key of a run of another folder is refused, and the error names that folder.
 
 ## 4. The seam between the workflows and a host
 
@@ -71,11 +86,15 @@ Every start carries a key. The same key gives the same run, so a retry never sta
 | | In Pi | In Pi Roam |
 | --- | --- | --- |
 | `agent`: a tool that runs one turn of an agent and gives its answer | A child of the harness | A subagent |
-| Show a question to a person, and take it back when it ends | A delivery of the harness to the chat that started the run, and the CLI | A Pi request |
+| Show a question to a person, and take it back when it ends | The extension of the chat that started the run, which follows it with `show`, and the CLI | A Pi request |
 
 The `agent` tool publishes its conversation as soon as it has one, so a person can open an agent that works, and a session goes on after a failed turn.
 
 The question itself, its wait and its answer are part of the workflows: every answer comes back through the verb `answer`. A question that a person declines, that expires, or that the host cannot show, has no answer: the host ends it with `failQuestion`, and its step fails.
+
+In Pi, the harness host loads the workflows as an entry that the `package.json` of the installed `pi-workflows` names. When the package is not installed, as for a command of a checkout, the first verb adds the entry to the `entries.json` of the harness.
+
+The harness entry leaves `showQuestion` and `hideQuestion` unset. A second `answers` listener on one session would replace the listener of pi-agents, so the chat's extension shows the question instead.
 
 A command, the durable wait and the question are steps of the workflows. A command runs in the execution environment that the host gives its tools, as `bash` does. It is not the `bash` tool: that one mixes stdout with stderr, cuts the output and takes no folder.
 
@@ -102,6 +121,7 @@ The functions that a script can call (`agent`, `session`, `sh`, `ok`, `input`, `
 | What `ship` or `land` does | kit | anywhere else |
 | How an agent runs on a machine with Pi | harness, for `/subagent` and for the workflows | workflows |
 | How a conversation looks in a terminal | tui | pi-agents, pi-workflows |
+| The words of the `harness` command | harness, and `attach` in pi-agents, which joins it with the tui | pi-workflows |
 | The board | the Pi Roam plugin | everything else |
 
 Two things exist twice on purpose: starting an agent and asking a person. That is the difference between the two hosts. A lint rule checks the arrows of section 1, so a shared package cannot import a host.
@@ -139,6 +159,8 @@ One file name, two places. The project wins over the global one, key by key.
 
 - Both hosts read the same files. Pi Roam reads the global file of the machine that it runs on.
 - `roles` takes the place of `agents.json`, with the same content. When an old `agents.json` is there, a run stops and says to move it.
+- A start can give `roles` of its own, as `--agents` of the command does. They win over `config.json` field by field, and their `"*"` wins over a name of the config.
+- The agents of a run use, in this order, the roles of the start, the roles of `config.json`, the model and thinking level of the chat that started the run, then the default of the host. The run keeps them, also after a restart, and its child runs use them too.
 - A project's own scripts and prompts stay beside it, in `.workflows/scripts` and `.workflows/prompts`.
 - A run that edits a protected path is stopped by the check of its diff, and `.workflows/` is protected.
 
@@ -213,7 +235,7 @@ thermoloop/
 ├── kit/            # scripts and prompts
 ├── harness/        # agents, their store and their socket on a machine with Pi
 ├── tui/            # shows and steers a conversation
-├── pi-agents/      # published: harness + tui, and /subagent
+├── pi-agents/      # published: harness + tui, /subagent and the harness command
 ├── pi-workflows/   # published: pi-agents + workflows + kit, and the workflows CLI
 └── roam/           # the Pi Roam plugin: workflows + kit + the board
 ```
@@ -229,15 +251,20 @@ tlh and the published OG packages stay as they are until step 4.
 
 ## 14. What is proven, and what is not
 
-- Proven with a fake model: the same shared folder (222 lines, a prototype) was installed on bare pi-durable and in Pi Roam. Both ran the same review loop to the same result, after a hard kill and after a worker restart. In both, a second start with the same key gave the same run. The part that installs it in Pi Roam is 9 lines. A run started by code in a new Pi Roam session. The CLI signed in to a local Pi Roam and started a run.
-- Proven on bare pi-durable and in Pi Roam, by the conformance suite: a run that sleeps or waits for a person needs no process, and completes after eight kills in a row. This needs pi-durable 1.11.0, which parks code mode.
-- Proven in Pi Roam, on its real server with a fake model: an agent starts a run from its chat, a question gets its answer from the Inbox, and an agent goes on after a kill in the middle of its turn.
-- Proven on a process of the harness host with a fake model, by the same suite: the entry of `pi-workflows` runs the workflows there, and the `workflows` command runs `judge` to its end.
-- Proven with a real model on the harness host: `workflows judge` on an open pull request of calibre, also with the host killed while the agent worked, and a script that a person wrote for the OG workflows, unchanged.
-- Proven in Pi Roam, on its real server with a fake model: a run that an agent started tells the chat of that agent once when it asks and once when it ends, also after a restart of the server and of the sessions. The server sends each message before it keeps the report, with an id that Pi Roam places once, also when the server sends it again. A run that a person started tells no chat. A run that an agent of a run started tells no chat either: the message would go to the main agent of the session of that run, which works for no one.
-- How a run looks in Pi Roam: the start writes one entry of the run in the main conversation of its session. The entry holds only the key, and the page draws it from the verb `show`, live, for an owner of the Pi, with Stop. A write entry starts no turn and adds nothing to the context of the model. The coding app draws a session as its own transcript, so a view of the session or a header item does not show there, and the entry does. Proven on Pi Roam's page stand-ins and on its real server with a fake model; not yet seen in a real Pi Roam.
-- Not proven: a run of hours, a real model in Pi Roam, the CLI over Tailscale, the TUI on another host than tlh.
-- Known: a Pi Roam plugin may import a sibling folder of its repository by a relative path, and refuses a package linked from outside `node_modules`. So the folders import each other by relative paths, and `roam/` needs no build step.
+The conformance suite runs on bare pi-durable, on the harness host and in Pi Roam. It holds what must be the same everywhere: keys, waits without a process, restarts and kills, questions, child runs. The tests of each host hold the rest. pi-durable 1.11.0 is the first version that parks code mode, which a wait without a process needs.
+
+With a real model:
+
+- On the harness host: `judge` on a pull request, also with the host killed while the agent worked, a script that a person wrote for the OG workflows, unchanged, and three campaigns at a time for an hour.
+- In a Pi chat: `ship`, a `campaign` with a question, and a Pi that quits while a run works.
+- In a real Pi Roam: `judge`, and the same OG script, unchanged.
+
+Not proven: a run of many hours, the CLI over Tailscale.
+
+Known:
+
+- A Pi Roam plugin may import a sibling folder of its repository by a relative path, and refuses a package linked from outside `node_modules`. So the folders import each other by relative paths, and `roam/` needs no build step.
+- How a run looks in Pi Roam: the start writes one entry of the run in the main conversation of its session. The entry holds only the key, and the page draws it from the verb `show`, live, for an owner of the Pi, with Stop. A write entry starts no turn and adds nothing to the context of the model. The coding app draws a session as its own transcript, so a view of the session or a header item does not show there, and the entry does.
 
 ## 15. Open
 

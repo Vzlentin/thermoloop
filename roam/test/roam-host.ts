@@ -134,6 +134,7 @@ export async function openRoamHost(): Promise<RoamHost> {
 		cwd: ids.folder(cwd),
 		configDir,
 		model: choice,
+		defaultModel: "faux/faux-1",
 		otherModel: "faux/faux-thinking",
 		asOwner,
 		turns(next) {

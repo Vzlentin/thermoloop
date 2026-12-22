@@ -1,4 +1,7 @@
 // The command line of one workflow, from the `meta` of its script.
+import { compile } from "@earendil-works/pi-schema";
+import type { Role, Roles } from "../../workflows/config.ts";
+import { ModelName } from "../../workflows/host.ts";
 import { ARG_VALUES, type ArgSpec, type Meta, PLACEMENT_ARGS } from "../../workflows/meta.ts";
 import type { Shell } from "./shell.ts";
 import { parseFlags, UsageError } from "./usage.ts";
@@ -10,10 +13,16 @@ export type StartLine = {
 	readonly args: Values;
 	readonly detach: boolean;
 	readonly json: boolean;
+	/** The roles of `--agents`, for this run. */
+	readonly roles?: Roles;
 };
 
 /** The flags of the command itself, which every workflow has. */
-const OWN = { detach: { type: "boolean" }, json: { type: "boolean" } } as const;
+const OWN = { agents: { type: "string" }, detach: { type: "boolean" }, json: { type: "boolean" } } as const;
+
+const AGENTS_USAGE = "[--agents <role>=<provider>/<id>:<thinking>,...]";
+
+const modelName = compile(ModelName);
 
 const PLACEHOLDERS = { string: " <value>", number: " <n>", boolean: "", text: " <file.md | text>" } as const;
 
@@ -41,7 +50,7 @@ export function usageOf(workflow: string, { args = {}, placement }: Meta): strin
 
 	if (last !== "") words.push(last);
 
-	return [...words, "[--detach] [--json]"].join(" ");
+	return [...words, AGENTS_USAGE, "[--detach] [--json]"].join(" ");
 }
 
 export async function parseStart(
@@ -71,7 +80,7 @@ export async function parseStart(
 		usage,
 	);
 
-	const { detach = false, json = false, ...raw } = values;
+	const { agents, detach = false, json = false, ...raw } = values;
 	const given = { ...raw, ...positionalOf(specs, raw, positionals, usage) };
 	const args: Values = {};
 
@@ -106,7 +115,37 @@ export async function parseStart(
 
 	if (without !== undefined) throw new UsageError(`missing ${labelOf(without)}`, usage);
 
-	return { args, detach: detach === true, json: json === true };
+	const start = { args, detach: detach === true, json: json === true };
+
+	return typeof agents === "string" ? { ...start, roles: parseAgents(agents, usage) } : start;
+}
+
+/** The roles of `--agents`: parts `<name>=<provider>/<id>:<thinking>`, split on `,`, where `*` is every role. */
+function parseAgents(text: string, usage: string): Roles {
+	const roles: Record<string, Role> = {};
+
+	for (const raw of text.split(",")) {
+		const part = raw.trim();
+		const equals = part.indexOf("=");
+		const name = part.slice(0, equals).trim();
+		const value = part.slice(equals + 1);
+		const colon = value.lastIndexOf(":");
+		const model = (colon < 0 ? value : value.slice(0, colon)).trim();
+		const thinking = colon < 0 ? "" : value.slice(colon + 1).trim();
+
+		if (equals < 0 || name === "" || (model === "" && thinking === "")) {
+			throw new UsageError(`--agents '${part}' must be <name>=<provider>/<id>:<thinking>`, usage);
+		}
+
+		if (model !== "" && !modelName.check(model)) {
+			throw new UsageError(`--agents '${part}' has a model that is not <provider>/<id>`, usage);
+		}
+
+		if (Object.hasOwn(roles, name)) throw new UsageError(`--agents '${part}' gives ${name} again`, usage);
+		roles[name] = { ...(model === "" ? {} : { model }), ...(thinking === "" ? {} : { thinking }) };
+	}
+
+	return roles;
 }
 
 type Spec = readonly [arg: string, spec: ArgSpec];

@@ -12,9 +12,10 @@ import * as durable from "@earendil-works/pi-durable";
 import { createRegistry, type Extension, Harness, type HarnessSettings } from "@earendil-works/pi-durable";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { childContext, savedTrust } from "../children/context.ts";
+import { childContext } from "../children/context.ts";
 import { library, type Place } from "../children/library.ts";
 import { piDefaults } from "../children/model.ts";
+import { savedTrust } from "../children/trust.ts";
 import { statePaths } from "../protocol/paths.ts";
 import { errorMessage, HOST_CLOSING, onLines, type Reply, STORE_LOCK_WAIT_MS } from "../protocol/requests.ts";
 import type { Send } from "../tool.ts";
@@ -23,7 +24,7 @@ import { deliver } from "./deliveries.ts";
 import { type Base, handleRequest } from "./dispatch.ts";
 import { loadEntries, type LoadedEntries } from "./entries.ts";
 import { ConversationEnvs } from "./envs.ts";
-import { HARNESS_INSTALL, watchInstall } from "./install.ts";
+import { fileStamp, HARNESS_INSTALL, watchInstall } from "./install.ts";
 import { takeLock } from "./lock.ts";
 import { HostMcp } from "./mcp.ts";
 import { Push } from "./push.ts";
@@ -78,6 +79,8 @@ export async function runHost(options: {
 		install = HARNESS_INSTALL,
 	} = options;
 
+	const manifest = join(install, "package.json");
+	const manifestStamp = fileStamp(manifest);
 	const { dir: stateDir, socket: socketPath } = statePaths(host);
 	mkdirSync(stateDir, { recursive: true, mode: 0o700 });
 	const lock = takeLock(stateDir);
@@ -318,7 +321,7 @@ export async function runHost(options: {
 
 	// An update of the harness or of an entry closes the host at once, and the next command that starts a host runs the
 	// new code. The close does not wait for the turns: a call that runs ends as interrupted at the next start.
-	const stopWatch = watchInstall([join(install, "package.json"), ...opened.entries.files], (path) => {
+	const stopWatch = watchInstall(new Map([[manifest, manifestStamp], ...opened.entries.files]), (path) => {
 		if (closing === undefined) process.stderr.write(`The host closes: ${path} changed\n`);
 		void close();
 	});

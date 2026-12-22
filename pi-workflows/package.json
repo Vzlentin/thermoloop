@@ -1,0 +1,23 @@
+{
+	"name": "@vzlentin/pi-workflows",
+	"keywords": [
+		"pi-package"
+	],
+	"license": "MIT",
+	"type": "module",
+	"pi": {
+		"extensions": [
+			"./extension.ts",
+			"../pi-agents/index.ts"
+		],
+		"skills": [
+			"./skills",
+			"../pi-agents/skills"
+		]
+	},
+	"piDurable": {
+		"extensions": [
+			"./entry.ts"
+		]
+	}
+}

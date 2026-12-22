@@ -8,10 +8,8 @@ import {
 	DefaultPackageManager,
 	formatSkillsForPrompt,
 	getAgentDir,
-	hasTrustRequiringProjectResources,
 	loadProjectContextFiles,
 	loadSkills,
-	ProjectTrustStore,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { defineExtension, type Extension, type PromptInput, section } from "@earendil-works/pi-durable";
@@ -19,20 +17,7 @@ import { createBashTool, createEditTool, createReadTool, createWriteTool } from 
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { errorMessage } from "../protocol/requests.ts";
-
-/**
- * Whether Pi trusts the project in `cwd` with no one to ask: a directory without project resources is trusted, then a
- * decision saved with `/trust` counts, then the `defaultProjectTrust` setting, where `ask` means not trusted.
- */
-export function savedTrust(cwd: string): boolean {
-	if (!hasTrustRequiringProjectResources(cwd)) return true;
-	const agentDir = getAgentDir();
-	const decision = new ProjectTrustStore(agentDir).get(cwd);
-
-	if (decision !== null) return decision;
-
-	return SettingsManager.create(cwd, agentDir, { projectTrusted: false }).getDefaultProjectTrust() === "always";
-}
+import { savedTrust } from "./trust.ts";
 
 /** Pi's rules for the use of the coding tools and codemode, the first section of every conversation. */
 const CHILD_RULES = [

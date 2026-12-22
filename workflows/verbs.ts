@@ -1,6 +1,8 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { Harness } from "@earendil-works/pi-durable";
 import { arr, int, map, obj, oneOf, opt, type Static, str, unknown } from "@earendil-works/pi-schema";
+import { Roles } from "./config.ts";
+import { ModelName } from "./host.ts";
 
 const Key = str({ minLength: 1, maxLength: 200, description: "The run's key. The same key is the same run." });
 
@@ -11,6 +13,10 @@ export const StartRequest = obj({
 	script: opt(str({ minLength: 1 })),
 	args: opt(map(unknown())),
 	cwd: str({ minLength: 1, description: "The folder that the run works in" }),
+	/** The roles of this run, over those of config.json, field by field. */
+	roles: opt(Roles),
+	/** The model and thinking level of the agent that starts the run. They apply under the roles. */
+	caller: opt(obj({ model: ModelName, thinking: opt(str({ minLength: 1 })) })),
 });
 export type StartRequest = Static<typeof StartRequest>;
 

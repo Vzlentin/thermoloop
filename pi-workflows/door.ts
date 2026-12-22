@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { HostUnreachableError, requestEntry } from "../harness/client/client.ts";
-import { readEntries, setEntry } from "../harness/protocol/entries.ts";
+import { setEntry } from "../harness/protocol/entries.ts";
+import { errorMessage, notServed } from "../harness/protocol/requests.ts";
 import { toJson } from "../workflows/text.ts";
 import type { Door } from "./cli/door.ts";
 
@@ -10,21 +11,23 @@ const ENTRY = fileURLToPath(new URL("entry.ts", import.meta.url));
 const TRIES = 5;
 
 /**
- * The verbs of the harness host of the current folder, which starts when it does not run. A verb whose host closes
- * before its reply goes again: a second `start` with the same key gives the same run.
+ * The verbs of the harness host of the current folder, which starts when it does not run. The host loads the entry of
+ * an installed package. When it did not, as for a command of a checkout, the verb sets the entry and goes again. A verb
+ * whose host closes before its reply also goes again: a second `start` with the same key gives the same run.
  */
 export const harnessDoor: Door = {
 	async call(verb, input) {
-		for (let tries = 1; ; tries++) {
-			if (readEntries().workflows !== ENTRY) setEntry("workflows", ENTRY);
+		const type = `workflows.${verb}`;
 
+		for (let tries = 1; ; tries++) {
 			try {
 				// SAFETY: the entry answers a verb with its output.
-				return (await requestEntry({ type: `workflows.${verb}`, input: toJson(input) }, { start: true })) as never;
+				return (await requestEntry({ type, input: toJson(input) }, { start: true })) as never;
 			} catch (error) {
-				const closed = error instanceof HostUnreachableError && error.cause === undefined;
+				if (tries === TRIES) throw error;
 
-				if (!closed || tries === TRIES) throw error;
+				if (errorMessage(error) === notServed(type)) setEntry("workflows", ENTRY);
+				else if (!(error instanceof HostUnreachableError) || error.cause !== undefined) throw error;
 			}
 		}
 	},

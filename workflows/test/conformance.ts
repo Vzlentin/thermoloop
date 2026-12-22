@@ -14,6 +14,8 @@ export interface HostUnderTest {
 	readonly cwd: string;
 	/** The folder that the host reads as `~/.config/workflows`. */
 	readonly configDir: string;
+	/** The model of an agent that no config and no call gives one, as `<provider>/<id>`. */
+	readonly defaultModel: string;
 	/** A model that the host knows, as `<provider>/<id>`, and that is not its default. */
 	readonly otherModel: string;
 	turns(answer: (turn: FakeTurn) => FakeAnswer | Promise<FakeAnswer>): void;
@@ -121,6 +123,24 @@ export const CONFORMANCE: readonly ConformanceCase[] = [
 		},
 	},
 	{
+		name: "refuses a key of a run in another folder, and names the key and the folder of that run",
+		async run(host) {
+			const request = script(host, "owned", `return 1;`);
+			const first = await host.start(request);
+			const other = join(host.cwd, "other");
+
+			await mkdir(other);
+			await assert.rejects(host.start({ ...request, cwd: other }), (error: Error) => {
+				assert.match(error.message, /owned/);
+				assert.ok(error.message.replaceAll(other, "").includes(host.cwd), error.message);
+
+				return true;
+			});
+			assert.equal((await host.start(request)).startedAt, first.startedAt);
+			assert.equal((await host.list()).filter(({ key }) => key === "owned").length, 1);
+		},
+	},
+	{
 		name: "runs agents in parallel and gives each its own answer",
 		async run(host) {
 			host.turns(({ prompt }) => ({ text: prompt.includes("left") ? "L" : "R" }));
@@ -181,6 +201,51 @@ export const CONFORMANCE: readonly ConformanceCase[] = [
 			await host.start(script(host, "role", `return agent("hi", { as: "judge" });`));
 			assert.equal(await resultOf(host, "role"), "ok");
 			assert.deepEqual(models, [host.otherModel]);
+		},
+	},
+	{
+		name: "takes the roles of the start over the config, for the roles that they give",
+		async run(host) {
+			const models = new Map<string, string | undefined>();
+			const { defaultModel: usual, otherModel: other } = host;
+
+			host.turns(({ prompt, model }) => {
+				// A host can put words of its own around the prompt.
+				models.set(/(named|every|back) (judge|fixer|critic)/.exec(prompt)?.[0] ?? prompt, model);
+
+				return { text: "ok" };
+			});
+			await mkdir(join(host.cwd, ".workflows"), { recursive: true });
+			await writeFile(
+				join(host.cwd, ".workflows", "config.json"),
+				JSON.stringify({ roles: { judge: { model: usual }, fixer: { model: other }, critic: { model: other } } }),
+			);
+			const starts = {
+				named: { judge: { model: other } },
+				every: { "*": { model: other } },
+				back: { critic: { model: usual } },
+			};
+
+			for (const [key, roles] of Object.entries(starts)) {
+				const turns = ["judge", "fixer", "critic"].map((role) => `await agent("${key} ${role}", { as: "${role}" });`);
+
+				const request = { ...script(host, key, `${turns.join("\n")}\nreturn 1;`), roles };
+
+				await host.start(request);
+			}
+
+			for (const key of Object.keys(starts)) assert.equal(await resultOf(host, key), 1);
+			assert.deepEqual(Object.fromEntries(models), {
+				"named judge": other,
+				"named fixer": other,
+				"named critic": other,
+				"every judge": other,
+				"every fixer": other,
+				"every critic": other,
+				"back judge": usual,
+				"back fixer": other,
+				"back critic": usual,
+			});
 		},
 	},
 	{

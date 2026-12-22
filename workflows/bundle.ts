@@ -4,6 +4,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Config, readConfig } from "./config.ts";
 import { topLevel } from "./git.ts";
+import type { StartRequest } from "./verbs.ts";
 
 type Texts = { [name: string]: string };
 
@@ -16,6 +17,8 @@ export type Bundle = {
 	/** What the project adds at the end of a prompt, from `prompts/<name>.after.md`. */
 	after: Texts;
 	config: Config;
+	/** The model and thinking level of the agent that started the run, under the roles. */
+	caller?: NonNullable<StartRequest["caller"]>;
 };
 
 const AFTER = ".after";
