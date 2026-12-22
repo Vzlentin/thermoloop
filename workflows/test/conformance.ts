@@ -16,7 +16,7 @@ export interface HostUnderTest {
 	readonly configDir: string;
 	/** A model that the host knows, as `<provider>/<id>`, and that is not its default. */
 	readonly otherModel: string;
-	turns(answer: (turn: FakeTurn) => FakeAnswer): void;
+	turns(answer: (turn: FakeTurn) => FakeAnswer | Promise<FakeAnswer>): void;
 	start(request: StartRequest): Promise<RunView>;
 	list(): Promise<readonly RunView[]>;
 	show(key: string, wait?: number): Promise<RunDetail>;
@@ -24,6 +24,8 @@ export interface HostUnderTest {
 	stop(key: string): Promise<RunView>;
 	/** Ends the process that holds the runs, without a clean end when the host can, and opens the same store again. */
 	restart(): Promise<void>;
+	/** Whether no work of the host needs a process now (`wake().active` of pi-durable is false). */
+	idle(): Promise<boolean>;
 }
 
 export interface ConformanceCase {
@@ -41,6 +43,15 @@ async function until(host: HostUnderTest, key: string, done: (detail: RunDetail)
 
 		if (done(detail)) return detail;
 		assert.ok(Date.now() < end, `gave up on ${key}: ${JSON.stringify(detail)}`);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+}
+
+async function untilIdle(host: HostUnderTest): Promise<void> {
+	const end = Date.now() + WAIT;
+
+	while (!(await host.idle())) {
+		assert.ok(Date.now() < end, "the host never became idle");
 		await new Promise((resolve) => setTimeout(resolve, 50));
 	}
 }
@@ -240,6 +251,39 @@ return { out, failed: failed.error, yes: await ok("true"), no: await ok(["false"
 			await assert.rejects(host.answer("ask", id, "too late"));
 			await host.answer("ask", second.run.question?.id ?? 0, "yes");
 			assert.deepEqual(await resultOf(host, "ask"), ["this one", "yes"]);
+		},
+	},
+	{
+		name: "needs no process while a run sleeps or waits for a person, however often the host is killed",
+		async run(host) {
+			await host.start(script(host, "sleeps", `await sleep(3600000);`));
+			await until(host, "sleeps", ({ steps }) => steps.length > 0);
+			await untilIdle(host);
+			await host.stop("sleeps");
+			await host.start(script(host, "asks", `return input("Which?");`));
+			const { run } = await until(host, "asks", ({ run: { state } }) => state === "waiting");
+
+			await untilIdle(host);
+
+			for (let restart = 0; restart < 8; restart++) await host.restart();
+			await untilIdle(host);
+			await host.answer("asks", run.question?.id ?? 0, "this one");
+			assert.equal(await resultOf(host, "asks"), "this one");
+		},
+	},
+	{
+		name: "gives the conversation of an agent while its turn runs",
+		async run(host) {
+			const turn = Promise.withResolvers<FakeAnswer>();
+
+			host.turns(() => turn.promise);
+			await host.start(script(host, "open", `return agent("long");`));
+			const { steps } = await until(host, "open", ({ steps: [step] }) => step?.conversation !== undefined);
+
+			assert.equal(steps[0]?.state, "running");
+			turn.resolve({ text: "done" });
+			assert.equal(await resultOf(host, "open"), "done");
+			assert.equal((await host.show("open")).steps[0]?.conversation, steps[0].conversation);
 		},
 	},
 	{

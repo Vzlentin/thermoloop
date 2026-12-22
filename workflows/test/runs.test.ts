@@ -47,11 +47,13 @@ return [await answer, said];`,
 
 		expect(run.state).toBe("waiting");
 		expect(host.questions).toEqual([{ run: "busy", id: run.question?.id, text: "Go?" }]);
+		expect(host.hidden).toEqual([]);
 		await host.answer("busy", run.question?.id ?? 0, "yes");
 		expect((await until(host, "busy", (detail) => detail.run.state === "completed")).run.result).toEqual([
 			"yes",
 			"computed",
 		]);
+		expect(host.hidden).toEqual(host.questions);
 	});
 
 	onHost("keeps the scripts, the prompts and the settings that it started with", async (host) => {
@@ -133,6 +135,7 @@ return [child, await message(input("Two?")), await message(input(" ")), await fi
 		await until(host, "stopped.2", ({ steps }) => steps.length === 1);
 
 		await host.stop("stopped");
+		expect(host.hidden).toEqual([{ run: "stopped", id: run.question?.id, text: "Go?" }]);
 		await assert.rejects(host.answer("stopped", run.question?.id ?? 0, "yes"));
 		const { run: ended, steps } = await host.show("stopped");
 
@@ -144,21 +147,21 @@ return [child, await message(input("Two?")), await message(input(" ")), await fi
 		expect((await host.show("stopped")).run.state).toBe("stopped");
 	});
 
-	onHost("goes on with the conversation of a session after a failed turn", async (host) => {
+	onHost("goes on with the conversation of a session after its first turn failed", async (host) => {
 		host.turns(({ prompt }) => (prompt === "two" ? { fail: "no" } : { text: prompt }));
 		await start(
 			host,
 			"session",
 			`const s = session("writer");
-const all = await parallel([() => s.ask("one"), () => s.ask("two", { settle: true }), () => s.ask("three")]);
-return [all[0], typeof all[1].error, all[2]];`,
+const all = await parallel([() => s.ask("two", { settle: true }), () => s.ask("one"), () => s.ask("three")]);
+return [Object.keys(all[0]), all[1], all[2]];`,
 		);
 		const { run, steps } = await host.show("session", WAIT);
 
-		expect(run.result).toEqual(["one", "string", "three"]);
+		expect(run.result).toEqual([["error"], "one", "three"]);
 		expect(steps.map(({ label, state }) => [label, state])).toEqual([
-			["writer", "done"],
 			["writer", "failed"],
+			["writer", "done"],
 			["writer", "done"],
 		]);
 		expect(new Set(steps.map(({ conversation }) => conversation)).size).toBe(1);

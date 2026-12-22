@@ -15,6 +15,8 @@ const PROCESS = fileURLToPath(new URL("bare-process.ts", import.meta.url));
 export interface BareHost extends HostUnderTest {
 	/** The questions that the host showed. */
 	readonly questions: readonly Question[];
+	/** The questions that it took back. */
+	readonly hidden: readonly Question[];
 	/** Kills the process and leaves it dead. */
 	kill(): Promise<void>;
 	close(): Promise<void>;
@@ -28,7 +30,8 @@ export async function openBareHost(): Promise<BareHost> {
 	const configDir = join(folder, "config");
 	const pending = new Map<number, Pending>();
 	const questions: Question[] = [];
-	let answer: (turn: FakeTurn) => FakeAnswer = () => ({ fail: "the test expects no turn" });
+	const hidden: Question[] = [];
+	let answer: (turn: FakeTurn) => FakeAnswer | Promise<FakeAnswer> = () => ({ fail: "the test expects no turn" });
 	let calls = 0;
 
 	await mkdir(cwd);
@@ -38,16 +41,23 @@ export async function openBareHost(): Promise<BareHost> {
 		const child = fork(PROCESS, [folder], { execArgv: [], stdio: ["ignore", "inherit", "inherit", "ipc"] });
 		const ready = Promise.withResolvers<void>();
 
-		child.on("message", (message: FromHost) => {
+		child.on("message", async (message: FromHost) => {
 			switch (message.kind) {
 				case "ready":
 					ready.resolve();
 					break;
-				case "turn":
-					child.send({ kind: "answer", id: message.id, answer: answer(message.turn) } satisfies ToHost);
+				case "turn": {
+					const given = await answer(message.turn);
+
+					// A kill can come before the answer.
+					if (child.connected) child.send({ kind: "answer", id: message.id, answer: given } satisfies ToHost);
 					break;
-				case "question":
+				}
+				case "shown":
 					questions.push(message.question);
+					break;
+				case "hidden":
+					hidden.push(message.question);
 					break;
 				case "done":
 					// SAFETY: the process answers a call with the output of its verb.
@@ -81,13 +91,13 @@ export async function openBareHost(): Promise<BareHost> {
 		await exit;
 	};
 
-	const call = <T>(verb: VerbName, input: unknown): Promise<T> =>
+	const call = <T>(verb: VerbName | "idle", input: unknown): Promise<T> =>
 		new Promise<T>((resolve, reject) => {
 			const id = ++calls;
 
 			pending.set(id, { resolve, reject });
 			// SAFETY: each method below gives the input of its verb.
-			process.send({ kind: "call", id, verb, input } as ToHost);
+			process.send((verb === "idle" ? { kind: verb, id } : { kind: "call", id, verb, input }) as ToHost);
 		});
 
 	return {
@@ -95,6 +105,7 @@ export async function openBareHost(): Promise<BareHost> {
 		configDir,
 		otherModel: `${PROVIDER}/${MODELS[1]}`,
 		questions,
+		hidden,
 		turns(next) {
 			answer = next;
 		},
@@ -103,6 +114,7 @@ export async function openBareHost(): Promise<BareHost> {
 		show: (key, wait) => call("show", wait === undefined ? { key } : { key, wait }),
 		answer: (key, question, text) => call("answer", { key, question, text }),
 		stop: (key) => call("stop", { key }),
+		idle: () => call("idle", {}),
 		kill,
 		async restart() {
 			await kill();

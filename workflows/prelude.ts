@@ -15,10 +15,11 @@ const session = (options = "default") => {
 	return {
 		ask: (prompt, { schema, settle } = {}) => {
 			const turn = last.then(async () => {
-				const answer = await __agent({ ...agent, prompt: await prompt, schema, settle, conversation });
-				if (answer.error !== undefined) return answer;
-				conversation = answer.conversation;
-				return answer.value;
+				const answer = await __agent({ ...agent, prompt: await prompt, schema, conversation });
+				conversation = answer.conversation ?? conversation;
+				if (answer.error === undefined) return answer.value;
+				if (settle) return { error: answer.error };
+				throw new Error(answer.error);
 			});
 			last = turn.catch(() => undefined);
 			return turn;

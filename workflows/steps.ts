@@ -1,9 +1,10 @@
 // The steps that the workflows bring themselves, as tools that only the engine calls: a command, a wait, a question.
 import type { JsonValue } from "@earendil-works/chord/json";
-import type { ToolRegistration } from "@earendil-works/pi-durable";
-import { arr, int, obj, type Static, str, union } from "@earendil-works/pi-schema";
-import type { Host } from "./host.ts";
+import type { ToolRegistration, Wrap } from "@earendil-works/pi-durable";
+import { arr, compile, int, lit, obj, type Static, str, union } from "@earendil-works/pi-schema";
+import { AgentDetails, type Host } from "./host.ts";
 import type { Records } from "./record.ts";
+import { messageOf } from "./text.ts";
 
 /** The names of the tools of a run. Code mode reaches a tool by its name, so each one is an identifier. */
 export const TOOLS = {
@@ -81,19 +82,96 @@ export function inputTool(host: Host, { Run, Answer }: Records): ToolRegistratio
 		parameters: obj({ run: str(), id: int(), text: str() }),
 		structuredOutputSchema: str(),
 		async execute({ run, id, text }, api, context) {
+			const question = { run, id, text };
+
+			const close = () =>
+				api.commit(async (tx) => {
+					const record = await tx.doc(Run, run, null);
+
+					if (record.question?.id === id) delete record.question;
+				}, context);
+
 			const answer = await api.readSignal(Answer, "answer", context);
 
-			await api.commit(async (tx) => {
-				const record = await tx.doc(Run, run, null);
+			if (answer?.kind === "value") {
+				await close();
 
-				if (answer === undefined) record.question = { id, text, task: api.taskId };
-				else if (record.question?.id === id) delete record.question;
+				try {
+					await host.hideQuestion?.(question, context);
+				} catch (error) {
+					context.abortSignal?.throwIfAborted();
+					// The answer counts, also when the question stays on a screen.
+					api.diagnostic({ severity: "warn", message: `the question was not taken back: ${messageOf(error)}` });
+				}
+
+				return { output: [], structuredOutput: answer.value.text };
+			}
+
+			await api.commit(async (tx) => {
+				(await tx.doc(Run, run, null)).question = { id, text, task: api.taskId };
 			}, context);
 
-			if (answer?.kind === "value") return { output: [], structuredOutput: answer.value.text };
-			await host.showQuestion?.({ run, id, text }, api, context);
+			try {
+				await host.showQuestion?.(question, api, context);
+			} catch (error) {
+				context.abortSignal?.throwIfAborted();
+				await close();
+				throw error;
+			}
 
 			return { kind: "sleep", signals: [Answer.key("answer")] };
 		},
+		async cancel(question, _api, context) {
+			await host.hideQuestion?.(question, context);
+		},
 	});
+}
+
+const Details = compile(AgentDetails);
+
+/** The input of the task of the engine, which owns the call of an agent step. */
+const EngineInput = compile(
+	obj({ call: obj({ name: lit(TOOLS.run), arguments: obj({ run: str() }) }, { open: true }) }, { open: true }),
+);
+
+/**
+ * Records the conversation that the agent tool of the host publishes on the step that runs it, while the engine is
+ * parked. A call of the tool that no run made is left as it is.
+ */
+export function agentWrap({ agentTool }: Host, { Run }: Records): Wrap {
+	return {
+		kind: "tool",
+		tool: agentTool,
+		wrap: (tool) => ({
+			...tool,
+			async execute(args, api, context) {
+				const owner = (await api.getTask(api.taskId, context))?.owner;
+				const input = owner === undefined ? undefined : (await api.getTask(owner, context))?.input;
+
+				if (!EngineInput.check(input)) return tool.execute(args, api, context);
+				const { run } = input.call.arguments;
+				const key = api.callId.slice(api.callId.lastIndexOf("/") + 1);
+
+				return tool.execute(
+					args,
+					{
+						...api,
+						async details(value, detailsContext) {
+							await api.details(value, detailsContext);
+
+							if (!Details.check(value)) return;
+							const { conversation } = value;
+
+							await api.commit(async (tx) => {
+								const step = (await tx.doc(Run, run, null)).steps.find((record) => record.key === key);
+
+								if (step !== undefined) step.conversation = conversation;
+							}, detailsContext);
+						},
+					},
+					context,
+				);
+			},
+		}),
+	};
 }

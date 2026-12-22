@@ -5,7 +5,7 @@ import { arr, bool, compile, int, map, obj, opt, str, tuple, union, unknown } fr
 import { Host as Vm } from "psychoscript";
 import { type Roles, roleOf } from "./config.ts";
 import { failure } from "./git.ts";
-import { AgentAnswer, type AgentCall } from "./host.ts";
+import { AgentAnswer, type AgentCall, AgentDetails } from "./host.ts";
 import type { StepRecord } from "./record.ts";
 import type { Ran } from "./steps.ts";
 import { labelOf, tailOf, toJson } from "./text.ts";
@@ -15,12 +15,12 @@ export type Step = {
 	kind: StepRecord["kind"];
 	label: string;
 	args: JsonObject;
-	/** A failure is the value `{ error }`, and not an error of the script. */
+	/** A failure is the value `{ error }`, with the conversation of an agent, and not an error of the script. */
 	settle: boolean;
 };
 
 /** What a script gets from a step, and the conversation of an agent step. */
-export type Outcome = { readonly value: JsonValue; readonly conversation?: string } | { readonly error: string };
+export type Outcome = ({ readonly value: JsonValue } | { readonly error: string }) & { readonly conversation?: string };
 
 export type Call = {
 	/** Checks the arguments of the script. */
@@ -47,13 +47,13 @@ const agentArgs = compile(
 			thinking: opt(str({ minLength: 1 })),
 			prompt: str({ minLength: 1 }),
 			schema: opt(map(unknown())),
-			settle: opt(bool()),
 			conversation: opt(str()),
 		}),
 	]),
 );
 
 const agentAnswer = compile(AgentAnswer);
+const agentDetails = compile(AgentDetails);
 
 type Validator<T> = {
 	check(value: unknown): value is T;
@@ -126,7 +126,7 @@ function agentCall(cwd: string, roles: Roles): Call {
 	return {
 		step([given]) {
 			const [options] = parse("agent", agentArgs, [given]);
-			const { as = "default", prompt, schema, conversation, settle = false } = options;
+			const { as = "default", prompt, schema, conversation } = options;
 			const role = roleOf(roles, as);
 			const thinking = options.thinking ?? role.thinking;
 			const model = modelOf(role.model, options.provider, options.model);
@@ -141,10 +141,18 @@ function agentCall(cwd: string, roles: Roles): Call {
 				...(conversation === undefined ? {} : { conversation }),
 			};
 
-			return { kind: "agent", label: as, args: { ...toObject(call) }, settle };
+			return { kind: "agent", label: as, args: toObject(call), settle: true };
 		},
 		outcome(result, { args }) {
-			if (result.isError) return { error: errorOf(result) };
+			const { details } = result;
+
+			if (result.isError) {
+				return {
+					error: errorOf(result),
+					...(agentDetails.check(details) ? { conversation: details.conversation } : {}),
+				};
+			}
+
 			const answer = result.structuredOutput;
 
 			if (!agentAnswer.check(answer)) return { error: "the agent tool gave an answer of another shape" };

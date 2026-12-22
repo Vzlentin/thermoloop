@@ -37,7 +37,7 @@ function promptOf({ messages }: TranscriptContext): string {
 		: content.map((block) => ("text" in block ? String(block.text) : "")).join("");
 }
 
-const agent = durable.defineTool<typeof AgentCall, null, { conversation: durable.ConversationId }>({
+const agent = durable.defineTool<typeof AgentCall, { conversation: string }, { conversation: durable.ConversationId }>({
 	name: "agent",
 	description: "Runs one turn of an agent.",
 	replay: "safe",
@@ -58,6 +58,7 @@ const agent = durable.defineTool<typeof AgentCall, null, { conversation: durable
 				return conversation;
 			}, context);
 
+			await api.details({ conversation: String(id) }, context);
 			const conversation = await api.conversation(id, context);
 
 			await conversation?.submit(
@@ -106,7 +107,10 @@ const { extension, verbs } = workflows({
 	configDir: join(folder, "config"),
 	kitDir: fileURLToPath(new URL("../../kit", import.meta.url)),
 	async showQuestion(question) {
-		send({ kind: "question", question });
+		send({ kind: "shown", question });
+	},
+	async hideQuestion(question) {
+		send({ kind: "hidden", question });
 	},
 });
 
@@ -169,6 +173,12 @@ process.on("message", (message: ToHost) => {
 	if (message.kind === "answer") {
 		turns.get(message.id)?.(message.answer);
 		turns.delete(message.id);
+
+		return;
+	}
+
+	if (message.kind === "idle") {
+		send({ kind: "done", id: message.id, value: !harness.wake().active });
 
 		return;
 	}

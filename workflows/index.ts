@@ -3,7 +3,7 @@ import { runTool } from "./engine.ts";
 import type { Host } from "./host.ts";
 import { defineRecords } from "./record.ts";
 import { verbsOf } from "./runs.ts";
-import { inputTool, shTool, sleepTool } from "./steps.ts";
+import { agentWrap, inputTool, shTool, sleepTool } from "./steps.ts";
 import type { Verbs } from "./verbs.ts";
 
 /**
@@ -18,6 +18,7 @@ export function workflows(host: Host): { readonly extension: Extension; readonly
 			name: "workflows",
 			namespace: { name: "workflow", description: "The steps of a workflow run. Only the engine calls them." },
 			tools: [runTool(host, records), shTool(host), sleepTool(host), inputTool(host, records)],
+			wraps: [agentWrap(host, records)],
 		}),
 		verbs: verbsOf(host, records),
 	};

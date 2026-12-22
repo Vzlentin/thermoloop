@@ -239,7 +239,7 @@ class Execution {
 
 					if (!started.step.settle) throw Vm.fail("StepFailed", outcome.error);
 
-					return { error: outcome.error };
+					return outcome;
 				} finally {
 					this.#busy -= 1;
 					this.#watch();
@@ -409,13 +409,13 @@ class Execution {
 			if (step === undefined || step.state !== "running") return;
 			step.endedAt = this.#api.now();
 
+			if (outcome.conversation !== undefined) step.conversation = outcome.conversation;
+
 			if ("error" in outcome) {
 				step.state = "failed";
 				step.error = outcome.error;
 			} else {
 				step.state = "done";
-
-				if (outcome.conversation !== undefined) step.conversation = outcome.conversation;
 			}
 		});
 

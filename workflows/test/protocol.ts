@@ -14,6 +14,7 @@ export type ToHost =
 	| {
 			[V in VerbName]: { readonly kind: "call"; readonly id: number; readonly verb: V; readonly input: Input<V> };
 	  }[VerbName]
+	| { readonly kind: "idle"; readonly id: number }
 	| { readonly kind: "answer"; readonly id: number; readonly answer: FakeAnswer };
 
 export type FromHost =
@@ -21,4 +22,4 @@ export type FromHost =
 	| { readonly kind: "done"; readonly id: number; readonly value: unknown }
 	| { readonly kind: "failed"; readonly id: number; readonly error: string }
 	| { readonly kind: "turn"; readonly id: number; readonly turn: FakeTurn }
-	| { readonly kind: "question"; readonly question: Question };
+	| { readonly kind: "shown" | "hidden"; readonly question: Question };

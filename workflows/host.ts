@@ -31,6 +31,9 @@ export const AgentAnswer = obj({
 });
 export type AgentAnswer = Static<typeof AgentAnswer>;
 
+/** What the agent tool publishes while its turn runs. A host can add fields. */
+export const AgentDetails = obj({ conversation: str({ minLength: 1 }) }, { open: true });
+
 /** A question that waits for a person. */
 export type Question = { readonly run: string; readonly id: number; readonly text: string };
 
@@ -38,7 +41,11 @@ export type Question = { readonly run: string; readonly id: number; readonly tex
 export interface Host {
 	/** The pi-durable module of the process that installs the extension: a second copy would not share its definitions. */
 	readonly durable: typeof Durable;
-	/** The name of the host's tool that takes `AgentCall` and answers `AgentAnswer`. Every run can call it. */
+	/**
+	 * The name of the host's tool that takes `AgentCall` and answers `AgentAnswer`. Every run can call it. The tool
+	 * publishes `details: { conversation }` with `api.details` as soon as it has the conversation, so a person can open it
+	 * while the turn runs, and a session keeps it when the turn fails.
+	 */
 	readonly agentTool: string;
 	/** The folder that holds one folder per run (`runDir` in a script). */
 	readonly runsDir: string;
@@ -48,4 +55,6 @@ export interface Host {
 	readonly kitDir: string;
 	/** Shows a question to a person. The answer comes back through the verb `answer`. It can run twice for one question. */
 	showQuestion?(question: Question, api: ToolExecutionApi, context: Context): Promise<void>;
+	/** Takes a question back that ended: it has its answer, or its run stopped. It can run twice for one question. */
+	hideQuestion?(question: Question, context: Context): Promise<void>;
 }
