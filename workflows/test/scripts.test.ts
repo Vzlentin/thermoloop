@@ -1,11 +1,13 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { checkPrompts, loadBundle, renderPrompt } from "../bundle.ts";
+import { createRun } from "../create.ts";
 import { readMeta } from "../meta.ts";
 import { folderOf, placeRoot } from "../place.ts";
+import { messageOf } from "../text.ts";
 import { branchOf } from "../worktree.ts";
 import { git, repository, write } from "./support.ts";
 
@@ -35,6 +37,35 @@ describe("loadBundle", () => {
 		await expect(loadBundle(KIT, join(folder, "none"), folder)).rejects.toThrow("nothing.after.md adds to no prompt");
 		expect(() => checkPrompts("await agent(prompts.plan({}))", "mine", { judge: "" })).toThrow(
 			"mine uses prompts.plan, which has no template",
+		);
+	});
+});
+
+describe("the workflows that a start with an unknown name lists", () => {
+	/** The scripts of the kit that only other scripts run. */
+	const PARTS = ["implement"];
+
+	const listed = async () => {
+		const bundle = await loadBundle(KIT, join(folder, "none"), folder);
+		const run = { key: "run", workflow: "?", args: {}, cwd: folder, startedAt: 0 };
+		const message = await createRun({ runsDir: folder }, bundle, run).then(() => "", messageOf);
+
+		return message.split("\n- ").slice(1);
+	};
+
+	it("are all scripts of the kit but its parts", async () => {
+		const files = (await readdir(join(KIT, "scripts"))).map((file) => file.replace(/\.js$/, "")).sort();
+
+		expect((await listed()).map((line) => line.split(" ")[0])).toEqual(files.filter((name) => !PARTS.includes(name)));
+	});
+
+	it("are there also when the meta of a script of the project is wrong", async () => {
+		await write(join(folder, ".workflows/scripts/bad.js"), "export const meta = { arg: {} };");
+		expect(await listed()).toEqual(
+			expect.arrayContaining([
+				"bad: meta.arg unknown field",
+				expect.stringMatching(/^ship \{ item \(work item\): text, rounds\?: number = 3, repo\?: string, /),
+			]),
 		);
 	});
 });

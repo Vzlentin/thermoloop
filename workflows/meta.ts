@@ -79,6 +79,18 @@ export const PLACEMENT_ARGS: Readonly<Record<Placement, readonly string[]>> = {
 	worktree: ["repo", "base", "branch"],
 };
 
+/** `{ item (work item): text, rounds?: number = 3 }`: every argument that a start of the script can give. */
+export function argsLine({ args = {}, placement }: Meta): string {
+	const own = Object.entries(args).map(([arg, spec]) => {
+		const label = spec.label === undefined || spec.label === arg ? "" : ` (${spec.label})`;
+		const value = spec.default === undefined ? "" : ` = ${spec.default}`;
+
+		return `${arg}${label}${spec.required ? "" : "?"}: ${spec.type}${value}`;
+	});
+
+	return `{ ${[...own, ...PLACEMENT_ARGS[placement].map((arg) => `${arg}?: string`)].join(", ")} }`;
+}
+
 /** The arguments of `run()` that no script can declare. */
 const CHILD_ARGS = ["prompts", "overlay", "checkout", "from"];
 

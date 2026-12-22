@@ -5,7 +5,7 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { compile, map, str } from "@earendil-works/pi-schema";
 import { type Bundle, instructionsOf } from "./bundle.ts";
-import { ARG_VALUES, type Meta, PLACEMENT_ARGS } from "./meta.ts";
+import { ARG_VALUES, argsLine, type Meta, PLACEMENT_ARGS } from "./meta.ts";
 import { digest, subjectOf } from "./text.ts";
 import { checkoutWorktree, newWorktree, repositoryAt, type Worktree } from "./worktree.ts";
 
@@ -50,7 +50,7 @@ export async function placeRoot(run: Unplaced): Promise<Placed> {
 	const specs = Object.entries(meta.args ?? {});
 	const unknown = Object.keys(rest).find((arg) => meta.args !== undefined && !Object.hasOwn(meta.args, arg));
 
-	if (unknown !== undefined) throw new Error(`${workflow}: no argument ${unknown}`);
+	if (unknown !== undefined) throw misfit(workflow, `no argument ${unknown}`, meta);
 	const flags = specs.flatMap(([arg, spec]) => (spec.type === "boolean" ? [[arg, false] as const] : []));
 	const args = checkArgs(workflow, meta, { ...Object.fromEntries(flags), ...defaultsOf(meta), ...rest });
 
@@ -124,17 +124,21 @@ function defaultsOf({ args = {} }: Meta): JsonObject {
 	);
 }
 
-function checkArgs(name: string, { args: specs = {} }: Meta, args: JsonObject): JsonObject {
-	for (const [arg, spec] of Object.entries(specs)) {
+function checkArgs(name: string, meta: Meta, args: JsonObject): JsonObject {
+	for (const [arg, spec] of Object.entries(meta.args ?? {})) {
 		const value: JsonValue | undefined = args[arg];
 		const { check, expected } = ARG_VALUES[spec.type];
 
-		if (value === undefined && spec.required) throw new Error(`${name}: ${spec.label ?? arg} is missing`);
+		if (value === undefined && spec.required) throw misfit(name, `${spec.label ?? arg} is missing`, meta);
 
-		if (value !== undefined && !check(value)) throw new Error(`${name}: ${arg} must be ${expected}`);
+		if (value !== undefined && !check(value)) throw misfit(name, `${arg} must be ${expected}`, meta);
 	}
 
 	return args;
+}
+
+function misfit(name: string, problem: string, meta: Meta): Error {
+	return new Error(`${name}: ${problem}. Its args: ${argsLine(meta)}`);
 }
 
 /** The text that `value` names: a file when it is one word that ends in `.md`, else itself. */

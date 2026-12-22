@@ -10,7 +10,7 @@
 // of all its items, and again after the thermoloop of a rejected campaign judge.
 // `--repo <path>` runs it in the checkout of that local repository, as from its directory.
 export const meta = {
-	description: "Judge a change (the current branch, a PR, a ref or a range) against its intent with the fixed rubric.",
+	description: "Judge a change (a PR number, a branch, a ref or a range A..B, else the current branch) against its intent with the fixed rubric.",
 	args: {
 		change: { type: "string", positional: true },
 		item: { type: "text", label: "work item" },

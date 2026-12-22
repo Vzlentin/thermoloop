@@ -119,6 +119,7 @@ The functions that a script can call (`agent`, `session`, `sh`, `ok`, `input`, `
 | The verbs and their schemas | workflows | a door |
 | The config: its shape and its reading | workflows | a host |
 | What `ship` or `land` does | kit | anywhere else |
+| What a workflow is for, and its arguments | the `meta` of its script. A start with an unknown workflow lists them, and one with a wrong argument gives those of its workflow. A script without a description is a part of others, and is not in the list | a door, a skill |
 | How an agent runs on a machine with Pi | harness, for `/subagent` and for the workflows | workflows |
 | How a conversation looks in a terminal | tui | pi-agents, pi-workflows |
 | The words of the `harness` command | harness, and `attach` in pi-agents, which joins it with the tui | pi-workflows |

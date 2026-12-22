@@ -27,10 +27,11 @@ A plugin source that is a folder needs `npm install` in that folder first.
 
 The tools are in the namespace `vzlentin__thermoloop__workflows`:
 
-- `start({ key, workflow, args?, script?, cwd })` starts a run and answers at once. When the run asks a question or
-  ends, a message comes to the chat of the agent that started it and starts a turn, once each, also after a restart of
-  the server. So the agent need not wait with `show`. A run that a person started, or that an agent of a run started,
-  sends no message.
+- `start({ key, workflow, args?, script?, cwd })` starts a run and answers at once. An unknown `workflow` is refused with
+  the list of the workflows of the project and of the kit, and a wrong argument with the arguments of its workflow. When the
+  run asks a question or ends, a message comes to the chat of the agent that started it and starts a turn, once each,
+  also after a restart of the server. So the agent need not wait with `show`. A run that a person started, or that an
+  agent of a run started, sends no message.
 - `list({ limit? })` gives the runs of this Pi, the newest first.
 - `show({ key, wait? })` gives a run with its steps and its log. With `wait`, it waits until the run ends or asks.
 - `answer({ key, question, text })` answers the open question of a run. It refuses the agents of the session of that run,
