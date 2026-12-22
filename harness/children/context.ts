@@ -16,16 +16,23 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { defineExtension, type Extension, type PromptInput, section } from "@earendil-works/pi-durable";
 import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
+import { Type } from "typebox";
+import { Value } from "typebox/value";
 import { errorMessage } from "../protocol/requests.ts";
-import { savedTrust, type TrustApi } from "../protocol/trust.ts";
 
-/** The trust functions of the pi-coding-agent of this install. */
-export const PI_TRUST: TrustApi = {
-	getAgentDir,
-	hasTrustRequiringProjectResources,
-	ProjectTrustStore,
-	SettingsManager,
-};
+/**
+ * Whether Pi trusts the project in `cwd` with no one to ask: a directory without project resources is trusted, then a
+ * decision saved with `/trust` counts, then the `defaultProjectTrust` setting, where `ask` means not trusted.
+ */
+export function savedTrust(cwd: string): boolean {
+	if (!hasTrustRequiringProjectResources(cwd)) return true;
+	const agentDir = getAgentDir();
+	const decision = new ProjectTrustStore(agentDir).get(cwd);
+
+	if (decision !== null) return decision;
+
+	return SettingsManager.create(cwd, agentDir, { projectTrusted: false }).getDefaultProjectTrust() === "always";
+}
 
 /** Pi's rules for the use of the coding tools and codemode, the first section of every conversation. */
 const CHILD_RULES = [
@@ -51,7 +58,7 @@ const resources = new Map<string, Promise<Resources>>();
  */
 async function resourcesOf(cwd: string): Promise<Resources> {
 	try {
-		const trusted = savedTrust(cwd, PI_TRUST);
+		const trusted = savedTrust(cwd);
 		const key = `${trusted}:${cwd}`;
 		let found = resources.get(key);
 
@@ -105,11 +112,33 @@ async function inputResources(input: PromptInput): Promise<Resources | undefined
 	return cwd === undefined ? undefined : resourcesOf(cwd);
 }
 
-/** The tools and sections that children get; a conversation selects it by default. */
-export function childContext(): Extension {
+/** The part of the parameters of bash that says its timeout. */
+const BashParameters = Type.Object({ properties: Type.Object({ timeout: Type.Object({}) }) });
+
+/** Pi's bash, where a call that sets no timeout stops after `seconds`, so it cannot hold an agent forever. */
+function bashTool(seconds: number): ReturnType<typeof createBashTool> {
+	const bash = createBashTool();
+	const { parameters } = bash;
+
+	if (!Value.Check(BashParameters, parameters)) throw new Error("The bash tool has no timeout parameter");
+	const { properties } = parameters;
+	const description = `Timeout in seconds (optional, default ${seconds} seconds)`;
+
+	return {
+		...bash,
+		parameters: { ...parameters, properties: { ...properties, timeout: { ...properties.timeout, description } } },
+		execute: (args, api, context) => bash.execute({ ...args, timeout: args.timeout ?? seconds }, api, context),
+	};
+}
+
+/**
+ * The tools and sections that children get; a conversation selects it by default. A bash call that sets no timeout stops
+ * after `bashTimeoutSeconds`.
+ */
+export function childContext(bashTimeoutSeconds: number): Extension {
 	return defineExtension({
 		name: "pi-subagent-context",
-		tools: [createReadTool(), createWriteTool(), createEditTool(), createBashTool()],
+		tools: [createReadTool(), createWriteTool(), createEditTool(), bashTool(bashTimeoutSeconds)],
 		sections: [
 			section("rules", () => CHILD_RULES),
 			section("project_context", async (input) => {

@@ -4,8 +4,7 @@ import { join } from "node:path";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import type { Host } from "../host/run.ts";
-import { MAX_QUERY, QUERY_CUT_LINE } from "../protocol/query.ts";
-import type { Request } from "../protocol/requests.ts";
+import { MAX_TEXT, QUERY_CUT_LINE } from "../protocol/requests.ts";
 import { runTool, type ToolScope } from "../tool.ts";
 import {
 	answerOf,
@@ -149,7 +148,7 @@ describe("query", () => {
 		);
 		expect(transcriptOf((await cli(["query", `conversation:${id}`, "Why?"], env)).stdout)).toContain("Tool call bash:");
 		// The root conversation is the first one of a new store, and has no record of a child.
-		expect((await cli(["query", "--conversation", "1", "Why?"], env)).stderr).toBe("");
+		expect((await cli(["query", "conversation:1", "Why?"], env)).stderr).toBe("");
 		expect((await cli(["query", "conversation:999999", "Why?"], env)).stderr).toBe("Unknown conversation: 999999\n");
 	});
 
@@ -161,7 +160,7 @@ describe("query", () => {
 			transcriptOf((await runTool({ action: "query", handle: `conversation:${id}`, question: "Why?" }, scope)).text),
 		).toContain("Tool call bash:");
 		await expect(runTool({ action: "query", handle: "session:a", question: "Why?" }, scope)).rejects.toThrow(
-			"Invalid subagent handle: session:a",
+			"session:a is a Pi session: query its file",
 		);
 		await expect(
 			runTool({ action: "query", handle: "abc123", file: "s.jsonl", question: "Why?" }, scope),
@@ -171,34 +170,18 @@ describe("query", () => {
 		);
 	});
 
-	it("queries the target of a request that also has a file", async () => {
-		const child = await spawnAs("a", "Target", { notify: false });
-		await answerOf(child.handle);
-
-		const line: Extract<Request, { type: "query" }> & { file: number } = {
-			type: "query",
-			caller: "b",
-			question: "Why?",
-			handle: child.handle,
-			file: 123,
-		};
-
-		const { answer } = await sendToHost(line, AbortSignal.timeout(20_000));
-		expect(transcriptOf(answer)).toBe("User: Target\n\nAssistant: Answer to Target");
-	});
-
 	it("answers the agent that stopped its own child, by handle and by conversation ID", async () => {
 		const { handle, id } = await spawnWithId("c");
 		const env = { PI_SESSION_ID: "c" };
 
 		expect((await cli(["stop", handle], env)).stderr).toBe("");
 		expect(transcriptOf((await cli(["query", handle, "Why?"], env)).stdout)).toContain("Tool call bash:");
-		expect(transcriptOf((await cli(["query", "--conversation", id, "Why?"], env)).stdout)).toContain("Tool call bash:");
+		expect(transcriptOf((await cli(["query", `conversation:${id}`, "Why?"], env)).stdout)).toContain("Tool call bash:");
 	});
 
 	it("reaches a conversation by its ID, also when it is ended", async () => {
 		const { handle, id } = await spawnWithId("a", { requestId: "query-ended-conversation" });
-		const ask = (env: NodeJS.ProcessEnv = {}) => cli(["query", "--conversation", id, "What ran?"], env);
+		const ask = (env: NodeJS.ProcessEnv = {}) => cli(["query", `conversation:${id}`, "What ran?"], env);
 
 		expect(transcriptOf((await ask()).stdout)).toContain("Tool call bash:");
 		expect(transcriptOf((await ask({ PI_SESSION_ID: "a" })).stdout)).toContain("Tool call bash:");
@@ -213,7 +196,7 @@ describe("query", () => {
 	it("reads the last part of a conversation over the bound, and says so in the first line", async () => {
 		// Two prompts and their answers pass the bound together. The wide model does not compact them. Linux refuses an
 		// argument of 128 KiB or more, so each prompt stays under it.
-		const big = `Big start ${"x".repeat(MAX_QUERY.bytes / 4 + 10_000)}`;
+		const big = `Big start ${"x".repeat(MAX_TEXT.bytes / 4 + 10_000)}`;
 		const env = { PI_SESSION_ID: "a" };
 		const handle = handleOf(await cli(["spawn", "--model", "faux-wide", "--prompt", big], env));
 		await answerOf(handle);
@@ -231,17 +214,17 @@ describe("query", () => {
 			),
 		).toBe(true);
 		expect(transcript).not.toContain("User: Task:\nBig start");
-		expect(Buffer.byteLength(transcript, "utf8")).toBe(MAX_QUERY.bytes);
+		expect(Buffer.byteLength(transcript, "utf8")).toBe(MAX_TEXT.bytes);
 	});
 
 	it("leaves the entries of the conversation as they were", async () => {
 		const child = await spawnAs("a", "Unchanged", { notify: false });
 		await answerOf(child.handle);
-		const before = await openWatch({ kind: "child", handle: child.handle });
+		const before = await openWatch(child.handle);
 
 		try {
 			await cli(["query", child.handle, "Anything?"]);
-			const after = await openWatch({ kind: "child", handle: child.handle });
+			const after = await openWatch(child.handle);
 			after.client.close();
 			expect(after.view.entries).toEqual(before.view.entries);
 			expect(after.child.state).toBe("idle");
@@ -302,13 +285,13 @@ describe("query of a Pi session file", () => {
 	it("reads the last part of a session over the bound", async () => {
 		const folder = sessionFolder(homedir());
 		await mkdir(folder, { recursive: true });
-		await writeFile(join(folder, "big.jsonl"), sessionLines(homedir(), `Big ${"x".repeat(MAX_QUERY.bytes)} end`));
+		await writeFile(join(folder, "big.jsonl"), sessionLines(homedir(), `Big ${"x".repeat(MAX_TEXT.bytes)} end`));
 
 		const answer = (await cli(["query", "--file", join(folder, "big.jsonl"), "What?"])).stdout;
 		expect(answer.startsWith(`${QUERY_CUT_LINE}\nAnswer to <transcript>\n`)).toBe(true);
 		const transcript = transcriptOf(answer);
 		expect(transcript.endsWith("x end")).toBe(true);
-		expect(Buffer.byteLength(transcript, "utf8")).toBe(MAX_QUERY.bytes);
+		expect(Buffer.byteLength(transcript, "utf8")).toBe(MAX_TEXT.bytes);
 	});
 
 	it("refuses a path out of the Pi session folder of the host directory", async () => {

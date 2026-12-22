@@ -1,8 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { setEntry } from "../protocol/entries.ts";
-import { entryOptionsPath } from "../protocol/entry-options.ts";
+import { entryOptionsPath, setEntry } from "../protocol/entries.ts";
 import { root, setSettings, setUp, startHost, tearDown } from "./helpers.ts";
 
 /**
@@ -22,11 +21,15 @@ afterEach(async () => {
 	await tearDown();
 });
 
-/** Writes a fake entry module at `path` that records its second argument under `name`. */
+/**
+ * Writes a fake entry module at `path` that records its second argument under `name`. It emits an event on the bus of
+ * the host, as pi-ipython does.
+ */
 async function writeEntry(path: string, name: string): Promise<void> {
 	await writeFile(
 		path,
-		`export default (handles, options) => {
+		`export default ({ events }, options) => {
+	events.emit("fake:loaded", {});
 	globalThis.harnessEntryOptions.set(${JSON.stringify(name)}, options);
 	return { extensions: [], close: async () => {} };
 };

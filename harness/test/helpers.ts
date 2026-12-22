@@ -32,16 +32,12 @@ import {
 	type SettledSubmissionRecord,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { Value } from "typebox/value";
 import { expect, vi } from "vite-plus/test";
 import { AnswerListener, type AnswersOptions } from "../client/answers.ts";
 import { type Client, connect, request } from "../client/client.ts";
 import { type Host, runHost } from "../host/run.ts";
-import { type Ask, AskList } from "../protocol/asks.ts";
 import { MAIN_HOST, hostDir } from "../protocol/hosts.ts";
 import type { ChildInfo, Delivery, Replies, Request, WatchLine } from "../protocol/requests.ts";
-import type { Target } from "../protocol/target.ts";
-import { TODO_LIST_KIND } from "../protocol/todo.ts";
 import type { Send } from "../tool.ts";
 
 export const CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "cli.ts");
@@ -175,11 +171,8 @@ type ScriptStep = ScriptedCall | readonly ScriptedCall[];
  */
 export const scripts = new Map<string, readonly ScriptStep[]>();
 
-/** The cells that the model of a prompt runs with the `ipython` tool, as `scripts` runs its calls, by prompt. */
-export const cells = new Map<string, readonly string[]>();
-
-/** The text of each tool result of the current turn of a prompt of `scripts` or `cells`, by prompt. */
-export const cellResults = new Map<string, string[]>();
+/** The text of each tool result of the current turn of a prompt of `scripts`, by prompt. */
+export const scriptResults = new Map<string, string[]>();
 
 async function respond(
 	context: TranscriptContext,
@@ -221,11 +214,11 @@ async function respond(
 		return fauxAssistantMessage(toolCalls, { stopReason: "toolUse" });
 	}
 
-	const script = scripts.get(prompt) ?? cells.get(prompt)?.map((code) => ({ name: "ipython", arguments: { code } }));
+	const script = scripts.get(prompt);
 
 	if (script !== undefined && last?.role === "toolResult") {
 		const done = turn.flatMap((message) => (message.role === "toolResult" ? [textOf(message)] : []));
-		cellResults.set(prompt, done);
+		scriptResults.set(prompt, done);
 		const rounds = turn.filter((message) => message.role === "assistant" && message.stopReason === "toolUse");
 		const next = script[rounds.length];
 
@@ -281,7 +274,7 @@ async function respond(
 	const [first] = script ?? [];
 
 	if (first !== undefined) {
-		cellResults.set(prompt, []);
+		scriptResults.set(prompt, []);
 
 		return stepMessage(first);
 	}
@@ -521,10 +514,10 @@ export async function setSettings(settings: TestSettings = {}): Promise<void> {
 }
 
 /**
- * A watch of `target` in the running host, on a connection of its own: the reply, the lines that came so far, and the
+ * A watch of `handle` in the running host, on a connection of its own: the reply, the lines that came so far, and the
  * end of the lines.
  */
-export async function openWatch(target: Target): Promise<{
+export async function openWatch(handle: string): Promise<{
 	client: Client;
 	view: ConversationView;
 	child: ChildInfo;
@@ -534,7 +527,7 @@ export async function openWatch(target: Target): Promise<{
 	const client = await connect({ start: false });
 
 	if (client === undefined) throw new Error("no host");
-	const watched = await client.watch(target);
+	const watched = await client.watch(handle);
 	const lines: WatchLine[] = [];
 
 	const ended = (async () => {
@@ -542,16 +535,6 @@ export async function openWatch(target: Target): Promise<{
 	})();
 
 	return { client, view: watched.view, child: watched.child, lines, ended };
-}
-
-/** The lists of todos that the list events of `lines` gave, in order. */
-export function listsOf(lines: readonly WatchLine[]): unknown[] {
-	return lines.flatMap((line) => {
-		if ("view" in line.change) return [];
-		const list = line.change.docs?.[TODO_LIST_KIND];
-
-		return list === undefined ? [] : [list];
-	});
 }
 
 /**
@@ -629,16 +612,6 @@ export async function send<T extends Request["type"]>(
 	if (reply === undefined) throw new Error("no host");
 
 	return reply;
-}
-
-/** Writes one ask with the title `title` as the caller `caller`, and gives it. */
-export async function askOne(caller: string, title: string): Promise<Ask> {
-	const reply = await send({ type: "ask", action: "round", caller, asks: [{ title }] });
-	const [ask] = Value.Parse(AskList, reply).asks;
-
-	if (ask === undefined) throw new Error("no ask");
-
-	return ask;
 }
 
 /** The state of the child `handle` of the main host, or nothing when no host runs. */
@@ -727,18 +700,7 @@ export async function setUp(): Promise<void> {
 	calls.length = 0;
 	reports.length = 0;
 
-	for (const collection of [
-		requests,
-		contexts,
-		before,
-		gates,
-		aborted,
-		spawnedBy,
-		toolWaits,
-		scripts,
-		cells,
-		cellResults,
-	]) {
+	for (const collection of [requests, contexts, before, gates, aborted, spawnedBy, toolWaits, scripts, scriptResults]) {
 		collection.clear();
 	}
 

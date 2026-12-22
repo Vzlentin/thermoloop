@@ -7,8 +7,8 @@ import { requestEntry } from "../client/client.ts";
 import type { Host } from "../host/run.ts";
 import { runHost } from "../host/run.ts";
 import { entriesPath, readEntries, setEntry } from "../protocol/entries.ts";
-import { onLines } from "../protocol/lines.ts";
 import { statePaths } from "../protocol/paths.ts";
+import { onLines } from "../protocol/requests.ts";
 import { createHost, models, root, setUp, startHost, tearDown, until } from "./helpers.ts";
 
 const HOST_NAME = "entries";
@@ -242,17 +242,17 @@ describe("entry load errors", () => {
 		const second = await servingEntry("second-type", ["shared.type"]);
 
 		expect(await startError("dup-type", { first, second })).toBe(
-			`The entries ${first} and ${second} both serve the request type shared.type`,
+			`The entry ${second} serves the request type shared.type, which the host has already`,
 		);
 		expect(existsSync(`${first}.closed`)).toBe(true);
 	});
 
 	it("refuses an entry that serves a request type of the host", async () => {
 		const first = await servingEntry("first-core", []);
-		const core = await servingEntry("core-type", ["todo"]);
+		const core = await servingEntry("core-type", ["status"]);
 
 		expect(await startError("core-type", { first, core })).toBe(
-			`The entry ${core} serves the request type todo, which the host owns`,
+			`The entry ${core} serves the request type status, which the host has already`,
 		);
 		expect(existsSync(`${first}.closed`)).toBe(true);
 	});

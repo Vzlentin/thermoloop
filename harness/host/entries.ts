@@ -7,21 +7,18 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve as resolvePath, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { DefaultPackageManager, type EventBus, type SettingsManager } from "@earendil-works/pi-coding-agent";
-import type { AnyTask, CommitChange, DocumentReader, Extension, Harness, Tx } from "@earendil-works/pi-durable";
+import type { Extension, Harness, Tx } from "@earendil-works/pi-durable";
 import type * as Durable from "@earendil-works/pi-durable";
 import { type Static, type TSchema, Type } from "typebox";
 import type { TLocalizedValidationError } from "typebox/error";
 import { Value } from "typebox/value";
 import type { Children, Place } from "../children/library.ts";
-import type { Ask, AskInput, AskList } from "../protocol/asks.ts";
-import { readEntries } from "../protocol/entries.ts";
-import { type ConfiguredOptions, readEntryOptions } from "../protocol/entry-options.ts";
+import { type EntryOptions, readEntries, readEntryOptions } from "../protocol/entries.ts";
 import { Json } from "../protocol/requests.ts";
+import type { WatchOptions } from "./connection.ts";
 import type { EntryDelivery } from "./deliveries.ts";
-import type { EntryWatchOptions } from "./entry-requests.ts";
 
 /** A request line of a type that an entry serves: a JSON object with its type. */
 export const EntryLine = Type.Intersect([Type.Object({ type: Type.String() }), Type.Record(Type.String(), Json)]);
@@ -50,7 +47,7 @@ const EntryRequest = Type.Union([
 	}),
 	Type.Object({
 		...EntryRequestFields,
-		watch: Type.Unsafe<(request: EntryLine, options: EntryWatchOptions) => Promise<JsonValue>>(
+		watch: Type.Unsafe<(request: EntryLine, options: WatchOptions) => Promise<JsonValue>>(
 			Type.Function([Type.Unknown(), Type.Unknown()], Type.Unknown()),
 		),
 		handle: Type.Optional(Type.Never()),
@@ -63,8 +60,6 @@ export type EntryRequest = Static<typeof EntryRequest>;
 const EntryResult = Type.Object({
 	/** The pi-durable extensions that every conversation of the host selects. */
 	extensions: Type.Unsafe<readonly Extension[]>(Type.Array(Type.Unknown())),
-	/** The tasks that `start` runs. */
-	tasks: Type.Optional(Type.Unsafe<readonly AnyTask[]>(Type.Array(Type.Unknown()))),
 	/** The request types that the entry serves on the socket. */
 	requests: Type.Optional(Type.Array(EntryRequest)),
 	/** Runs once the store is open, before any task resumes. */
@@ -84,7 +79,6 @@ export type Entry = Static<typeof EntryResult>;
 /** The entries that the host loaded, as one. */
 export type LoadedEntries = {
 	readonly extensions: readonly Extension[];
-	readonly tasks: readonly AnyTask[];
 	readonly requests: ReadonlyMap<string, EntryRequest>;
 	/** Opens each entry in load order. */
 	open(harness: Harness): Promise<void>;
@@ -95,18 +89,6 @@ export type LoadedEntries = {
 	close(): Promise<void>;
 };
 
-/** The asks of the store. The writes take the `Tx` of a commit of the entry, so they go in one commit with its writes. */
-export type EntryAsks = {
-	/** Every ask, in ID order. */
-	readonly read: (reader: Pick<DocumentReader, "snapshot">, context: Context) => Promise<AskList>;
-	/** Adds an open ask for each of `inputs`, asked now by the caller `by`, each with the next ID, and gives them. */
-	readonly add: (tx: Tx, inputs: readonly AskInput[], by: string) => Promise<Ask[]>;
-	/** Drops the open ask `id` for the caller `by`, and gives it. An ask that is not open fails. */
-	readonly drop: (tx: Tx, id: number, by: string) => Promise<Ask>;
-	/** Whether `change`, a change of a commit, can change an ask. */
-	readonly changed: (change: CommitChange) => boolean;
-};
-
 /** The handles of the host that the default export of each entry gets, the same object for each. */
 export type EntryHandles = {
 	/** The pi-durable module of the host: a second copy would not share its definitions. */
@@ -115,59 +97,46 @@ export type EntryHandles = {
 	readonly children: Children;
 	/** The store, the models and the tools of the host. Its store throws until the host is open. */
 	readonly place: Place;
-	readonly asks: EntryAsks;
 	/** The state directory of the host. */
 	readonly stateDir: string;
 	/** The working directory of the host. */
 	readonly cwd: string;
-	/** Pi's settings for the host directory, as the host reads them. */
-	readonly settings: SettingsManager;
-	/** The event bus of the entries, on which pi-ipython announces its kernels and its cells. */
+	/** The event bus of the entries, which pi-ipython needs: it emits its kernels and its cells on it. */
 	readonly events: EventBus;
 	/**
 	 * Queues `delivery` in the commit `tx` of the entry, so that the push sends its text once for its key to its `to`:
 	 * as input to a conversation that the children library opened, or in the reply to the `answers` request of a Pi
-	 * session. Another `to` of digits, and `cli`, throw. Any other `to` is a Pi session: its delivery waits, also when
-	 * the host does not know the session now, until a caller with that ID opens an `answers` request, for at most 7
-	 * days, after which it expires unsent. It gives whether it queued the delivery: false when the key waits for `to`,
-	 * or `to` got it.
+	 * session. Another `to` of digits, and `cli`, throw. Any other `to` is a Pi session: its delivery waits until a
+	 * caller with that ID opens an `answers` request, also when the host does not know the session now. It gives whether
+	 * it queued the delivery: false when the key waits for `to`, or `to` got it.
 	 */
 	readonly deliver: (tx: Tx, delivery: EntryDelivery) => Promise<boolean>;
 	/** Writes a warning to the host's log. */
 	readonly warn: (cause: unknown) => void;
 };
 
-/** A `package.json`, which is a JSON object. */
-const PackageJson = Type.Object({});
-
-/** The name of a package, the key of its entries in `entry-options.json`. */
-const PackageName = Type.Object({ name: Type.String() });
-
-/** The part of a package's `package.json` that names its entries. */
+/** The part of a `package.json` that names its entries, and the name that is the key of their options. */
 const Manifest = Type.Object({
+	name: Type.Optional(Type.String()),
 	piDurable: Type.Optional(Type.Object({ extensions: Type.Optional(Type.Array(Type.String())) })),
 });
 
 /**
- * The `piDurable` entries of the installed packages in Pi's settings for the host directory, then the entries of
- * `entries.json` (see `readEntries`), as one entry whose `close()` closes each of them and passes its errors to
- * `handles.warn`. When an entry fails to load, returns an invalid result, or serves a request type of an earlier entry
- * or of `coreTypes`, which the host owns, the entries loaded before it close. Missing packages are skipped, not
- * installed, and so is an entry module of `entries.json` that does not exist, such as one of an uninstalled package,
- * with a warning. Each entry gets the options of its key in `entry-options.json` (see `readEntryOptions`) as the second
- * argument of its default export, or undefined when the file has none for its key. The key is the `name` of the package
- * of a `piDurable` entry and the name of an `entries.json` entry. An invalid options file throws before any entry
- * loads.
+ * Loads the `piDurable` entries of the installed packages in Pi's settings for the host directory, then the entries of
+ * `entries.json`, each with the options of its key in `entry-options.json`: the name of its package, or its own. It
+ * skips a missing package, and warns about a missing module. When an entry fails to load, returns an invalid result, or
+ * serves a request type of an earlier entry or of `coreTypes`, the entries loaded before it close.
  */
 export async function loadEntries(
 	agentDir: string,
+	settings: SettingsManager,
 	coreTypes: ReadonlySet<string>,
 	handles: EntryHandles,
 ): Promise<LoadedEntries> {
-	const { warn, cwd, settings } = handles;
+	const { warn, cwd } = handles;
 	const options = readEntryOptions();
 	/** The options of each module. */
-	const modules = new Map<string, ConfiguredOptions | undefined>();
+	const modules = new Map<string, EntryOptions | undefined>();
 	const files = new Set<string>();
 
 	const roots = new DefaultPackageManager({ cwd, agentDir, settingsManager: settings })
@@ -178,13 +147,8 @@ export async function loadEntries(
 		const path = join(root, "package.json");
 		const manifest: unknown = JSON.parse(await readFile(path, "utf8").catch(() => "{}"));
 
-		if (!Value.Check(PackageJson, manifest)) {
-			warn(`${path} is not a valid package.json`);
-			continue;
-		}
-
 		if (!Value.Check(Manifest, manifest)) {
-			warn(`${path} has an invalid piDurable field`);
+			warn(`${path} has an invalid name or piDurable field`);
 			continue;
 		}
 
@@ -192,28 +156,24 @@ export async function loadEntries(
 
 		if (extensions.length > 0) files.add(path);
 
-		const configured = Value.Check(PackageName, manifest) ? options.get(manifest.name) : undefined;
-
 		for (const extension of extensions) {
 			const module = resolvePath(root, extension);
 
-			if (!modules.has(module)) modules.set(module, configured);
+			if (!modules.has(module)) modules.set(module, options.get(manifest.name ?? ""));
 		}
 	}
 
 	for (const [name, module] of Object.entries(readEntries())) {
-		if (existsSync(module)) {
-			if (!modules.has(module)) modules.set(module, options.get(name));
-			files.add(module);
+		if (!existsSync(module)) {
+			warn(`The entry ${name} has no module at ${module}; the host skips it`);
 			continue;
 		}
 
-		warn(`The entry ${name} has no module at ${module}; the host skips it`);
+		if (!modules.has(module)) modules.set(module, options.get(name));
+		files.add(module);
 	}
 
 	const entries: Entry[] = [];
-	/** The module that serves each request type. */
-	const owners = new Map<string, string>();
 	const requests = new Map<string, EntryRequest>();
 
 	const close = async () => {
@@ -237,17 +197,11 @@ export async function loadEntries(
 
 			for (const request of result.requests ?? []) {
 				const { type } = request;
-				const other = owners.get(type);
 
-				if (coreTypes.has(type)) {
-					throw new Error(`The entry ${module} serves the request type ${type}, which the host owns`);
+				if (coreTypes.has(type) || requests.has(type)) {
+					throw new Error(`The entry ${module} serves the request type ${type}, which the host has already`);
 				}
 
-				if (other !== undefined) {
-					throw new Error(`The entries ${other} and ${module} both serve the request type ${type}`);
-				}
-
-				owners.set(type, module);
 				requests.set(type, request);
 			}
 		}
@@ -258,7 +212,6 @@ export async function loadEntries(
 
 	return {
 		extensions: entries.flatMap((entry) => entry.extensions),
-		tasks: entries.flatMap((entry) => entry.tasks ?? []),
 		requests,
 		open: async (harness) => {
 			for (const entry of entries) await entry.open?.({ harness });
@@ -279,7 +232,7 @@ function invalidReason([error]: readonly TLocalizedValidationError[]): string {
  * loads a TypeScript entry there.
  */
 async function importEntry(module: string): Promise<{
-	default: (handles: EntryHandles, configured?: ConfiguredOptions) => Entry | Promise<Entry>;
+	default: (handles: EntryHandles, configured?: EntryOptions) => Entry | Promise<Entry>;
 }> {
 	if (module.endsWith(".ts") && module.split(sep).includes("node_modules")) {
 		const { createJiti } = await import("jiti");

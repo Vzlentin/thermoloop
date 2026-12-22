@@ -1,16 +1,17 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 import * as durable from "@earendil-works/pi-durable";
 import { Harness } from "@earendil-works/pi-durable";
+import { type Static, type TSchema, Type } from "typebox";
+import { Value } from "typebox/value";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { connect, request } from "../client/client.ts";
+import { connect, request, requestEntry } from "../client/client.ts";
 import { type Host, runHost } from "../host/run.ts";
 import { entriesPath, readEntries, setEntry } from "../protocol/entries.ts";
 import { MAIN_HOST, hostDir } from "../protocol/hosts.ts";
-import type { TaskInfo, WatchLine } from "../protocol/requests.ts";
+import type { EntryRequestLine, WatchLine } from "../protocol/requests.ts";
 import {
 	aborted,
 	called,
@@ -28,52 +29,50 @@ import {
 	until,
 } from "./helpers.ts";
 
-const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "tasks");
+const FIXTURE = join(import.meta.dirname, "fixtures", "tasks.ts");
 
-/** Sets the entry of the fixture that gives its task. */
-function setFixtureEntry(): void {
-	setEntry("fixture", join(FIXTURE, "ask.ts"));
-}
-
-const KIND = "fixture.ask";
+/** The host of a request of the tests. */
+type HostName = string | undefined;
 
 let host: Host | undefined;
 
-/** Starts the task of `key` with `prompt`, through the socket. */
-function start(key: string, prompt: string, kind = KIND): Promise<TaskInfo> {
-	return request({ type: "start", kind, key, input: { cwd: root, prompt } }, { start: false }).then((reply) => {
-		if (reply === undefined) throw new Error("no host");
-
-		return reply;
-	});
+/** Sends `line` to the entry of the fixture in the running host `name`. */
+function fixture<T extends TSchema>(reply: T, line: EntryRequestLine, name?: HostName): Promise<Static<T>> {
+	return requestEntry(line, { start: false, host: name }).then((value) => Value.Parse(reply, value));
 }
 
-/** Starts the gated task of `key` with `prompt`, and gives the conversation IDs of its child and its root. */
-async function startWithIds(key: string, prompt: string): Promise<{ child: string; root: string }> {
-	const idFile = join(root, `${key}.ids.json`);
-	await request({ type: "start", kind: KIND, key, input: { cwd: root, prompt, idFile } }, { start: false });
+/** Starts a task that asks a child of its own `prompt`, and gives the ID of the task. */
+function start(prompt: string, options: { readonly noModel?: true; readonly host?: string } = {}): Promise<number> {
+	const { host, ...input } = options;
+
+	return fixture(Type.Number(), { type: "fixture.ask", input: { cwd: root, prompt, ...input } }, host);
+}
+
+/** The outcome of the task `id`, once it ended. */
+function outcomeOf(id: number, name?: HostName) {
+	const Outcome = Type.Object({ status: Type.String(), result: Type.Optional(Type.String()) });
+
+	return fixture(Outcome, { type: "fixture.outcome", id }, name);
+}
+
+/** The status of the task `id`. */
+async function statusOf(id: number, name?: HostName): Promise<string> {
+	return (await fixture(Type.Object({ status: Type.String() }), { type: "fixture.state", id }, name)).status;
+}
+
+/** Starts a gated task with `prompt`, and gives its ID, the handle of its child and that of the root. */
+async function startGated(prompt: string): Promise<{ id: number; child: string; root: string }> {
+	gates.set(prompt, Promise.withResolvers());
+	const id = await start(prompt);
 	await until(() => called(prompt) === 1);
+	const ids = await fixture(Type.Object({ child: Type.String(), root: Type.String() }), { type: "fixture.child", id });
 
-	return JSON.parse(await readFile(idFile, "utf8"));
-}
-
-/** Sends the request `type` of the task of `key`, through the socket. */
-async function taskRequest(type: "task" | "wait-task" | "abort-task", key: string): Promise<TaskInfo> {
-	const reply = await request({ type, key }, { start: false });
-
-	if (reply === undefined) throw new Error("no host");
-
-	return reply;
+	return { id, ...ids };
 }
 
 beforeAll(async () => {
 	await setUp();
-	setFixtureEntry();
-	// The fixture is also a Pi package, whose old-style entry loads in each host start.
-	await writeFile(
-		join(root, "agent", "settings.json"),
-		JSON.stringify({ retry: { enabled: false }, packages: [FIXTURE] }),
-	);
+	setEntry("fixture", FIXTURE);
 });
 
 // Each test starts with a new host, because some tests close the host or let it exit on idle.
@@ -87,7 +86,7 @@ afterAll(async () => {
 	await tearDown();
 });
 
-describe("tasks of piDurable entries", () => {
+describe("the tasks of an entry", () => {
 	it("gives a child without a model Pi's default model, with the settings of a trusted project only", async () => {
 		const defaults = { defaultProvider: "faux", defaultModel: "faux-2", defaultThinkingLevel: "low" };
 
@@ -101,15 +100,11 @@ describe("tasks of piDurable entries", () => {
 
 			if (name === "trusted") new ProjectTrustStore(join(root, "agent")).set(cwd, true);
 			const own = await startHost(name);
-			const options = { start: false, host: name } as const;
 			const prompt = `Default ${name}`;
 
 			try {
-				const input = { cwd: root, prompt, noModel: true };
-				await request({ type: "start", kind: KIND, key: name, input }, options);
-				expect(await request({ type: "wait-task", key: name }, options)).toMatchObject({
-					outcome: { status: "completed" },
-				});
+				const id = await start(prompt, { noModel: true, host: name });
+				expect(await outcomeOf(id, name)).toMatchObject({ status: "completed" });
 			} finally {
 				await own.close();
 			}
@@ -121,67 +116,27 @@ describe("tasks of piDurable entries", () => {
 	it("fails a child without a model when no model has a login", async () => {
 		const cwd = await createHost("bare");
 		const bare = await runHost({ host: "bare", cwd, models: createModels() });
-		const options = { start: false, host: "bare" } as const;
 
 		try {
-			const input = { cwd: root, prompt: "Bare", noModel: true };
-			await request({ type: "start", kind: KIND, key: "bare", input }, options);
-			const info = await request({ type: "wait-task", key: "bare" }, options);
-			expect(JSON.stringify(info?.outcome)).toContain("No model: set a default model in Pi");
+			const id = await start("Bare", { noModel: true, host: "bare" });
+			expect(JSON.stringify(await outcomeOf(id, "bare"))).toContain("No model: set a default model in Pi");
 		} finally {
 			await bare?.close();
 		}
 	});
 
 	it("sets an entry in entries.json once", () => {
-		expect(setEntry("fixture", join(FIXTURE, "ask.ts"))).toBe(false);
-		expect(readEntries()).toEqual({ fixture: join(FIXTURE, "ask.ts") });
-	});
-
-	it("starts a task once per key and waits for its outcome", async () => {
-		const started = await start("one", "Fixture one");
-		expect(started).toMatchObject({ key: "one", kind: KIND });
-		expect(await taskRequest("wait-task", "one")).toEqual({
-			key: "one",
-			id: started.id,
-			kind: KIND,
-			version: 1,
-			status: "terminal",
-			outcome: { status: "completed", result: "Answer to Fixture one" },
-		});
-		expect((await start("one", "Other input")).id).toBe(started.id);
-		expect(called("Other input")).toBe(0);
-		await expect(start("one", "Other input", "fixture.nope")).rejects.toThrow(
-			`The task one is a ${KIND} task, not fixture.nope`,
-		);
-		expect(await taskRequest("task", "one")).toMatchObject({ status: "terminal" });
-		await expect(start("two", "Fixture two", "fixture.nope")).rejects.toThrow("Unknown task kind: fixture.nope");
-
-		const versioned = (version: number) =>
-			request(
-				{ type: "start", kind: KIND, key: "versioned", input: { cwd: root, prompt: "Fixture versioned" }, version },
-				{ start: false },
-			);
-
-		await expect(versioned(2)).rejects.toThrow("This host has version 1 of fixture.ask, not 2");
-		await expect(taskRequest("task", "versioned")).rejects.toThrow("Unknown task: versioned");
-		const first = await versioned(1);
-		expect(first).toMatchObject({ key: "versioned", version: 1 });
-		expect((await versioned(1))?.id).toBe(first?.id);
-		// A known key refuses a version that the loaded definition does not have, as a first start does.
-		await expect(versioned(2)).rejects.toThrow("This host has version 1 of fixture.ask, not 2");
-		await expect(taskRequest("task", "nope")).rejects.toThrow("Unknown task: nope");
-		await expect(taskRequest("wait-task", "nope")).rejects.toThrow("Unknown task: nope");
+		expect(setEntry("fixture", FIXTURE)).toBe(false);
+		expect(readEntries()).toEqual({ fixture: FIXTURE });
 	});
 
 	it("opens a library child with its own model and the caller's level, whatever the subagent settings give", async () => {
-		await setSettings({ packages: [FIXTURE], subagentModel: "faux/faux-2", subagentThinkingLevel: "low" });
+		await setSettings({ subagentModel: "faux/faux-2", subagentThinkingLevel: "low" });
 
 		try {
-			await start("settings", "Fixture settings");
-			expect(await taskRequest("wait-task", "settings")).toMatchObject({ outcome: { status: "completed" } });
+			expect(await outcomeOf(await start("Fixture settings"))).toMatchObject({ status: "completed" });
 		} finally {
-			await setSettings({ packages: [FIXTURE] });
+			await setSettings();
 		}
 
 		expect(calls.find((call) => call.prompt === "Fixture settings")).toEqual({
@@ -192,31 +147,14 @@ describe("tasks of piDurable entries", () => {
 		});
 	});
 
-	it("stops a task and its child with abort-task", async () => {
-		gates.set("Fixture gated", Promise.withResolvers());
-		const started = await start("gated", "Fixture gated");
-		await until(() => called("Fixture gated") === 1);
-		const running = await taskRequest("task", "gated");
-		expect(running).toMatchObject({ id: started.id, status: "running" });
-		expect(aborted.has("Fixture gated")).toBe(false);
-		// The wait starts while the task runs, and the abort ends it with the outcome.
-		const waiting = taskRequest("wait-task", "gated");
-		expect(await taskRequest("abort-task", "gated")).toMatchObject({ id: started.id });
-		expect(await waiting).toEqual({ ...running, status: "terminal", outcome: { status: "aborted" } });
-		expect(aborted.has("Fixture gated")).toBe(true);
-		gates.delete("Fixture gated");
-	});
-
 	it("watches a task's child by conversation and steers it only while it works", async () => {
-		gates.set("Fixture watched", Promise.withResolvers());
-		const ids = await startWithIds("watched", "Fixture watched");
-		const { id } = await taskRequest("task", "watched");
+		const ids = await startGated("Fixture watched");
 		const client = await connect({ start: false });
 
 		if (client === undefined) throw new Error("no host");
 
 		try {
-			const watched = await client.watch({ kind: "conversation", id: ids.child });
+			const watched = await client.watch(ids.child);
 			const lines: WatchLine[] = [];
 
 			void (async () => {
@@ -225,28 +163,24 @@ describe("tasks of piDurable entries", () => {
 
 			expect(watched.child).toMatchObject({
 				handle: ids.child,
-				conversation: ids.child,
-				name: `fixture:${id}`,
+				name: `fixture:${ids.id}`,
 				state: "busy",
 			});
 
 			const input = { type: "input", requestId: "steer-1", message: "Fixture steer", followUp: true } as const;
-			expect(await request({ ...input, conversation: ids.child }, { start: false })).toMatchObject({
+			expect(await request({ ...input, handle: ids.child }, { start: false })).toMatchObject({
 				verb: "Steered",
-				child: { conversation: ids.child, state: "busy" },
+				child: { handle: ids.child, state: "busy" },
 			});
 			await until(() => lines.length > 0);
 			gates.get("Fixture watched")?.resolve();
-			expect(await taskRequest("wait-task", "watched")).toMatchObject({
-				status: "terminal",
-				outcome: { status: "completed", result: "Answer to Fixture watched" },
-			});
+			expect(await outcomeOf(ids.id)).toEqual({ status: "completed", result: "Answer to Fixture watched" });
 			await until(() => lines.some((line) => line.child.state === "idle"));
 			// The steer went into the gated turn, after the answer to the task's question.
 			expect(called("Fixture steer")).toBe(1);
-			await expect(
-				request({ ...input, requestId: "steer-2", conversation: ids.child }, { start: false }),
-			).rejects.toThrow(`fixture:${id} takes input only while it works`);
+			await expect(request({ ...input, requestId: "steer-2", handle: ids.child }, { start: false })).rejects.toThrow(
+				`fixture:${ids.id} takes input only while it works`,
+			);
 		} finally {
 			client.close();
 			gates.delete("Fixture watched");
@@ -254,15 +188,13 @@ describe("tasks of piDurable entries", () => {
 	});
 
 	it("sends to a task's child by conversation only while it works, after the line of the sender", async () => {
-		gates.set("Fixture sent", Promise.withResolvers());
-		const ids = await startWithIds("sent", "Fixture sent");
-		const { id } = await taskRequest("task", "sent");
+		const ids = await startGated("Fixture sent");
 
 		const line = {
 			type: "send",
 			requestId: "conversation-send-1",
 			caller: "conversation-sender",
-			handle: `conversation:${ids.child}`,
+			handle: ids.child,
 			message: "Fixture send",
 			followUp: true,
 			notify: true,
@@ -271,13 +203,13 @@ describe("tasks of piDurable entries", () => {
 		try {
 			expect(await request(line, { start: false })).toMatchObject({
 				verb: "Steered",
-				child: { conversation: ids.child, state: "busy" },
+				child: { handle: ids.child, state: "busy" },
 			});
 			gates.get("Fixture sent")?.resolve();
-			expect(await taskRequest("wait-task", "sent")).toMatchObject({ status: "terminal" });
+			await outcomeOf(ids.id);
 			expect(called("[from Pi session (session:conversation-sender)]\nFixture send")).toBe(1);
 			await expect(request({ ...line, requestId: "conversation-send-2" }, { start: false })).rejects.toThrow(
-				`fixture:${id} takes input only while it works`,
+				`fixture:${ids.id} takes input only while it works`,
 			);
 		} finally {
 			gates.delete("Fixture sent");
@@ -298,7 +230,7 @@ describe("tasks of piDurable entries", () => {
 			vi.spyOn(harness, "conversation").mockImplementation(async (id, lookupContext) => {
 				const conversation = await lookup(id, lookupContext);
 
-				if (conversation === undefined || String(id) !== target) return conversation;
+				if (conversation === undefined || `conversation:${id}` !== target) return conversation;
 				const submit = conversation.submit.bind(conversation);
 
 				vi.spyOn(conversation, "submit").mockImplementation(async (draft, submitContext) => {
@@ -321,15 +253,13 @@ describe("tasks of piDurable entries", () => {
 
 		try {
 			host = await startHost();
-			gates.set("Fixture late", Promise.withResolvers());
-			const ids = await startWithIds("late", "Fixture late");
+			const ids = await startGated("Fixture late");
 			target = ids.child;
-			const { id } = await taskRequest("task", "late");
 			const input = { type: "input", requestId: "late-1", message: text, followUp: true } as const;
-			await expect(request({ ...input, conversation: ids.child }, { start: false })).rejects.toThrow(
-				`fixture:${id} takes input only while it works`,
+			await expect(request({ ...input, handle: ids.child }, { start: false })).rejects.toThrow(
+				`fixture:${ids.id} takes input only while it works`,
 			);
-			expect(await taskRequest("wait-task", "late")).toMatchObject({ status: "terminal" });
+			await outcomeOf(ids.id);
 			expect(called(text)).toBe(0);
 		} finally {
 			gates.delete("Fixture late");
@@ -338,56 +268,45 @@ describe("tasks of piDurable entries", () => {
 	});
 
 	it("aborts a busy task's child by stop, which stays, and refuses other targets", async () => {
-		gates.set("Fixture stopped", Promise.withResolvers());
-		const ids = await startWithIds("stopped", "Fixture stopped");
+		const ids = await startGated("Fixture stopped");
 		const stop = { type: "stop", caller: "cli" } as const;
 
-		expect(await request({ ...stop, conversation: ids.child }, { start: false })).toEqual({ handle: ids.child });
+		expect(await request({ ...stop, handle: ids.child }, { start: false })).toEqual({ handle: ids.child });
 		expect(aborted.has("Fixture stopped")).toBe(true);
-		expect(await taskRequest("wait-task", "stopped")).toMatchObject({ outcome: { status: "failed" } });
+		expect(await outcomeOf(ids.id)).toMatchObject({ status: "failed" });
 		gates.delete("Fixture stopped");
 
-		await expect(request({ ...stop, conversation: ids.root }, { start: false })).rejects.toThrow(
-			`Unknown conversation: ${ids.root}`,
+		await expect(request({ ...stop, handle: ids.root }, { start: false })).rejects.toThrow(
+			`Unknown ${ids.root.replace(":", ": ")}`,
 		);
-		await expect(request({ type: "stop", caller: "pi-1", conversation: ids.child }, { start: false })).rejects.toThrow(
-			`The conversation ${ids.child} is not a child of this caller`,
+		await expect(request({ type: "stop", caller: "pi-1", handle: ids.child }, { start: false })).rejects.toThrow(
+			`Subagent ${ids.child} belongs to another session`,
 		);
 	});
 
 	it("aborts a task's child by conversation, and refuses other conversation IDs", async () => {
-		gates.set("Fixture aborted", Promise.withResolvers());
-		const ids = await startWithIds("aborted", "Fixture aborted");
-		expect(await request({ type: "abort", conversation: ids.child }, { start: false })).toMatchObject({
-			conversation: ids.child,
+		const ids = await startGated("Fixture aborted");
+		expect(await request({ type: "abort", handle: ids.child }, { start: false })).toMatchObject({
+			handle: ids.child,
 			state: "idle",
 		});
 		expect(aborted.has("Fixture aborted")).toBe(true);
-		expect(await taskRequest("wait-task", "aborted")).toMatchObject({ outcome: { status: "failed" } });
+		expect(await outcomeOf(ids.id)).toMatchObject({ status: "failed" });
 		gates.delete("Fixture aborted");
 
-		for (const conversation of [ids.root, "999999", "abc"]) {
-			await expect(request({ type: "watch", conversation }, { start: false })).rejects.toThrow(
-				`Unknown conversation: ${conversation}`,
+		for (const id of [ids.root.replace("conversation:", ""), "999999", "abc"]) {
+			await expect(request({ type: "watch", handle: `conversation:${id}` }, { start: false })).rejects.toThrow(
+				`Unknown conversation: ${id}`,
 			);
 		}
-
-		// Both targets at once: the type refuses it, so the line goes through JSON.
-		const both = JSON.parse(JSON.stringify({ type: "watch", handle: "abc123", conversation: ids.child }));
-		await expect(request(both, { start: false })).rejects.toThrow("Invalid watch request: conversation: not allowed");
 	});
 
 	it("resumes a task after a host restart", async () => {
-		gates.set("Fixture restart", Promise.withResolvers());
-		await start("restart", "Fixture restart");
-		await until(() => called("Fixture restart") === 1);
+		const { id } = await startGated("Fixture restart");
 		await host?.close();
 		gates.delete("Fixture restart");
 		host = await startHost();
-		expect(await taskRequest("wait-task", "restart")).toMatchObject({
-			status: "terminal",
-			outcome: { status: "completed", result: "Answer to Fixture restart" },
-		});
+		expect(await outcomeOf(id)).toEqual({ status: "completed", result: "Answer to Fixture restart" });
 	});
 
 	it("keeps the host running while a started task is live", async () => {
@@ -406,54 +325,41 @@ describe("tasks of piDurable entries", () => {
 		void idle.closed.then(() => {
 			closed = true;
 		});
-		const gate = Promise.withResolvers<void>();
-		gates.set("Fixture idle", gate);
-		await start("idle", "Fixture idle");
-		await until(() => called("Fixture idle") === 1);
+		await startGated("Fixture idle");
 		// No connection is open now; several idle checks pass while the task is live.
 		await new Promise((resolve) => setTimeout(resolve, 2500));
 		expect(closed).toBe(false);
-		gate.resolve();
+		gates.get("Fixture idle")?.resolve();
 		await idle.closed;
 		gates.delete("Fixture idle");
 	});
 
 	it("exits on idle while a task waits for a signal, and stays while a sleep ends at a time", async () => {
 		const cwd = await createHost("parked");
-		const entries = await readFile(entriesPath(), "utf8");
-		setEntry("park", join(FIXTURE, "park.ts"));
-		const options = { start: false, host: "parked" } as const;
-		const park = (key: string, input: { ms?: number }) =>
-			request({ type: "start", kind: "fixture.park", key, input }, options);
+		const park = (input: { readonly ms?: number }) => fixture(Type.Number(), { type: "fixture.park", input }, "parked");
 		const run = () => runHost({ host: "parked", cwd, models, idleExitMs: 1000 });
 
-		try {
-			const timed = await run();
-			let closed = false;
-			void timed?.closed.then(() => (closed = true));
-			await park("timed", { ms: 4000 });
-			await new Promise((resolve) => setTimeout(resolve, 2500));
-			expect(closed).toBe(false);
-			await until(() => closed);
+		const timed = await run();
+		let closed = false;
+		void timed?.closed.then(() => (closed = true));
+		const timedId = await park({ ms: 4000 });
+		await new Promise((resolve) => setTimeout(resolve, 2500));
+		expect(closed).toBe(false);
+		await until(() => closed);
 
-			const parked = await run();
-			await park("parked", {});
-			await parked?.closed;
+		const parked = await run();
+		const parkedId = await park({});
+		await parked?.closed;
 
-			const again = await startHost("parked");
-			expect(await request({ type: "task", key: "timed" }, options)).toMatchObject({ status: "terminal" });
-			expect(await request({ type: "task", key: "parked" }, options)).toMatchObject({ status: "sleeping" });
-			await again.close();
-		} finally {
-			await writeFile(entriesPath(), entries);
-		}
+		const again = await startHost("parked");
+		expect(await statusOf(timedId, "parked")).toBe("terminal");
+		expect(await statusOf(parkedId, "parked")).toBe("sleeping");
+		await again.close();
 	});
 
 	it("exits on idle when the only live task is blocked, such as one of an entry that is no longer installed", async () => {
 		const entries = await readFile(entriesPath(), "utf8");
-		gates.set("Fixture blocked", Promise.withResolvers());
-		await start("blocked", "Fixture blocked");
-		await until(() => called("Fixture blocked") === 1);
+		await startGated("Fixture blocked");
 		await host?.close();
 		// The child's turn resumes in the next host; it must end, so only the blocked task is left.
 		gates.delete("Fixture blocked");
@@ -478,9 +384,6 @@ describe("tasks of piDurable entries", () => {
 			await idle.close();
 			await writeFile(entriesPath(), entries);
 		}
-
-		host = await startHost();
-		expect(await taskRequest("abort-task", "blocked")).toMatchObject({ key: "blocked" });
 	});
 
 	it("loads a TypeScript entry under node_modules, where Node does not strip types", async () => {
@@ -488,20 +391,14 @@ describe("tasks of piDurable entries", () => {
 		await mkdir(dir, { recursive: true });
 		await writeFile(
 			join(dir, "index.ts"),
-			`import type * as Durable from "@earendil-works/pi-durable";
-export default function typedEntry({ durable }: { readonly durable: typeof Durable }) {
-	const task = durable.defineTask<unknown, { phase: "run" }, string>({
-		name: "fixture.typed",
-		version: 1,
-		initial: () => ({ phase: "run" }),
-		phases: {
-			run: (_task, runtime, context) =>
-				runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: "typed" } }), context),
-		},
-		abort: (_task, runtime, context) =>
-			runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
-	});
-	return { extensions: [], tasks: [task], close: async () => {} };
+			`import type { EntryHandles } from "@vzlentin/harness";
+export default function typedEntry({ cwd }: Pick<EntryHandles, "cwd">) {
+	const handle = async (): Promise<string> => cwd;
+	return {
+		extensions: [],
+		requests: [{ type: "fixture.typed", schema: {}, passive: () => true, handle }],
+		close: async () => {},
+	};
 }
 `,
 		);
@@ -517,10 +414,7 @@ export default function typedEntry({ durable }: { readonly durable: typeof Durab
 			pid = client.pid;
 			client.close();
 			expect(await cli(["list"])).toMatchObject({ code: 0, stdout: "No subagents\n" });
-			await start("typed", "Fixture typed", "fixture.typed");
-			expect(await taskRequest("wait-task", "typed")).toMatchObject({
-				outcome: { status: "completed", result: "typed" },
-			});
+			expect(await fixture(Type.String(), { type: "fixture.typed" })).toBe(join(root, "home"));
 		} finally {
 			if (pid !== undefined) process.kill(pid);
 			process.env.XDG_STATE_HOME = saved;

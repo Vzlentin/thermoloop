@@ -1,16 +1,21 @@
 /**
- * The entries that the host loads, by name. A package sets its entry before it sends a request to it, so the host does
- * not depend on Pi's package settings.
+ * The entries that the host loads, by name, and their options. A package sets its entry before it sends a request to
+ * it, so the host does not depend on Pi's package settings.
  */
 import { isAbsolute } from "node:path";
-import { Type } from "typebox";
+import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { readJsonFile, updateJsonFile } from "./json-file.ts";
 import { configPath } from "./paths.ts";
 
 const Entries = Type.Record(Type.String(), Type.String());
 
-/** The file of the entries: `$XDG_CONFIG_HOME/pi-agents/entries.json`, default `~/.config/pi-agents/entries.json`. */
+/** The options of one entry. */
+const EntryOptions = Type.Record(Type.String(), Type.Unknown());
+
+export type EntryOptions = Static<typeof EntryOptions>;
+
+/** The file of the entries. */
 export function entriesPath(): string {
 	return configPath("entries.json");
 }
@@ -37,4 +42,26 @@ export function setEntry(name: string, module: string): boolean {
 	return updateJsonFile(entriesPath(), readEntries, (entries) =>
 		entries[name] === module ? undefined : { ...entries, [name]: module },
 	);
+}
+
+/** The file of the options. */
+export function entryOptionsPath(): string {
+	return configPath("entry-options.json");
+}
+
+/** The options of the entries, by the name of the entry or of its package. It is empty when the file does not exist. */
+export function readEntryOptions(): ReadonlyMap<string, EntryOptions> {
+	const path = entryOptionsPath();
+	const invalid = new Error(`${path} is not an object of entry keys to JSON objects`);
+	let options: unknown;
+
+	try {
+		options = readJsonFile(path);
+	} catch (error) {
+		throw error instanceof SyntaxError ? invalid : error;
+	}
+
+	if (!Value.Check(Type.Record(Type.String(), EntryOptions), options)) throw invalid;
+
+	return new Map(Object.entries(options));
 }

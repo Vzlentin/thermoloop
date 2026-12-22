@@ -1,165 +1,70 @@
-/**
- * The watch of a conversation, for a program that shows it: its view with its list of todos, then a line on the socket
- * for each of its commits, each change of its list and each rename.
- */
-import { once } from "node:events";
+/** The watch of a conversation, for a program that shows it. */
+import { isDeepStrictEqual } from "node:util";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
-import type { WatchHandle } from "@earendil-works/chord/watch";
-import type { Conversation, ConversationView, DocumentWatch } from "@earendil-works/pi-durable";
-import { endAfter } from "../children/library.ts";
+import type { CommitChange } from "@earendil-works/pi-durable";
+import { CHILD_DOC_KIND } from "../children/library.ts";
 import type { ChildInfo, Replies, WatchLine } from "../protocol/requests.ts";
-import type { Target } from "../protocol/target.ts";
-import { TODO_LIST_KIND, type TodoList } from "../protocol/todo.ts";
-import { type ViewChange, viewChange } from "../protocol/view-change.ts";
-import { watchCommits } from "./commit-watch.ts";
-import type { Connection } from "./push.ts";
-import { ChildRecords, type ChildrenState, recordOf } from "./records.ts";
-import { childInfo, type Found, type TargetHost, target } from "./targets.ts";
-import { watchTodos } from "./todo.ts";
-
-const context = BACKGROUND_CONTEXT;
+import type { WatchOptions } from "./connection.ts";
+import { ChildRecords } from "./records.ts";
+import { find, type TargetHost } from "./targets.ts";
 
 /**
- * Opens a watch of `ref` on `connection` and returns the reply, with the view and the child. After the reply, each
- * commit to the child's conversation gives one line with its change, each change of its list of todos one with the list
- * in `docs`, and each rename one with an empty change. The reply and each line of the whole view have the list in
- * `docs` when the conversation has one. It waits for a slow socket to drain, so the watches replace the frames they
- * hold back with one frame of the whole view or of the newest list. The watches stop when `handler.signal` aborts, such
- * as on a socket close, when setup fails, or when the socket ends. An end or a resume of the conversation gives one
- * line with an empty change, so the info has the new state. When the conversation watch or the list watch ends, the
- * connection ends.
+ * Watches the conversation of `handle`: its view and its child as the state, then an event for each commit to the
+ * conversation, and one with no ops for each other change of the child, such as a rename or an end. While a slow client
+ * drains, pi-durable folds the commits into one replacement of the view. The end of the conversation ends the watch.
  */
-export async function serveWatch(
-	handler: TargetHost & { readonly signal: AbortSignal },
-	ref: Target,
-	connection: Connection,
+export async function watchConversation(
+	host: TargetHost,
+	handle: string,
+	{ emit, drained, end, signal }: WatchOptions<WatchLine>,
 ): Promise<Replies["watch"]> {
-	const { harness } = handler;
-	const { socket } = connection;
-	// The watches stop when `signal` aborts: on socket close, or when `watching` aborts.
-	const watching = new AbortController();
-	const watchContext = withAbortSignal(AbortSignal.any([handler.signal, watching.signal]), context);
+	const found = await find(host, handle);
+	signal.throwIfAborted();
+	let last: ChildInfo | undefined;
+	// The events of the commits and of the child go one at a time, so no event has older info than the one before it.
+	let queue = Promise.resolve();
 
-	const end = () => {
-		watching.abort();
-
-		if (socket.writable) socket.end();
-	};
-
-	let found: Found;
-	/** The `ChildRecords` watch of a child target, and its handle. */
-	let children: { readonly watch: DocumentWatch<ChildrenState>; readonly handle: string } | undefined;
-	let conversation: Awaited<ReturnType<Conversation["watch"]>>;
-	/** The watch of the list of todos of the conversation, which pi-durable's view does not have. */
-	let todos: WatchHandle<Readonly<TodoList> | null>;
-	/** The watch of the end of the conversation, which the library marks outside the view: true while it is ended. */
-	let ended: WatchHandle<boolean>;
-	let last: ChildInfo;
-
-	try {
-		found = await target(handler, ref);
-
-		// A conversation target has no record and no `ChildRecords` watch: it is never renamed.
-		if (ref.kind === "child") {
-			const { handle } = ref;
-			// The `ChildRecords` watch opens before the info, so it gets each later rename of the child.
-			const watch = await harness.watchDoc(ChildRecords, watchContext);
-			const record = recordOf(watch?.value, handle);
-
-			if (watch === undefined || record === undefined) throw new Error(`Unknown subagent: ${handle}`);
-			children = { watch, handle };
-			found = { ...found, record, info: () => childInfo(handler, handle, record) };
-		}
-
-		const { id } = found.conversation;
-		const info = found.info;
-		ended = await watchCommits(
-			harness,
-			async () => (await info()).state === "ended",
-			(change) => endAfter(change, id),
-			watchContext,
-		);
-		last = await found.info();
-		todos = await watchTodos(harness, id, watchContext);
-		conversation = await found.conversation.watch(watchContext);
-	} catch (error) {
-		watching.abort();
-		throw error;
-	}
-
-	const childrenWatch = children;
-	// A watch delivers the frames held before `start` in a microtask, so the watches start after the reply is written.
-	connection.afterReply(() => {
-		// Only microtasks run between the last `await` above and this call, so a socket close cannot abort the signal
-		// before the watches start.
-		void conversation.closed.then(end);
-		void todos.closed.then(end);
-		void ended.closed.then(end);
-		// A watch runs its own callbacks in order, but not in order with the other watches. All the watches write through
-		// this one chain, so a line never has older info than the line before it.
-		let queue: Promise<void> = Promise.resolve();
-
-		/** Writes the line of `change`, with the info of now. */
-		const writeLine = async (change: ViewChange) => {
-			// Some store reads per commit; cache the agent fields if streaming gets slow. A store failure drops this
-			// line.
+	const send = (ops: WatchLine["ops"]) => {
+		queue = queue.then(async () => {
+			// Some store reads per commit; cache the agent fields if streaming gets slow. A store failure drops this event.
 			const child = await found.info().catch(() => undefined);
 
-			if (child === undefined || !socket.writable) return;
-			// pi-durable's view has no list, so a line of the whole view gets the newest list of the list watch.
-			const whole = "view" in change ? { view: withTodos(change.view, todos.value) } : change;
-
-			const event: WatchLine = { change: whole, child };
-
-			// A wait for `drain` stays on a closed socket and goes with it.
-			if (!socket.write(`${JSON.stringify({ event })}\n`)) await once(socket, "drain").catch(() => undefined);
-		};
-
-		const send = (change: ViewChange) => {
-			queue = queue.then(() => writeLine(change));
-
-			return queue;
-		};
-
-		if (childrenWatch !== undefined) {
-			const { watch, handle } = childrenWatch;
-
-			// A retired `ChildRecords` document has no records. Durable never calls with a failure.
-			watch.start(async (call) => {
-				if (!socket.writable || call.kind !== "value") return;
-				const next = recordOf(call.retired ? undefined : call.value, handle);
-
-				if (next !== undefined && next.name !== found.record?.name) {
-					found = { ...found, record: next, info: () => childInfo(handler, handle, next) };
-					await send({});
-				}
-			});
-		}
-
-		conversation.start(async (call) => {
-			if (call.kind === "value") await send(viewChange(call.value, call.ops));
+			if (child === undefined || (ops.length === 0 && isDeepStrictEqual(child, last))) return;
+			last = child;
+			emit({ ops, child });
+			await drained();
 		});
 
-		todos.start(async (call) => {
-			if (call.kind === "value") await send({ docs: { [TODO_LIST_KIND]: call.value } });
-		});
+		return queue;
+	};
 
-		// Each change of the document of the child gives a call; only an end or a resume gives a line.
-		let wasEnded = ended.value;
+	const changesChild = (change: CommitChange) =>
+		change.type === "document" &&
+		(change.record.kind === ChildRecords.definition.kind ||
+			(change.record.kind === CHILD_DOC_KIND && change.conversationId === found.conversation.id));
 
-		ended.start(async (call) => {
-			if (call.kind !== "value" || call.value === wasEnded) return;
-			wasEnded = call.value;
-			await send({});
-		});
+	const observation = host.harness.observeCommits({
+		advance: ({ changes }) => {
+			if (changes.some(changesChild)) void send([]);
+		},
+		end: () => {},
 	});
 
-	return { view: withTodos(conversation.value, todos.value), child: last };
-}
+	signal.addEventListener("abort", () => observation.detach(), { once: true });
 
-/** `view` with the list of todos `list` of its conversation, when it has one. */
-function withTodos(view: ConversationView, list: Readonly<TodoList> | null): ConversationView {
-	if (list === null) return view;
+	try {
+		const child = await found.info();
+		last ??= child;
+		const watch = await found.conversation.watch(withAbortSignal(signal, BACKGROUND_CONTEXT));
+		const view = watch.value;
+		void watch.closed.then(end);
+		watch.start(async (call) => {
+			if (call.kind === "value") await send(call.ops);
+		});
 
-	return { ...view, docs: { ...view.docs, [TODO_LIST_KIND]: list } };
+		return { view, child };
+	} catch (error) {
+		observation.detach();
+		throw error;
+	}
 }

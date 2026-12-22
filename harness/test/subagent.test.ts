@@ -17,16 +17,16 @@ import {
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
-import { createChildren } from "../children/library.ts";
+import { library } from "../children/library.ts";
 import { connect, request } from "../client/client.ts";
+import { queueDelivery } from "../host/deliveries.ts";
 import { Push } from "../host/push.ts";
 import { ChildRecords } from "../host/records.ts";
 import type { Host } from "../host/run.ts";
 import { subagentTool } from "../host/tools.ts";
 import { entriesPath, setEntry } from "../protocol/entries.ts";
-import { onLines } from "../protocol/lines.ts";
 import { statePaths } from "../protocol/paths.ts";
-import { PROTOCOL_VERSION } from "../protocol/requests.ts";
+import { onLines } from "../protocol/requests.ts";
 import { runTool, type Send, type ToolArgs } from "../tool.ts";
 import {
 	aborted,
@@ -361,7 +361,7 @@ describe("subagent", () => {
 		expect(seen?.system).toContain("Use the read tool to load a skill's file");
 		expect(seen?.system).not.toContain("<name>local</name>");
 		expect(seen?.system).toContain(`<cwd>\n${project}\n</cwd>`);
-		expect(seen?.tools).toEqual(["read", "write", "edit", "bash", "subagent", "todo", "codemode"]);
+		expect(seen?.tools).toEqual(["read", "write", "edit", "bash", "subagent", "codemode"]);
 
 		// Once `/trust` saves the decision, the next request loads the project skill.
 		new ProjectTrustStore(join(root, "agent")).set(project, true);
@@ -586,20 +586,16 @@ describe("subagent", () => {
 	it("stops a child by conversation ID, for its caller and for a terminal that is not an agent", async () => {
 		const other = await spawnWithId("other-session");
 		const third = { PI_SESSION_ID: "third" };
-		expect((await cli(["stop", "--conversation", other.id], third)).stderr).toBe(
-			`The conversation ${other.id} is not a child of this caller\n`,
+		expect((await cli(["stop", `conversation:${other.id}`], third)).stderr).toBe(
+			`Subagent ${other.handle} belongs to another session\n`,
 		);
-		expect((await cli(["stop", "--conversation", other.id])).stdout).toBe(`Stopped ${other.handle}\n`);
+		expect((await cli(["stop", `conversation:${other.id}`])).stdout).toBe(`Stopped ${other.handle}\n`);
 		expect((await cli(["status", other.handle])).stdout).toBe(`${other.handle}: ended (faux/faux-1, medium)\n`);
 
 		const own = await spawnWithId("third");
-		expect((await cli(["stop", "--conversation", own.id], third)).stdout).toBe(`Stopped ${own.handle}\n`);
-		expect((await cli(["stop", "--conversation", "999999"])).stderr).toBe("Unknown conversation: 999999\n");
-		expect((await cli(["stop", "--conversation", own.id, "extra"])).stderr).toContain("Usage:");
-
-		// Both targets at once: the type refuses it, so the line goes through JSON.
-		const both = JSON.parse(JSON.stringify({ type: "stop", caller: "cli", handle: own.handle, conversation: own.id }));
-		await expect(request(both, { start: false })).rejects.toThrow("Invalid stop request: conversation: not allowed");
+		expect((await cli(["stop", `conversation:${own.id}`], third)).stdout).toBe(`Stopped ${own.handle}\n`);
+		expect((await cli(["stop", "conversation:999999"])).stderr).toBe("Unknown conversation: 999999\n");
+		expect((await cli(["stop", `conversation:${own.id}`, "extra"])).stderr).toContain("Usage:");
 	});
 
 	it("lets a child spawn a child, but not a third level, with agentDepthLimit 2", async () => {
@@ -633,7 +629,7 @@ describe("subagent", () => {
 				`^${handle} finished\n\nTool said: [a-z0-9]+ finished\n\nTool said: <harness>\n\\[error\\] Tool subagent is not available\n`,
 			),
 		);
-		expect(requests.get("Task:\nNest tool")?.tools).toEqual(["read", "write", "edit", "bash", "todo", "codemode"]);
+		expect(requests.get("Task:\nNest tool")?.tools).toEqual(["read", "write", "edit", "bash", "codemode"]);
 		expect(called("Task:\nNest tool")).toBe(2);
 	});
 
@@ -1090,7 +1086,7 @@ describe("subagent", () => {
 		}
 	});
 
-	it("holds the answers of the user to a caller while the push of its child waits after a failure", async () => {
+	it("holds a delivery to a caller while the push of its child waits after a failure", async () => {
 		const store = await restartWithStore();
 		const parent = handleOf(await cli(["spawn", "--prompt", "Held parent"]));
 		await cli(["wait", parent]);
@@ -1117,7 +1113,7 @@ describe("subagent", () => {
 
 					if (content.includes("Held child")) pushed.push("child");
 
-					if (content.includes("the user answered ask")) pushed.push("user");
+					if (content.includes("Held delivery")) pushed.push("delivery");
 
 					return admit(...admitted);
 				});
@@ -1143,21 +1139,13 @@ describe("subagent", () => {
 				prompt: "Held child",
 			});
 
-			// The answer comes while the push of the child waits 1 s after its failure.
+			// The delivery comes while the push of the child waits 1 s after its failure.
 			await until(() => refused);
 
-			const written = await client.request({
-				type: "ask",
-				action: "round",
-				caller: String(id),
-				asks: [{ title: "Held ask" }],
-			});
-
-			if (!("asks" in written)) throw new Error("no asks");
-			const answers = written.asks.map((ask) => ({ id: ask.id, answer: "own", label: "Yes" }));
-			await client.request({ type: "ask", action: "answer", caller: "user", answers });
+			const delivery = { key: "held", to: String(id), text: "Held delivery" };
+			await store.commit((tx) => queueDelivery(tx, delivery), BACKGROUND_CONTEXT);
 			await until(() => pushed.length === 2);
-			expect(pushed).toEqual(["child", "user"]);
+			expect(pushed).toEqual(["child", "delivery"]);
 		} finally {
 			client?.close();
 			lookups.mockRestore();
@@ -1209,12 +1197,7 @@ describe("subagent", () => {
 			const [doc, of] = args;
 
 			if (armed && doc.definition.kind === "pi-subagent.child" && String(of) === String(ids.get("older"))) {
-				const younger = await createChildren(durable).find(
-					place,
-					owner,
-					{ id: String(ids.get("younger")) },
-					BACKGROUND_CONTEXT,
-				);
+				const younger = await library.find(place, owner, { id: String(ids.get("younger")) }, BACKGROUND_CONTEXT);
 
 				const ready = (await younger?.state(BACKGROUND_CONTEXT)) === "idle";
 
@@ -1275,7 +1258,7 @@ describe("subagent", () => {
 		const id = (await store.snapshot(ChildRecords, BACKGROUND_CONTEXT))?.children[handle]?.conversationId;
 		const place = { store, models, registry: durable.createRegistry().snapshot(), defaults };
 		const owner = { kind: "detached", root: await store.root(BACKGROUND_CONTEXT) } as const;
-		const child = await createChildren(durable).find(place, owner, { id: String(id) }, BACKGROUND_CONTEXT);
+		const child = await library.find(place, owner, { id: String(id) }, BACKGROUND_CONTEXT);
 		await child?.close(BACKGROUND_CONTEXT);
 		expect((await cli(["status", handle])).stdout).toBe(`${handle}: ended (faux/faux-1, medium)\n`);
 		expect((await cli(["wait", handle])).stderr).toBe(`The child ${id} ended: send a message to resume it\n`);
@@ -1507,20 +1490,6 @@ describe("subagent", () => {
 		);
 	});
 
-	it("answers a hello of any protocol version, and serves the connection", async () => {
-		const { pid } = process;
-
-		for (const hello of [
-			{ type: "hello", version: 1 },
-			{ type: "hello", version: PROTOCOL_VERSION + 1 },
-		]) {
-			const [reply, list] = await rawReplies([JSON.stringify(hello), JSON.stringify({ type: "list", caller: "cli" })]);
-
-			expect(reply).toEqual({ ok: true, value: { version: PROTOCOL_VERSION, pid } });
-			expect(list).toMatchObject({ ok: true });
-		}
-	});
-
 	it("warns about an entry whose module does not exist, and skips it", async () => {
 		const module = join(root, "gone", "entry.ts");
 		setEntry("gone", module);
@@ -1568,10 +1537,9 @@ describe("subagent", () => {
 		try {
 			await (await startHost()).close();
 
-			const lines = [
-				`${join(notObject, "package.json")} is not a valid package.json`,
-				`${join(invalidField, "package.json")} has an invalid piDurable field`,
-			];
+			const lines = [notObject, invalidField].map(
+				(folder) => `${join(folder, "package.json")} has an invalid name or piDurable field`,
+			);
 
 			expect(stderr.mock.calls.map(([text]) => String(text))).toEqual(
 				expect.arrayContaining(lines.map((line) => `warning: ${line}\n`)),

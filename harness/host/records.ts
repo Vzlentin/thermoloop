@@ -5,20 +5,12 @@
 import { randomBytes } from "node:crypto";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import {
-	type ConversationId,
-	defineDoc,
-	type Harness,
-	InboxDoc,
-	LiveDoc,
-	type SubmissionId,
-	type Tx,
-} from "@earendil-works/pi-durable";
+import { type ConversationId, defineDoc, type Harness, InboxDoc, LiveDoc, type Tx } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import { boundedReplay } from "../children/checkpoint.ts";
 import type { Answer, Child } from "../children/library.ts";
-import { cutAnswer } from "../protocol/answer-cut.ts";
-import { boundedReplay } from "../protocol/checkpoint.ts";
+import { CUT_LINE, MAX_TEXT } from "../protocol/requests.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -41,7 +33,7 @@ export type ChildRecord = {
 /** A request of the caller. Without `notify`, its answer is not pushed and does not hold the caller. */
 type ChildRequest = { id: string; notify: boolean };
 
-export type ChildrenState = { children: Record<string, ChildRecord>; requests: Record<string, string> };
+type ChildrenState = { children: Record<string, ChildRecord>; requests: Record<string, string> };
 
 /** The children by handle, and the handle of each spawn request ID. */
 export const ChildRecords = defineDoc<ChildrenState>({
@@ -61,15 +53,6 @@ export async function childRecord(harness: Harness, handle: string): Promise<Chi
 	return record;
 }
 
-/** The record of `handle`, which must belong to `caller`. */
-export async function ownRecord(harness: Harness, handle: string, caller: string): Promise<ChildRecord> {
-	const record = await childRecord(harness, handle);
-
-	if (record.caller !== caller) throw new Error(`Subagent ${handle} belongs to another session`);
-
-	return record;
-}
-
 /** The handle of the child that the spawn request `requestId` opened, if any. */
 export async function spawnedHandle(harness: Harness, requestId: string): Promise<string | undefined> {
 	return (await harness.snapshot(ChildRecords, context))?.requests[requestId];
@@ -79,27 +62,22 @@ export async function spawnedHandle(harness: Harness, requestId: string): Promis
 export async function addRecord(
 	tx: Tx,
 	requestId: string,
-	child: {
-		readonly caller: string;
-		readonly conversationId: ConversationId;
-		readonly name: string | undefined;
-	},
+	{ caller, conversationId, name }: Pick<ChildRecord, "caller" | "conversationId"> & { name: string | undefined },
 ): Promise<void> {
 	const current = await tx.doc(ChildRecords);
 	let fresh = randomBytes(3).toString("hex");
 
 	while (Object.hasOwn(current.children, fresh)) fresh = randomBytes(3).toString("hex");
 
-	let record: ChildRecord = {
-		caller: child.caller,
+	current.children[fresh] = {
+		...(name === undefined ? {} : { name }),
+		caller,
 		createdAt: new Date().toISOString(),
-		conversationId: child.conversationId,
+		conversationId,
 		requests: [],
 		read: 0,
 	};
 
-	if (child.name !== undefined) record = { name: child.name, ...record };
-	current.children[fresh] = record;
 	current.requests[requestId] = fresh;
 }
 
@@ -123,19 +101,15 @@ export async function markUserAbort(harness: Harness, handle: string): Promise<v
 		const inputs = (await tx.doc(LiveDoc, record.conversationId)).run?.inputs ?? [];
 		const items = (await tx.doc(InboxDoc, record.conversationId)).items;
 		const queued = items.flatMap((item) => (item.mode !== "write" && item.onAbort !== "keep" ? [item.id] : []));
-		const ids: SubmissionId[] = [...inputs, ...queued];
-		const requestIds: string[] = [];
+		const aborted = new Set(record.abortedByUser);
 
-		for (const id of ids) {
+		for (const id of [...inputs, ...queued]) {
 			const requestId = (await tx.submission(id))?.requestId;
 
-			if (requestId !== undefined) requestIds.push(requestId);
+			if (requestId !== undefined) aborted.add(requestId);
 		}
 
-		const known = new Set(record.abortedByUser ?? []);
-		const added = [...new Set(requestIds)].filter((id) => !known.has(id));
-
-		if (added.length > 0) record.abortedByUser = [...known, ...added];
+		record.abortedByUser = [...aborted];
 	}, context);
 }
 
@@ -280,6 +254,19 @@ export async function unreadAnswers(
 	const text = texts.length === 0 ? lastText : `${all.length} unread answers, oldest first.\n\n${parts.join("\n\n")}`;
 
 	return { text, failed: last.kind === "failure", read: unread.read };
+}
+
+/** `text`, or for one over `MAX_TEXT`, its longest start in that size that ends on a character, then `CUT_LINE`. */
+function cutAnswer(text: string): string {
+	const encoded = Buffer.from(text, "utf8");
+
+	if (encoded.length <= MAX_TEXT.bytes) return text;
+	// A stream leaves out the character that the cut splits.
+	const kept = new TextDecoder("utf-8", { ignoreBOM: true }).decode(encoded.subarray(0, MAX_TEXT.bytes), {
+		stream: true,
+	});
+
+	return `${kept}\n${CUT_LINE}`;
 }
 
 /** The requests whose answers a wait gives before its own, and the new `read` of the child record. */

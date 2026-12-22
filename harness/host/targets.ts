@@ -1,30 +1,25 @@
-/**
- * The targets of the host's requests: the children by handle, and the conversations of the children library by ID, with
- * their info, and the end of the children.
- */
+/** The agents that the requests of the host name by a handle, their info, and the end of the children. */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import * as durable from "@earendil-works/pi-durable";
 import {
 	type CommitChange,
 	type Conversation,
 	type ConversationId,
+	ConversationIdle,
 	type Harness,
 	LiveDoc,
 	type Tx,
 } from "@earendil-works/pi-durable";
-import { type Child, createChildren, type Input, type Owner, type Place, type State } from "../children/library.ts";
-import { CLI_CALLER } from "../protocol/env.ts";
-import type { ChildInfo, ChildState } from "../protocol/requests.ts";
-import type { Target } from "../protocol/target.ts";
+import { type Child, type Input, library, type Owner, type Place } from "../children/library.ts";
+import { conversationHandle, parseHandle } from "../protocol/handle.ts";
+import type { ChildInfo } from "../protocol/requests.ts";
 import {
 	type ChildRecord,
 	ChildRecords,
-	type ChildrenState,
 	childRecord,
 	conversationEntry,
 	isHeld,
 	markAllRead,
-	ownRecord,
+	recordOf,
 } from "./records.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -37,147 +32,70 @@ export type TargetHost = {
 	readonly owner: Owner;
 };
 
-/** The children library, on this process's pi-durable. */
-export const library = createChildren(durable);
+/** An agent that a handle names. */
+export type Found = {
+	readonly handle: string;
+	/** The record of a child; none for another conversation, such as an agent of a workflow. */
+	readonly record: ChildRecord | undefined;
+	readonly conversation: Conversation;
+	readonly info: () => Promise<ChildInfo>;
+	/**
+	 * Sends `input`, which resumes an ended child. `admitted` runs in the commit that admits it. A conversation with no
+	 * record takes it only while it works, and has no `admitted`.
+	 */
+	readonly send: (input: Input, admitted?: (tx: Tx) => Promise<void>) => Promise<void>;
+};
 
-/**
- * The conversation of `ref`: a child by handle, or a conversation of the children library by ID, with its info, its
- * input, and the record of a child.
- */
-export async function target(handler: TargetHost, ref: Target) {
-	return ref.kind === "child"
-		? childTarget(handler, ref.handle, await childRecord(handler.harness, ref.handle))
-		: conversationTarget(handler, ref.id);
+/** The agent that `handle` names. The `conversation:<id>` of a child names that child. */
+export async function find(host: TargetHost, handle: string): Promise<Found> {
+	const parsed = parseHandle(handle);
+
+	if (parsed.kind === "session") throw new Error(`${handle} is a Pi session: it only takes a send`);
+
+	if (parsed.kind === "child") return foundChild(host, handle, await childRecord(host.harness, handle));
+	const records = await host.harness.snapshot(ChildRecords, context);
+	const entry = conversationEntry(Object.entries(records?.children ?? {}), parsed.id);
+
+	return entry === undefined ? foundConversation(host, parsed.id) : foundChild(host, ...entry);
 }
 
-/** The conversation ID of `ref`, with no check of the caller of a child. */
-export async function targetConversation(
-	host: Pick<TargetHost, "harness" | "place">,
-	ref: Target,
-): Promise<ConversationId> {
-	return ref.kind === "child"
-		? (await childRecord(host.harness, ref.handle)).conversationId
-		: (await libraryConversation(host.place, ref.id)).conversation.id;
-}
-
-export type Found = Awaited<ReturnType<typeof target>>;
-
-/** The options of a child's `send`, which a target that is not a child does not take. */
-export type SendOptions = Parameters<Child["send"]>[2];
-
-/**
- * The target of the library conversation `id`, of any owner, such as a child of a task. It has no record, and it takes
- * input only while it works.
- */
-async function conversationTarget(handler: TargetHost, id: string) {
-	const child = await libraryConversation(handler.place, id);
-	const { conversation, lineage } = child;
-
-	const info = async (): Promise<ChildInfo> => ({
-		handle: id,
-		conversation: id,
-		name: lineage.key,
-		state: await child.state(context),
-		...(await agentFields(conversation)),
-	});
+async function foundChild(host: TargetHost, handle: string, record: ChildRecord): Promise<Found> {
+	const child = await childOf(host, record);
 
 	return {
-		conversation,
-		info,
-		send: async (input: Input) => {
-			try {
-				await conversation.submit({ ...input, whenBusy: "steer", whenIdle: "reject" }, context);
-			} catch (error) {
-				if (error instanceof durable.ConversationIdle)
-					throw new Error(`${lineage.key} takes input only while it works`);
-				throw error;
-			}
-		},
-		record: undefined,
+		handle,
+		record,
+		conversation: child.conversation,
+		info: () => childInfo(host, handle),
+		send: (input, admitted) => child.send(input, context, admitted === undefined ? {} : { admitted }),
 	};
 }
 
-/**
- * The conversation `id` that the children library opened, of any owner. A root, an unknown ID, or text that is not an
- * ID is refused.
- */
-async function libraryConversation(place: Place, id: string) {
-	const child = await library.inspect(place, id, context);
+async function foundConversation(host: TargetHost, id: string): Promise<Found> {
+	const child = await library.inspect(host.place, id, context);
 
 	if (child === undefined) throw new Error(`Unknown conversation: ${id}`);
-
-	return child;
-}
-
-/**
- * The handle and the record of the child of `target`, when `caller`, which is not `cli`, spawned it. A conversation
- * with no record, such as a child of a task, is not a child of this host.
- */
-async function callerEntry(
-	host: Pick<TargetHost, "harness" | "place">,
-	target: Target,
-	caller: string,
-): Promise<readonly [string, ChildRecord]> {
-	if (target.kind === "child") return [target.handle, await ownRecord(host.harness, target.handle, caller)];
-	const entry = await recordOfConversation(host, target.id);
-
-	if (entry?.[1].caller !== caller) throw new Error(`The conversation ${target.id} is not a child of this caller`);
-
-	return entry;
-}
-
-/**
- * The handle and the record of the child of `target` that `caller` stops. `cli`, a terminal that is not an agent, stops
- * any child, and gets nothing when the target has no record, such as a child of a task. Another caller gets what
- * `callerEntry` gives.
- */
-export async function stoppedEntry(
-	host: Pick<TargetHost, "harness" | "place">,
-	target: Target,
-	caller: string,
-): Promise<readonly [string, ChildRecord] | undefined> {
-	if (caller !== CLI_CALLER) return callerEntry(host, target, caller);
-
-	return target.kind === "child"
-		? [target.handle, await childRecord(host.harness, target.handle)]
-		: recordOfConversation(host, target.id);
-}
-
-/** The handle and the record of the library conversation `id`, when it is a child of this host. */
-async function recordOfConversation(
-	host: Pick<TargetHost, "harness" | "place">,
-	id: string,
-): Promise<readonly [string, ChildRecord] | undefined> {
-	const conversation = (await libraryConversation(host.place, id)).conversation.id;
-	const state = await host.harness.snapshot(ChildRecords, context);
-
-	return conversationEntry(Object.entries(state?.children ?? {}), String(conversation));
-}
-
-/**
- * The conversation of `caller` when the children library opened it, such as a child of this host; nothing for another
- * caller, such as a Pi session or `cli`.
- */
-export async function callerConversation(
-	host: Pick<TargetHost, "place">,
-	caller: string,
-): Promise<ConversationId | undefined> {
-	return (await library.inspect(host.place, caller, context))?.conversation.id;
-}
-
-/**
- * The target of the child `handle`, whose record is `record`. An input resumes an ended child.
- */
-export async function childTarget(handler: TargetHost, handle: string, record: ChildRecord) {
-	const child = await childOf(handler, record);
+	const { conversation, lineage } = child;
+	const handle = conversationHandle(id);
 
 	return {
-		conversation: child.conversation,
-		info: () => childInfo(handler, handle, record),
-		send: async (input: Input, options?: SendOptions) => {
-			await child.send(input, context, options);
+		handle,
+		record: undefined,
+		conversation,
+		info: async () => ({
+			handle,
+			name: lineage.key,
+			state: await child.state(context),
+			...(await agentFields(conversation)),
+		}),
+		send: async (input) => {
+			try {
+				await conversation.submit({ ...input, whenBusy: "steer", whenIdle: "reject" }, context);
+			} catch (error) {
+				if (error instanceof ConversationIdle) throw new Error(`${lineage.key} takes input only while it works`);
+				throw error;
+			}
 		},
-		record,
 	};
 }
 
@@ -189,9 +107,9 @@ export async function refuseEnded(child: Child): Promise<void> {
 }
 
 /**
- * Ends the children of `records` and the children they spawned, and marks the requests of the records of the ended
- * children read, so that they hold no caller. With `keepAnswers`, the records of `records` stay unread, so their
- * callers still get their answers. The records stay, so a `send` resumes a child. A repeat finishes an end.
+ * Ends the children of `records` and the children they spawned, and marks the requests of the ended children read, so
+ * that they hold no caller. With `keepAnswers`, the records of `records` stay unread, so their callers still get their
+ * answers. The records stay, so a `send` resumes a child. A repeat finishes an end.
  */
 export async function endChildren(
 	host: TargetHost,
@@ -206,66 +124,40 @@ export async function endChildren(
 		for (const id of await child.close(context)) ended.add(String(id));
 	}
 
-	const read = new Set(ended);
-
-	if (options.keepAnswers) {
-		for (const record of records) read.delete(String(record.conversationId));
-	}
-
-	await markAllRead(host.harness, read);
+	if (options.keepAnswers) for (const record of records) ended.delete(String(record.conversationId));
+	await markAllRead(host.harness, ended);
 }
 
-export async function childOf(handler: Pick<TargetHost, "place" | "owner">, record: ChildRecord): Promise<Child> {
-	const child = await library.find(handler.place, handler.owner, { id: String(record.conversationId) }, context);
+export async function childOf(host: TargetHost, record: ChildRecord): Promise<Child> {
+	const child = await library.find(host.place, host.owner, { id: String(record.conversationId) }, context);
 
 	if (child === undefined) throw new Error(`Missing conversation ${record.conversationId}`);
 
 	return child;
 }
 
-/**
- * The info of `handle`. A caller that already has the record gives it as `record`.
- */
-export async function childInfo(
-	handler: Pick<TargetHost, "harness" | "place" | "owner">,
-	handle: string,
-	record?: ChildRecord,
-): Promise<ChildInfo> {
-	record ??= await childRecord(handler.harness, handle);
-	const child = await childOf(handler, record);
-	const childState = await child.state(context);
-	const records = await handler.harness.snapshot(ChildRecords, context);
-	const state = heldState(childState, records, record.conversationId);
-	const fields = await agentFields(child.conversation);
+/** The info of the child `handle`. It is `busy` also while one of its own children holds it, unless it ended. */
+export async function childInfo(host: TargetHost, handle: string): Promise<ChildInfo> {
+	const child = await childOf(host, await childRecord(host.harness, handle));
+	const own = await child.state(context);
+	const records = await host.harness.snapshot(ChildRecords, context);
+	const state = own !== "ended" && isHeld(records, child.id) ? "busy" : own;
+	const name = recordOf(records, handle)?.name;
 
-	return record.name === undefined ? { handle, state, ...fields } : { handle, name: record.name, state, ...fields };
-}
-
-/**
- * The state of a child by handle, from `state`, the state of its conversation: `busy` also while one of its notify
- * children holds it, in `records`.
- */
-function heldState(
-	state: State,
-	records: Readonly<ChildrenState> | undefined,
-	conversationId: ConversationId,
-): ChildState {
-	// An ended child that still holds its caller is ended: it runs no turn until its next input.
-	return state !== "ended" && isHeld(records, conversationId) ? "busy" : state;
+	return { handle, ...(name === undefined ? {} : { name }), state, ...(await agentFields(child.conversation)) };
 }
 
 /** The model, thinking level and directory of the agent of `conversation`, for its info. */
 async function agentFields(
 	conversation: Conversation,
 ): Promise<Pick<ChildInfo, "provider" | "model" | "thinking" | "cwd">> {
-	const agent = await conversation.agent(context);
-	const { model, cwd } = agent;
+	const { model, cwd, thinkingLevel } = await conversation.agent(context);
 
 	if (model === undefined) throw new Error(`The conversation ${conversation.id} has no model`);
 
 	if (cwd === undefined) throw new Error(`The conversation ${conversation.id} has no working directory`);
 
-	return { provider: model.provider, model: model.modelId, thinking: agent.thinkingLevel, cwd };
+	return { provider: model.provider, model: model.modelId, thinking: thinkingLevel, cwd };
 }
 
 /** Whether `change` ends a turn: a live document with no run, or retired. */
@@ -277,7 +169,7 @@ export function turnEnded(change: CommitChange): boolean {
 
 /** Whether the conversation `id` runs a turn of its own, whatever its children do. */
 export async function turnRunning(harness: Harness, id: ConversationId): Promise<boolean> {
-	return (await harness.snapshot(durable.LiveDoc, id, context))?.run !== undefined;
+	return (await harness.snapshot(LiveDoc, id, context))?.run !== undefined;
 }
 
 /** Whether the conversation `id` runs a turn of its own in `tx`, as `turnRunning` says outside a commit. */

@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { Readable } from "node:stream";
@@ -7,19 +7,17 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { hostOf } from "../protocol/hosts.ts";
-import { onLines } from "../protocol/lines.ts";
 import { cliPath, statePaths } from "../protocol/paths.ts";
 import {
 	type EntryRequestLine,
 	errorMessage,
 	HOST_CLOSING,
-	PROTOCOL_VERSION,
+	onLines,
 	type Replies,
 	type Request,
 	STORE_LOCK_WAIT_MS,
 	type WatchLine,
 } from "../protocol/requests.ts";
-import { type Target, targetRef } from "../protocol/target.ts";
 
 /** The error of each request of a client whose connection closed. */
 const HOST_CLOSED = "The harness host closed the connection";
@@ -33,38 +31,6 @@ const START_TIMEOUT_MS = 10_000;
 
 /** The least time between two starts of a host by one client. */
 const RESTART_INTERVAL_MS = 1000;
-
-/** The waits before the tries to connect again after the host closed a long-lived connection. */
-export const RETRY_DELAYS_MS: readonly number[] = [0, 2000, 5000];
-
-/** A connection that ends sooner than this after it was opened again shows a host that fails at each start. */
-export const SHORT_CONNECTION_MS = 10_000;
-
-/**
- * The result of the first `attempt` that succeeds, with one try after each delay of `delays`. It is the error of the
- * last try when all fail. When `signal` aborts, it stops trying.
- */
-export async function tryEach<T>(
-	delays: readonly number[],
-	signal: AbortSignal,
-	attempt: () => Promise<T>,
-): Promise<T | Error> {
-	let error = new Error("Could not connect to the harness host");
-
-	for (const delay of delays) {
-		if (delay > 0) await sleep(delay, undefined, { signal }).catch(() => {});
-
-		if (signal.aborted) break;
-
-		try {
-			return await attempt();
-		} catch (cause) {
-			error = new Error(errorMessage(cause));
-		}
-	}
-
-	return error;
-}
 
 /** A line from the host: a reply, or an event of the watch. The value of a reply and the event are not checked here. */
 const HostLine = Type.Union([
@@ -161,14 +127,14 @@ export class Client {
 	}
 
 	/**
-	 * Sends the `watch` request of `target`. Its `lines` are the events of the watch, and end when the connection
+	 * Sends the `watch` request of `handle`. Its `lines` are the events of the watch, and end when the connection
 	 * closes. Other requests can follow on this client. Call it once.
 	 */
-	async watch(target: Target): Promise<Replies["watch"] & { lines: AsyncIterable<WatchLine> }> {
+	async watch(handle: string): Promise<Replies["watch"] & { lines: AsyncIterable<WatchLine> }> {
 		const lines = new Readable({ objectMode: true, read() {} });
 		this.#lines = lines;
 
-		const reply = await this.request({ type: "watch", ...targetRef(target) });
+		const reply = await this.request({ type: "watch", handle });
 
 		return { ...reply, lines };
 	}
@@ -220,7 +186,7 @@ async function connectTo(host: string, options: ConnectOptions): Promise<Client 
 	const client = new Client(socket);
 
 	try {
-		const hello = await client.request({ type: "hello", version: PROTOCOL_VERSION });
+		const hello = await client.request({ type: "hello" });
 
 		client.pid = hello.pid;
 
@@ -310,9 +276,9 @@ function tryConnect(path: string): Promise<Socket | undefined> {
 }
 
 /**
- * Starts the host `name`, detached, with its output in `host.log`, and connects to it, for 10 s, or until `signal`
- * aborts. A started host that exits with code 0 found the lock held, such as by a host that closes on idle and has not
- * released its lock yet, so it starts a host again, at most once per second. Another exit fails at once.
+ * Starts the host `name` and connects to it, for 10 s, or until `signal` aborts. A started host that exits with code 0
+ * found the lock held, such as by a host that closes on idle and has not released its lock yet, so it starts a host
+ * again, at most once per second. Another exit fails at once.
  */
 async function startAndConnect(
 	name: string,
@@ -320,82 +286,57 @@ async function startAndConnect(
 	signal: AbortSignal | undefined,
 ): Promise<Socket> {
 	const deadline = Date.now() + START_TIMEOUT_MS;
-	const hostArgs = ["--host", name, "host"];
-	let host = startDetached(hostArgs, paths.dir, paths.log);
+	let startedAt = Date.now();
+	let host = startDetached(name, paths);
 
 	for (;;) {
 		signal?.throwIfAborted();
 		const socket = await tryConnect(paths.socket);
 
 		if (socket !== undefined) return socket;
-		const { exited } = host;
+		const { exitCode, signalCode } = host;
+		const exited = exitCode ?? signalCode;
 
-		if (exited !== undefined && !("code" in exited && exited.code === 0)) {
-			throw new Error(`The harness host exited with ${exitText(exited)}; see ${paths.log}`);
-		}
-
-		if (exited !== undefined && Date.now() - host.startedAt >= RESTART_INTERVAL_MS) {
-			host = startDetached(hostArgs, paths.dir, paths.log);
+		if (exited !== null && exited !== 0) {
+			const how = exitCode === null ? "signal" : "code";
+			throw new Error(`The harness host exited with ${how} ${exited}; see ${paths.log}`);
 		}
 
 		if (Date.now() > deadline) {
 			// A host that runs and does not listen yet is still in its start, such as in the wait for its store's lock.
 			throw new Error(
-				host.exited === undefined
+				exited === null
 					? `The harness host (pid ${host.pid}) is still starting: it can wait up to ${STORE_LOCK_WAIT_MS / 1000} s for the lock of durable.sqlite. Run the command again soon; see ${paths.log}`
 					: `Could not start the harness host; see ${paths.log}`,
 			);
+		}
+
+		if (exited === 0 && Date.now() - startedAt >= RESTART_INTERVAL_MS) {
+			startedAt = Date.now();
+			host = startDetached(name, paths);
 		}
 
 		await sleep(100);
 	}
 }
 
-/** A process that `startDetached` started. */
-type StartedProcess = {
-	readonly pid: number | undefined;
-	readonly startedAt: number;
-	/** How the process ended, or undefined while it runs. */
-	exited: ProcessExit | undefined;
-};
-
-/** The end of a started process: its exit code or signal, or the error that kept it from running. */
-type ProcessExit =
-	| { readonly code: number | null; readonly signal: NodeJS.Signals | null }
-	| { readonly error: string };
-
-function exitText(exited: ProcessExit): string {
-	if ("error" in exited) return `error ${exited.error}`;
-
-	return exited.code === null ? `signal ${exited.signal}` : `code ${exited.code}`;
-}
-
-/**
- * Starts the CLI of this install with `args` and this Node, detached, in the folder `dir`, which it creates, with its
- * output appended to `log`.
- */
-function startDetached(args: readonly string[], dir: string, log: string): StartedProcess {
+/** Starts the host `name` with the CLI of this install and this Node, detached, with its output in its log. */
+function startDetached(name: string, { dir, log }: ReturnType<typeof statePaths>): ChildProcess {
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	const output = openSync(log, "a", 0o600);
 
 	try {
-		const child = spawn(process.execPath, [cliPath(), ...args], {
+		const child = spawn(process.execPath, [cliPath(), "--host", name, "host"], {
 			cwd: dir,
 			detached: true,
 			stdio: ["ignore", output, output],
 		});
 
 		child.unref();
-		const started: StartedProcess = { pid: child.pid, startedAt: Date.now(), exited: undefined };
+		// `exitCode` has it too.
+		child.once("error", () => undefined);
 
-		child.once("exit", (code, signal) => {
-			started.exited = { code, signal };
-		});
-		child.once("error", (error) => {
-			started.exited = { error: error.message };
-		});
-
-		return started;
+		return child;
 	} finally {
 		closeSync(output);
 	}

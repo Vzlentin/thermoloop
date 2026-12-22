@@ -57,7 +57,7 @@ function sleep(ms: number): Promise<void> {
 
 describe("send between agents", () => {
 	it("puts the line of the sender before a send to a child, and nothing before an input of the user", async () => {
-		const owner = listenAnswers("line-owner", { start: false, session: { name: "Owner" } });
+		const owner = listenAnswers("line-owner", { start: false, name: "Owner" });
 		const other = listenAnswers("line-other");
 
 		try {
@@ -114,7 +114,7 @@ describe("send between agents", () => {
 	});
 
 	it("gives a send to an idle Pi session as one delivery, once", async () => {
-		const target = listenAnswers("idle-target", { start: false, session: { name: "Target" } });
+		const target = listenAnswers("idle-target", { start: false, name: "Target" });
 
 		try {
 			await untilSession("idle-target");

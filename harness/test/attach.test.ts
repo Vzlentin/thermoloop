@@ -2,13 +2,13 @@ import { once } from "node:events";
 import { realpathSync } from "node:fs";
 import { createConnection } from "node:net";
 import { isDeepStrictEqual } from "node:util";
+import { applyImmutable } from "@earendil-works/chord/delta";
 import type { ConversationView } from "@earendil-works/pi-durable";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { type Client, connect } from "../client/client.ts";
 import type { Host } from "../host/run.ts";
 import { statePaths } from "../protocol/paths.ts";
 import type { WatchLine } from "../protocol/requests.ts";
-import { applyChange } from "../protocol/view-change.ts";
 import { called, cli, gates, handleOf, root, setUp, startHost, tearDown, textOf, until } from "./helpers.ts";
 
 /** The text of each user and assistant message in `view`. */
@@ -52,12 +52,12 @@ describe("subagent", () => {
 		const handle = handleOf(await cli(["spawn", "--name", "watched", "--prompt", "Watched"]));
 		await until(() => called("Task:\nWatched") === 1);
 		const client = await hostClient();
-		const first = await client.watch({ kind: "child", handle });
+		const first = await client.watch(handle);
 		const lines: WatchLine[] = [];
 		void collect(first.lines, lines);
 
 		// The view of the first watch after the changes of all the lines so far.
-		const rebuilt = () => lines.reduce((view, line) => applyChange(view, line.change), first.view);
+		const rebuilt = () => lines.reduce((view, line) => applyImmutable(view, line.ops), first.view);
 
 		try {
 			expect(first.child).toMatchObject({ handle, name: "watched", state: "busy", cwd: realpathSync(root) });
@@ -86,7 +86,7 @@ describe("subagent", () => {
 		const handle = handleOf(await cli(["spawn", "--prompt", "Rename me"]));
 		await cli(["wait", handle]);
 		const client = await hostClient();
-		const watched = await client.watch({ kind: "child", handle });
+		const watched = await client.watch(handle);
 		const lines: WatchLine[] = [];
 		void collect(watched.lines, lines);
 
@@ -104,7 +104,7 @@ describe("subagent", () => {
 		const handle = handleOf(await cli(["spawn", "--prompt", "Fail"]));
 		await until(() => called("Task:\nFail") === 1);
 		const client = await hostClient();
-		const watched = await client.watch({ kind: "child", handle });
+		const watched = await client.watch(handle);
 		const lines: WatchLine[] = [];
 		void collect(watched.lines, lines);
 
@@ -133,7 +133,7 @@ describe("subagent", () => {
 			socket.write(`${JSON.stringify({ type: "watch", handle })}\n`, () => socket.destroy());
 			await once(socket, "close");
 			const client = await hostClient();
-			const watched = await client.watch({ kind: "child", handle });
+			const watched = await client.watch(handle);
 			const lines: WatchLine[] = [];
 			void collect(watched.lines, lines);
 
@@ -156,7 +156,7 @@ describe("subagent", () => {
 		const client = await hostClient();
 
 		try {
-			const watched = await client.watch({ kind: "child", handle });
+			const watched = await client.watch(handle);
 			expect(watched.child.state).toBe("idle");
 			const lines: WatchLine[] = [];
 			void collect(watched.lines, lines);

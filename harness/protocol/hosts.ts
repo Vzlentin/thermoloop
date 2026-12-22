@@ -82,26 +82,28 @@ export function hostDir(name: string, hosts: Readonly<Record<string, string>> = 
 }
 
 /**
- * The host of a command: `HARNESS_HOST` in `env`, then the host with the longest directory that is `cwd` or contains
- * it, then `main`. It compares the real paths of `cwd` and of the directories (see `realOrWritten`). An unknown
- * `HARNESS_HOST` is an error.
+ * The host of a command: `name` of `--host`, else `HARNESS_HOST` in `env`, which must be `main` or a host, else the host
+ * with the longest directory that is `cwd` or contains it, else `main`. It compares the real paths.
  */
-export function resolveHost(
+export function hostOf(
+	name: string | undefined,
 	env: NodeJS.ProcessEnv,
 	cwd: string,
 	hosts: Readonly<Record<string, string>> = readHosts(),
 ): string {
-	if (env[HARNESS_HOST]) return checkHost(env[HARNESS_HOST], hosts);
+	const given = name ?? env[HARNESS_HOST];
+
+	if (given) return checkHost(given, hosts);
 	const real = realOrWritten(cwd);
 	let found = MAIN_HOST;
 	let length = -1;
 
-	for (const [name, written] of Object.entries(hosts)) {
+	for (const [host, written] of Object.entries(hosts)) {
 		const dir = realOrWritten(written);
 
 		// The first host wins over a later one with the same real directory.
 		if (dir.length > length && (real === dir || real.startsWith(dir.endsWith(sep) ? dir : dir + sep))) {
-			found = name;
+			found = host;
 			length = dir.length;
 		}
 	}
@@ -116,17 +118,4 @@ function realOrWritten(path: string): string {
 	} catch {
 		return path;
 	}
-}
-
-/**
- * The host of a command with the explicit host `name`: `name` when it is given, which must be `main` or a host,
- * else the host of `env` and `cwd` (see `resolveHost`).
- */
-export function hostOf(
-	name: string | undefined,
-	env: NodeJS.ProcessEnv,
-	cwd: string,
-	hosts: Readonly<Record<string, string>> = readHosts(),
-): string {
-	return name === undefined ? resolveHost(env, cwd, hosts) : checkHost(name, hosts);
 }

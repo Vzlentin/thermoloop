@@ -5,16 +5,22 @@
  * it once more. The tool list of a script is fixed when its call starts, so a script whose server connected during the
  * wait fails and asks to run it again.
  */
+import { copyJson } from "@earendil-works/chord/json";
 import type { Models } from "@earendil-works/pi-ai/models";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import { defineExtension, type Extension, type Registry, type ToolRegistration } from "@earendil-works/pi-durable";
 import { CODEMODE_TOOL_NAME, createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
-import { mcpNamespace, mcpServerSummary } from "@earendil-works/pi-mcp";
+import {
+	createMcpResultSchema,
+	mcpNamespace,
+	mcpServerSummary,
+	normalizeMcpInputSchema,
+	toLlmContent,
+} from "@earendil-works/pi-mcp";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { loadMcpConfig } from "./mcp-config.ts";
-import { McpServer } from "./mcp-server.ts";
-import { mcpToolRegistration } from "./mcp-tools.ts";
+import { McpServer, type NamedTool } from "./mcp-server.ts";
 
 const MCP_EXTENSION = "harness-mcp";
 
@@ -132,6 +138,39 @@ function serverExtension(server: McpServer): Extension {
 			server.instructions === undefined
 				? { name: mcpNamespace(server.name), description }
 				: { name: mcpNamespace(server.name), description, instructions: server.instructions },
-		tools: server.tools.map((tool) => mcpToolRegistration(server, tool)),
+		tools: server.tools.map((tool) => toolRegistration(server, tool)),
 	});
+}
+
+/** The arguments of an MCP tool. */
+const Arguments = Type.Record(Type.String(), Type.Unknown());
+
+/** The registration of the tool `named` of `server`. A script gets the `CallToolResult` without `_meta`, as in Pi. */
+function toolRegistration(server: McpServer, { name, tool, direct }: NamedTool): ToolRegistration {
+	const title = tool.title ?? tool.annotations?.title;
+
+	return {
+		name,
+		description: tool.description?.trim() || title || `MCP tool ${tool.name} from server ${server.name}`,
+		parameters: normalizeMcpInputSchema(tool.inputSchema),
+		structuredOutputSchema: createMcpResultSchema(tool.outputSchema),
+		// Only scripts call MCP tools: the model never gets them.
+		callers: ["tools"],
+		// The direct ones are in the `codemode` section; scripts find the others.
+		...(direct ? {} : { deferred: true }),
+		execute: async (args, _api, context) => {
+			if (!Value.Check(Arguments, args)) throw new Error(`MCP tool ${name} takes an object`);
+			const { _meta: _ignored, ...result } = await server.callTool(tool.name, args, context.abortSignal);
+			const isError = result.isError === true;
+			const output = toLlmContent(result);
+
+			if (isError && output.every((block) => block.type !== "text" || block.text === "")) {
+				output.push({ type: "text", text: `MCP tool ${server.name}/${tool.name} returned an error` });
+			}
+
+			const structuredOutput = copyJson(result, { omitUndefinedProperties: true });
+
+			return isError ? { output, structuredOutput, isError } : { output, structuredOutput };
+		},
+	};
 }

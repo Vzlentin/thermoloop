@@ -3,53 +3,44 @@
  */
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { SettingsManager } from "@earendil-works/pi-coding-agent";
-import type { Harness } from "@earendil-works/pi-durable";
+import type { Tx } from "@earendil-works/pi-durable";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
-import type { Input, Spec } from "../children/library.ts";
+import { library, type Spec } from "../children/library.ts";
 import { type ModelChoice, subagentModel } from "../children/model.ts";
 import { CLI_CALLER } from "../protocol/env.ts";
-import { type ChildInfo, type Request, PROTOCOL_VERSION, type Replies, ThinkingLevel } from "../protocol/requests.ts";
-import { parseHandle, parseTarget, type Target } from "../protocol/target.ts";
-import { serveAsk } from "./asks.ts";
-import { queueSend, sendDeliveryKey } from "./deliveries.ts";
-import type { Connection, Push } from "./push.ts";
+import { conversationHandle, displayName, parseHandle, sessionHandle } from "../protocol/handle.ts";
+import { type ChildInfo, type Request, type Replies, ThinkingLevel } from "../protocol/requests.ts";
+import { type Connection, serveWatch } from "./connection.ts";
+import { queueDelivery } from "./deliveries.ts";
+import type { Push } from "./push.ts";
 import { queryConversation } from "./query.ts";
 import {
 	addRecord,
 	addRequest,
 	ChildRecords,
 	childRecord,
+	conversationEntry,
 	markRead,
 	markUserAbort,
-	ownRecord,
 	recordsByAge,
 	renameRecord,
 	spawnedHandle,
 	type UnreadAnswers,
 	unreadAnswers,
 } from "./records.ts";
-import { senderOf, withSenderLine } from "./sender.ts";
-import { savedSession, type Sessions } from "./sessions.ts";
+import { savedSession, savedSessions, type Sessions } from "./sessions.ts";
 import {
-	callerConversation,
 	childInfo,
 	childOf,
-	childTarget,
 	endChildren,
+	find,
 	type Found,
-	library,
 	refuseEnded,
-	type SendOptions,
-	stoppedEntry,
 	type TargetHost,
-	target,
-	targetConversation,
 	turnRunning,
 } from "./targets.ts";
-import { abortTask, startTask, type TaskHost, taskInfo, waitTask } from "./tasks.ts";
-import { addTodo, readTodos, setTodo, type TodoOwner } from "./todo.ts";
-import { serveWatch } from "./watch.ts";
+import { watchConversation } from "./watch.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -63,45 +54,41 @@ const ThinkingSetting = Type.Object({ subagentThinkingLevel: ThinkingLevel });
 const NO_NEW_ANSWERS = "No new answers: the last answer came as a message.";
 
 /** What every request of the host uses. */
-export type Base = Omit<TaskHost, "signal"> &
-	TargetHost & {
-		/**
-		 * Pi's settings, for the depth limit of the subagent tree, the default model and thinking level of a spawn, and
-		 * the model of a query.
-		 */
-		readonly settings: SettingsManager;
-		/** The directory of the host, whose Pi sessions a query can read. */
-		readonly cwd: string;
-		/** Pi's agent directory, which holds the folders of the Pi sessions. */
-		readonly agentDir: string;
-		readonly push: Push;
-		readonly sessions: Sessions;
-	};
+export type Base = TargetHost & {
+	/**
+	 * Pi's settings, for the depth limit of the subagent tree, the default model and thinking level of a spawn, and
+	 * the model of a query.
+	 */
+	readonly settings: SettingsManager;
+	/** The directory of the host, whose Pi sessions a query can read. */
+	readonly cwd: string;
+	/** Pi's agent directory, which holds the folders of the Pi sessions. */
+	readonly agentDir: string;
+	readonly push: Push;
+	readonly sessions: Sessions;
+};
 
-export type Handler = Base &
-	TaskHost & {
-		/** The socket of the request, and its hook after the reply. The in-process tool has none. */
-		readonly connection?: Connection;
-	};
+type Handler = Base & {
+	/** Aborted when the connection of the request closes. */
+	readonly signal: AbortSignal;
+	/** The socket of the request. The in-process tool has none. */
+	readonly connection?: Connection;
+};
 
-/**
- * Handles `request`. Each target is parsed once with `parseTarget`: here, or in `todoOwner` for the list target of
- * `todo`, which can also be none.
- */
-export function handleRequest<T extends Request["type"]>(
-	request: Extract<Request, { type: T }>,
-	handler: Handler,
-): Promise<Replies[T]>;
+type RequestOf<T extends Request["type"]> = Extract<Request, { type: T }>;
+
+/** Handles `request`. */
+export function handleRequest<T extends Request["type"]>(request: RequestOf<T>, handler: Handler): Promise<Replies[T]>;
 export async function handleRequest(request: Request, handler: Handler): Promise<Replies[Request["type"]]> {
 	switch (request.type) {
 		case "hello":
-			return { version: PROTOCOL_VERSION, pid: process.pid };
+			return { pid: process.pid };
 		case "spawn":
 			return spawnChild(request, handler);
 		case "send":
 			return send(request, handler);
 		case "input":
-			return input(request, parseTarget(request), handler);
+			return sendTo(request, await find(handler, request.handle), handler);
 		case "wait":
 			return handler.push.whileActive(request.handle, () => waitChild(request, handler));
 		case "answers":
@@ -109,27 +96,17 @@ export async function handleRequest(request: Request, handler: Handler): Promise
 		case "busy":
 			handler.push.busy(request.caller, request.busy);
 
+			if (request.name !== undefined) await handler.sessions.rename(request.caller, request.name);
+
 			return {};
 		case "status":
-			return childInfo(handler, request.handle);
+			return (await find(handler, request.handle)).info();
 		case "abort":
-			return abortChild(parseTarget(request), handler);
+			return abort(request, handler);
 		case "query":
 			return queryConversation(request, handler);
 		case "watch":
-			return watch(parseTarget(request), handler);
-		case "start":
-			return startTask(handler, request);
-		case "task":
-			return taskInfo(handler.harness, request.key);
-		case "wait-task":
-			return waitTask(handler, request.key);
-		case "abort-task":
-			return abortTask(handler.harness, request.key);
-		case "todo":
-			return todo(request, handler);
-		case "ask":
-			return serveAsk(request, handler.harness, context);
+			return serveWatch(connectionOf(handler), (options) => watchConversation(handler, request.handle, options));
 		case "list":
 			return list(request, handler);
 		case "rename":
@@ -139,52 +116,50 @@ export async function handleRequest(request: Request, handler: Handler): Promise
 	}
 }
 
-/**
- * Sends the message of `request`, after the sender line of its caller, to the target of its handle: a child of any
- * caller, a Pi session by `session:<caller>`, or a conversation of the children library by
- * `conversation:<id>`. Any target but a child of the caller gets the message as an `input`.
- */
-async function send(request: Extract<Request, { type: "send" }>, handler: Handler): Promise<Replies["send"]> {
-	const { handle, caller } = request;
-	const parsed = parseHandle(handle);
+function connectionOf({ connection }: Handler): Connection {
+	if (connection === undefined) throw new Error("This request needs a connection");
 
-	if (parsed === undefined) throw new Error(`Invalid subagent handle: ${handle}`);
-	const sent = { ...request, message: withSenderLine(await senderOf(handler, caller), request.message) };
-
-	switch (parsed.kind) {
-		case "session":
-			return sendToSession(sent, parsed.caller, handler);
-		case "conversation":
-			return input(sent, parsed, handler);
-		case "child":
-			return sendToChild(sent, parsed, handler);
-	}
+	return connection;
 }
 
 /**
- * Sends `request` to the child `ref` of any caller. Only a child of the caller gets the request in its record, so only
- * its answer comes back to the caller.
+ * Sends the message of `request`, after the line of its sender, to any agent of the host or to a Pi session. Only a
+ * child of the caller gets the request in its record, so only its answer comes back to the caller.
  */
-async function sendToChild(
-	request: Extract<Request, { type: "send" }>,
-	ref: Extract<Target, { kind: "child" }>,
-	handler: Handler,
-): Promise<Replies["send"]> {
-	const { requestId, notify, caller } = request;
-	const { handle } = ref;
-	const record = await childRecord(handler.harness, handle);
+async function send(request: RequestOf<"send">, handler: Handler): Promise<Replies["send"]> {
+	const { handle, caller, requestId, notify } = request;
+	const target = parseHandle(handle);
+	const sent = { ...request, message: `${await senderLine(handler, caller)}${request.message}` };
 
-	if (record.caller !== caller) return input(request, ref, handler);
+	if (target.kind === "session") return sendToSession(sent, target.caller, handler);
+	const found = await find(handler, handle);
 
-	return handler.push.whileActive(handle, async () => {
-		const found = await childTarget(handler, handle, record);
+	if (found.record?.caller !== caller) return sendTo(sent, found, handler);
 
-		return sendTo(request, found, handler.harness, {
-			// The request goes into the record's `requests` in the commit that makes it the last request, so a wait
-			// that sees it as the last request finds it there.
-			admitted: (tx) => addRequest(tx, handle, requestId, { notify }),
-		});
-	});
+	// The request goes into the record in the commit that makes it the last request, so a wait that sees it as the last
+	// request finds it there.
+	return handler.push.whileActive(found.handle, () =>
+		sendTo(sent, found, handler, (tx) => addRequest(tx, found.handle, requestId, { notify })),
+	);
+}
+
+/**
+ * The line that names the sender `caller` before its message: a child, another conversation of the host, or else a Pi
+ * session, also one that the host does not know. `cli`, a terminal that is not an agent, is the user and has no line.
+ */
+async function senderLine({ harness, place }: Handler, caller: string): Promise<string> {
+	if (caller === CLI_CALLER) return "";
+	const line = (handle: string, name: string | undefined) => `[from ${displayName({ handle, name })}]\n`;
+	const records = await harness.snapshot(ChildRecords, context);
+	const child = conversationEntry(Object.entries(records?.children ?? {}), caller);
+
+	if (child !== undefined) return line(child[0], child[1].name);
+	const lineage = await library.lineage(place.store, caller, context);
+
+	if (lineage !== undefined) return line(conversationHandle(caller), lineage.key);
+	const session = (await savedSessions(harness)).find((saved) => saved.caller === caller);
+
+	return line(sessionHandle(caller), session?.name ?? "Pi session");
 }
 
 /**
@@ -192,197 +167,138 @@ async function sendToChild(
  * once while its run works, as a steer, else as a new turn. A repeated request queues nothing.
  */
 async function sendToSession(
-	request: Extract<Request, { type: "send" }>,
+	request: RequestOf<"send">,
 	caller: string,
-	handler: Handler,
+	{ harness }: Handler,
 ): Promise<Replies["send"]> {
-	const delivery = { key: sendDeliveryKey(request.requestId), to: caller, text: request.message };
+	const { handle, message } = request;
 
-	const name = await handler.harness.commit(async (tx) => {
+	const name = await harness.commit(async (tx) => {
 		const saved = await savedSession(tx, caller);
 
-		if (saved === undefined) throw new Error(`Unknown subagent: ${request.handle}`);
-		await queueSend(tx, delivery);
+		if (saved === undefined) throw new Error(`Unknown subagent: ${handle}`);
+		await queueDelivery(tx, { key: `send:${request.requestId}`, to: caller, text: message, steers: true });
 
-		return saved.said?.name;
+		return saved.name;
 	}, context);
 
-	const session = name === undefined ? { handle: request.handle } : { handle: request.handle, name };
-
-	return { verb: "Queued for", session };
+	return { verb: "Queued for", session: name === undefined ? { handle } : { handle, name } };
 }
 
-/** Sends the message of `request` to `ref` as input. */
-async function input(
-	request: Extract<Request, { type: "send" | "input" }>,
-	ref: Target,
-	handler: Handler,
+/**
+ * Sends the message of `request` to `found`. The verb comes from the conversation's own turn, so a child that only its
+ * children hold is prompted.
+ */
+async function sendTo(
+	request: RequestOf<"send" | "input">,
+	found: Found,
+	{ harness }: Handler,
+	admitted?: (tx: Tx) => Promise<void>,
 ): Promise<Replies["input"]> {
-	const found = await target(handler, ref);
+	const busy = await turnRunning(harness, found.conversation.id);
+	// A conversation that is not a child takes input only while it works, so its input is always a steer.
+	const followUp = request.followUp && found.record !== undefined;
+	const whenBusy = followUp ? "followUp" : "steer";
 
-	// A conversation takes input only while it works, so its input is always a steer.
-	return sendTo(ref.kind === "conversation" ? { ...request, followUp: false } : request, found, handler.harness);
+	await found.send({ type: "input", content: request.message, whenBusy, requestId: request.requestId }, admitted);
+
+	return { verb: !busy ? "Prompted" : followUp ? "Queued follow-up for" : "Steered", child: await found.info() };
 }
 
-async function answers(request: Extract<Request, { type: "answers" }>, handler: Handler): Promise<Replies["answers"]> {
-	if (handler.connection === undefined) throw new Error("answers needs a connection");
-	await handler.sessions.listen(request.caller, handler.connection.socket, request.session);
+async function answers(request: RequestOf<"answers">, handler: Handler): Promise<Replies["answers"]> {
+	const connection = connectionOf(handler);
+	await handler.sessions.listen(request.caller, connection.socket);
 
-	return handler.push.listen(request.caller, handler.connection, handler.signal);
+	return handler.push.listen(request.caller, connection);
 }
 
-function watch(ref: Target, handler: Handler): Promise<Replies["watch"]> {
-	if (handler.connection === undefined) throw new Error("A watch needs a connection");
+async function list(request: RequestOf<"list">, handler: Handler): Promise<Replies["list"]> {
+	const own = recordsByAge(await handler.harness.snapshot(ChildRecords, context)).filter(
+		([, record]) => record.caller === request.caller,
+	);
 
-	return serveWatch(handler, ref, handler.connection);
+	return Promise.all(own.map(([handle]) => childInfo(handler, handle)));
 }
 
-/** Adds, sets or lists the todos of the list that `request` targets. */
-async function todo(request: Extract<Request, { type: "todo" }>, handler: Handler): Promise<Replies["todo"]> {
-	const owner = await todoOwner(request, handler);
+async function rename(request: RequestOf<"rename">, handler: Handler): Promise<Replies["rename"]> {
+	const { handle, record } = await find(handler, request.handle);
 
-	switch (request.action) {
-		case "add":
-			return handler.harness.commit((tx) => addTodo(tx, owner, request.text), context);
-		case "set":
-			return handler.harness.commit((tx) => setTodo(tx, owner, request), context);
-		case "list":
-			return readTodos(handler.harness, owner, context);
-	}
+	if (record?.caller !== request.caller) throw notOwn(handle);
+	await renameRecord(handler.harness, handle, request.name);
+
+	return childInfo(handler, handle);
 }
 
-/**
- * The owner of the list that `request` targets: a child by handle, a library conversation, or the caller. A caller that
- * is a conversation of the host has the list of its conversation. A child by handle needs no check of its caller.
- */
-async function todoOwner(request: Extract<Request, { type: "todo" }>, handler: Handler): Promise<TodoOwner> {
-	if (request.handle !== undefined || request.conversation !== undefined) {
-		return { kind: "conversation", id: await targetConversation(handler, parseTarget(request)) };
-	}
+async function stop(request: RequestOf<"stop">, handler: Handler): Promise<Replies["stop"]> {
+	const { handle, record, conversation } = await find(handler, request.handle);
 
-	const own = await callerConversation(handler, request.caller);
+	if (request.caller !== CLI_CALLER && record?.caller !== request.caller) throw notOwn(handle);
 
-	return own === undefined ? { kind: "caller", caller: request.caller } : { kind: "conversation", id: own };
+	if (record === undefined) await conversation.abort(context);
+	else await endChildren(handler, [record], { keepAnswers: false });
+
+	return record?.name === undefined ? { handle } : { handle, name: record.name };
 }
 
-async function list(request: Extract<Request, { type: "list" }>, handler: Handler): Promise<Replies["list"]> {
-	const state = await handler.harness.snapshot(ChildRecords, context);
-
-	const own = recordsByAge(state).filter(([, record]) => record.caller === request.caller);
-
-	return Promise.all(own.map(([handle, record]) => childInfo(handler, handle, record)));
-}
-
-async function rename(request: Extract<Request, { type: "rename" }>, handler: Handler): Promise<Replies["rename"]> {
-	await ownRecord(handler.harness, request.handle, request.caller);
-	await renameRecord(handler.harness, request.handle, request.name);
-
-	return childInfo(handler, request.handle);
+function notOwn(handle: string): Error {
+	return new Error(`Subagent ${handle} belongs to another session`);
 }
 
 /**
- * Stops the child of `request` with the children it spawned. For `cli`, a target with no record, such as a child of a
- * task, has its turn aborted and stays.
+ * Aborts the turn of an agent for the user. A child first gets the requests of that turn marked, so that their answer
+ * is the abort of the user, not a failure.
  */
-async function stop(request: Extract<Request, { type: "stop" }>, handler: Handler): Promise<Replies["stop"]> {
-	const ref = parseTarget(request);
-	const entry = await stoppedEntry(handler, ref, request.caller);
+async function abort(request: RequestOf<"abort">, handler: Handler): Promise<ChildInfo> {
+	const { handle, record, conversation, info } = await find(handler, request.handle);
 
-	if (entry === undefined) {
-		const { conversation } = await target(handler, ref);
-		await conversation.abort(context);
+	if (record !== undefined) await markUserAbort(handler.harness, handle);
+	await conversation.abort(context);
 
-		return { handle: String(conversation.id) };
-	}
-
-	const [handle, record] = entry;
-	await endChildren(handler, [record], { keepAnswers: false });
-
-	return record.name === undefined ? { handle } : { handle, name: record.name };
+	return info();
 }
 
-async function spawnChild(request: Extract<Request, { type: "spawn" }>, handler: Handler): Promise<ChildInfo> {
+async function spawnChild(request: RequestOf<"spawn">, handler: Handler): Promise<ChildInfo> {
 	const { harness, place } = handler;
+	const { caller, thinking, tools } = request;
 	let handle = await spawnedHandle(harness, request.requestId);
 
 	if (handle === undefined) {
 		// A caller that is a conversation of this host is the parent; any other caller is a root.
-		const parent = (await callerConversation(handler, request.caller)) === undefined ? undefined : request.caller;
-
+		const hosted = (await library.lineage(place.store, caller, context)) !== undefined;
 		const settings = await spawnSettings(handler.settings);
 
-		let spec: Spec = {
-			...(parent === undefined ? { root: request.caller } : { parent }),
+		const spec: Spec = {
+			...(hosted ? { parent: caller } : { root: caller }),
 			...spawnModel(request, settings.model),
+			...(thinking === undefined ? {} : { thinking }),
+			...(tools === undefined ? {} : { tools }),
 			fallbackThinking: settings.thinking ?? request.callerThinking,
 			cwd: request.cwd,
 			limit: settings.limit,
 		};
 
-		if (request.thinking !== undefined) spec = { ...spec, thinking: request.thinking };
-
-		if (request.tools !== undefined) spec = { ...spec, tools: request.tools };
-
 		// The record is written in the commit that creates the child, so a retry after a crash finds both or none.
-		await library.open(place, handler.owner, `sub:${request.requestId}`, spec, context, async (tx, id) => {
-			await addRecord(tx, request.requestId, {
-				caller: request.caller,
-				conversationId: id,
-				name: request.name,
-			});
-		});
+		await library.open(place, handler.owner, `sub:${request.requestId}`, spec, context, (tx, conversationId) =>
+			addRecord(tx, request.requestId, { caller, conversationId, name: request.name }),
+		);
 
 		handle = await spawnedHandle(harness, request.requestId);
 
 		if (handle === undefined) throw new Error(`Missing subagent of ${request.requestId}`);
 	}
 
-	const record = await childRecord(harness, handle);
+	const child = handle;
+	// The request ID makes a repeated spawn find the first submission, also after a crash before it.
 	const requestId = `spawn:${request.requestId}`;
-	const found = await childTarget(handler, handle, record);
-	// The request ID makes a repeated spawn find the first submission, also after a crash before it. As for a `send`,
-	// the request goes into the record's `requests` in the commit that makes it the last request.
-	await found.send(
-		{ type: "input", content: request.prompt, requestId },
-		{
-			admitted: (tx) => addRequest(tx, handle, requestId, { notify: request.notify }),
-		},
+	const found = await find(handler, child);
+	await found.send({ type: "input", content: request.prompt, requestId }, (tx) =>
+		addRequest(tx, child, requestId, { notify: request.notify }),
 	);
 
-	return childInfo(handler, handle, record);
+	return found.info();
 }
 
-/**
- * Sends the input of `request` to `found`. The verb comes from the conversation's own turn, so a child that only its
- * children hold is prompted.
- */
-async function sendTo(
-	request: Extract<Request, { type: "send" | "input" }>,
-	found: Pick<Found, "conversation" | "info"> & {
-		readonly send: (input: Input, options?: SendOptions) => Promise<void>;
-	},
-	harness: Harness,
-	options?: SendOptions,
-): Promise<Replies["input"]> {
-	const busy = await turnRunning(harness, found.conversation.id);
-
-	const input: Input = {
-		type: "input",
-		content: request.message,
-		whenBusy: request.followUp ? "followUp" : "steer",
-		requestId: request.requestId,
-	};
-
-	await found.send(input, options);
-
-	return { verb: sendVerb(busy, request.followUp), child: await found.info() };
-}
-
-function sendVerb(busy: boolean, followUp: boolean): string {
-	return !busy ? "Prompted" : followUp ? "Queued follow-up for" : "Steered";
-}
-
-async function waitChild(request: Extract<Request, { type: "wait" }>, handler: Handler): Promise<{ answer: string }> {
+async function waitChild(request: RequestOf<"wait">, handler: Handler): Promise<{ answer: string }> {
 	const record = await childRecord(handler.harness, request.handle);
 	const child = await childOf(handler, record);
 	const timeout = AbortSignal.timeout(request.timeout * 1000);
@@ -425,7 +341,7 @@ type SpawnSettings = {
  * The provider and the model of a spawn: those of the request when it gives either one, else `setting`. A missing part
  * comes from the caller.
  */
-function spawnModel(request: Extract<Request, { type: "spawn" }>, setting: SpawnSettings["model"]): ModelChoice {
+function spawnModel(request: RequestOf<"spawn">, setting: SpawnSettings["model"]): ModelChoice {
 	const chosen: { readonly provider?: string | undefined; readonly model?: string | undefined } =
 		request.provider !== undefined || request.model !== undefined ? request : (setting ?? {});
 
@@ -454,18 +370,4 @@ async function spawnSettings(settings: SettingsManager): Promise<SpawnSettings> 
 		model: subagentModel(settings),
 		thinking: Value.Check(ThinkingSetting, global) ? global.subagentThinkingLevel : undefined,
 	};
-}
-
-/**
- * Aborts the turn of `ref` for an `abort` request of the user. A child with a record first gets the requests of that
- * turn marked, so that their answer is the abort of the user, not a failure.
- */
-async function abortChild(ref: Target, handler: Handler): Promise<ChildInfo> {
-	const entry = await stoppedEntry(handler, ref, CLI_CALLER);
-
-	if (entry !== undefined) await markUserAbort(handler.harness, entry[0]);
-	const found = await target(handler, ref);
-	await found.conversation.abort(context);
-
-	return found.info();
 }

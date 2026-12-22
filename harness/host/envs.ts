@@ -1,19 +1,16 @@
 import type { Context } from "@earendil-works/chord/context";
-import { AgentDoc, type ConversationId, type EnvTarget } from "@earendil-works/pi-durable";
+import { AgentDoc, type EnvTarget } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { HARNESS_HOST, PI_MODEL, PI_PROVIDER, PI_REASONING_LEVEL, PI_SESSION_ID } from "../protocol/env.ts";
 
 /**
- * The envs of the conversations of the host `host`. A conversation keeps its env while its cwd and shell values stay
- * the same; a configure gives it a new env. An env is cleaned up only at close, because a cleanup kills the commands
- * that run in it. A replaced env with no command that runs is dropped instead.
+ * The envs of the conversations of the host `host`: a conversation gets a new one when its directory, model or thinking
+ * level changes. They are cleaned up only at close, because a cleanup kills the commands that run in an env.
  */
 export class ConversationEnvs {
 	readonly #host: string;
-	/** The current env of each conversation, with the values that made it. */
-	readonly #current = new Map<ConversationId, { readonly key: string; readonly env: CountingEnv }>();
-	/** The envs that this made and that are current or run a command. */
-	#made: CountingEnv[] = [];
+	/** Each env, by the values that made it. */
+	readonly #envs = new Map<string, NodeExecutionEnv>();
 
 	constructor(host: string) {
 		this.#host = host;
@@ -27,42 +24,19 @@ export class ConversationEnvs {
 		const shellEnv: NodeJS.ProcessEnv = {
 			[PI_SESSION_ID]: String(conversationId),
 			[HARNESS_HOST]: this.#host,
+			[PI_PROVIDER]: agent?.model?.provider,
+			[PI_MODEL]: agent?.model?.modelId,
+			[PI_REASONING_LEVEL]: agent?.thinkingLevel,
 		};
 
-		if (agent?.model !== undefined) {
-			shellEnv[PI_PROVIDER] = agent.model.provider;
-			shellEnv[PI_MODEL] = agent.model.modelId;
-		}
-
-		if (agent?.thinkingLevel !== undefined) shellEnv[PI_REASONING_LEVEL] = agent.thinkingLevel;
 		const key = JSON.stringify({ cwd, shellEnv });
-		const known = this.#current.get(conversationId);
-
-		if (known?.key === key) return known.env;
-		const env = new CountingEnv({ cwd, shellEnv });
-		this.#current.set(conversationId, { key, env });
-		const current = new Set([...this.#current.values()].map((entry) => entry.env));
-		this.#made = [...this.#made.filter((made) => current.has(made) || made.running > 0), env];
+		const env = this.#envs.get(key) ?? new NodeExecutionEnv({ cwd, shellEnv });
+		this.#envs.set(key, env);
 
 		return env;
 	}
 
-	async cleanup(cleanupContext: Context): Promise<void> {
-		for (const env of this.#made) await env.cleanup(cleanupContext);
-	}
-}
-
-/** A `NodeExecutionEnv` that counts the commands that run in it. */
-class CountingEnv extends NodeExecutionEnv {
-	running = 0;
-
-	override async exec(...args: Parameters<NodeExecutionEnv["exec"]>): ReturnType<NodeExecutionEnv["exec"]> {
-		this.running += 1;
-
-		try {
-			return await super.exec(...args);
-		} finally {
-			this.running -= 1;
-		}
+	async cleanup(context: Context): Promise<void> {
+		for (const env of this.#envs.values()) await env.cleanup(context);
 	}
 }
