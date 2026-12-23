@@ -96,7 +96,7 @@ export const messages = thermoloopPlugin.messages({
 		noCardsText: "Press New card and say what to do. Then press Start on the card.",
 		newRun: "New run",
 		runText: "What to do",
-		runTextHint: "What must be true when it is done.",
+		how: "How",
 		backToRun: "Back to the run",
 		backToAgent: "Back to the agent",
 		openRun: "Open on its own page",

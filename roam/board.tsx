@@ -33,16 +33,7 @@ import {
 	useSheet,
 } from "@earendil-works/pi-roam/v1/web";
 import { type DragEvent, useCallback, useState } from "react";
-import {
-	type BoardKind,
-	type Card,
-	CARD_CHARS,
-	COLUMNS,
-	type Column,
-	FIRST_WORKFLOW,
-	goesOn,
-	type RunRow,
-} from "./contract.ts";
+import { type BoardKind, type Card, CARD_CHARS, COLUMNS, type Column, goesOn, type RunRow } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { Empty, PageHead } from "./page-parts.tsx";
 import {
@@ -87,10 +78,17 @@ function actsOf(card: Card, runs: readonly RunRow[] | undefined) {
 	const run = runs?.find(({ key }) => key === card.run);
 	const busy = card.starting === true || (run === undefined ? card.run !== undefined : goesOn(nowOf(run)));
 
-	if (busy || card.column === "done") return { busy, land: false, start: false };
+	if (busy || card.column === "done") return { busy, land: false, start: false, end: false };
 	const land = card.column === "review" && run?.branch !== undefined && canLand(run);
+	const isGood = run?.state === "completed" && run.short === undefined;
 
-	return { busy, land, start: !land || run.short !== undefined };
+	return {
+		busy,
+		land,
+		start: !land || run.short !== undefined,
+		/** The run left nothing to land, so the person alone says that the card is done. */
+		end: card.column === "review" && isGood && !land,
+	};
 }
 
 /** The board, or a run that was opened on it. */
@@ -319,6 +317,16 @@ function CardView({
 							<StartButton action={action} project={card.project} start={start} write={write}>
 								{t(run === undefined ? "start" : "startAgain")}
 							</StartButton>
+						) : null}
+						{acts.end ? (
+							<Button
+								density="compact"
+								hierarchy="primary"
+								pending={action.pending}
+								onClick={() => void action.run((ctx) => write.move({ id, column: "done" }, ctx))}
+							>
+								{t("done")}
+							</Button>
 						) : null}
 						{acts.land ? (
 							<Button

@@ -102,14 +102,11 @@ export const RunRow = obj({
 });
 export type RunRow = Static<typeof RunRow>;
 
-/** The workflow that a person starts when he chooses no other one. */
-export const FIRST_WORKFLOW = "ship";
-
 /** A workflow that a person can start with a text. */
 export const Offer = obj({ name: str(), description: str() });
 export type Offer = Static<typeof Offer>;
 
-/** The workflows that take a text in `project`, in the order of the choice. */
+/** The workflows that take a text and can run in the folder of `project`. The first one is what a bare Start starts. */
 const workflows = method(obj({ project: WorkspaceId }), arr(Offer));
 
 /** The most characters of a card. */

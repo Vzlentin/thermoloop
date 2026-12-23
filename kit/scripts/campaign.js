@@ -2,7 +2,7 @@
 // must decide comes before any code, in one question. Then the tests of the goal, the parts, and the end of every
 // change on the whole branch. A part gets a review of its own only when later parts build on it.
 export const meta = {
-	description: "Build a goal in parts on one new branch: check it, ask once when needed, tests first, the parts, then review and judge the whole.",
+	description: "Build a larger goal in parts on one new branch: questions first, then tests, the parts, a review and a judge.",
 	args: {
 		goal: { type: "text", positional: true, required: true, label: "goal" },
 		rounds: { type: "number", default: 3 },

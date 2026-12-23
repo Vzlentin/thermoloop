@@ -258,7 +258,30 @@ it("offers the workflows of the kit and of the project that take a text, ship fi
 		});
 		const names = (await onBoard(host, (board, ctx) => board.workflows({ project }, ctx))).map(({ name }) => name);
 
-		assert.deepEqual(names, ["ship", "campaign", "polish"]);
+		assert.deepEqual(names, ["ship", "task", "campaign", "polish"]);
+	}));
+
+it("runs one agent in a folder without Git, and offers nothing there that needs a repository", () =>
+	onRoam(async (host) => {
+		const project = await makeProject(host);
+
+		await writeFile(
+			join(host.configDir, "config.json"),
+			JSON.stringify({ roles: { "*": { model: host.defaultModel } } }),
+		);
+		const offers = await onBoard(host, (board, ctx) => board.workflows({ project }, ctx));
+
+		assert.deepEqual(
+			offers.map(({ name }) => name),
+			["task"],
+		);
+		host.turns(() => ({ text: "It reads 3 km now.\n\nNothing is open." }));
+		await start(host, await addCard(host, { project }), "task");
+		const { run = "" } = await untilIn(host, "review");
+		const view = (await host.show(run)).run;
+
+		assert.equal(view.state, "completed");
+		assert.deepEqual(view.result, { status: "done", report: ["It reads 3 km now.", "", "Nothing is open."] });
 	}));
 
 it("starts the workflow that the person chose, with the text of the card", () =>

@@ -29,6 +29,7 @@ costs model calls.
 | The user wants                                                                   | Workflow     |
 | -------------------------------------------------------------------------------- | ------------ |
 | one change, from an idea, an issue or a file, on a new branch                    | `ship`       |
+| one agent to do something in the folder itself, also without Git                 | `task`       |
 | a larger goal, in parts, on one new branch                                       | `campaign`   |
 | a review of a change that exists, then fixes of what the review finds, in rounds | `thermoloop` |
 | a score of a change that exists, with no edit                                    | `judge`      |

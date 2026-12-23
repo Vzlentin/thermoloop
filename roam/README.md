@@ -11,8 +11,8 @@ A plugin source that is a folder needs `npm install` in that folder first.
   what works and what ended, of all runs that a person started, or an agent. A run that a run started shows in that run.
   Only an owner of the Pi sees the runs.
 - **New run.** The button in Runs starts a run without a card. It asks what to do, the project, the last used one first,
-  and the workflow, as on a card. Then the page of the run opens. When the start is refused, the form says why and keeps
-  the text.
+  and how: the workflows that can run in the folder of that project, each with its description. The first one is chosen.
+  Then the page of the run opens. When nothing can start, the form says why and keeps the text.
 - **A page for each run.** It has the state, the project, the time and Stop, the question with its answer field, the
   result, what changed, what was asked, and the steps. An error of a model is in words, such as "The model refused the
   key", with the error in full in a fold.
@@ -41,13 +41,13 @@ A plugin source that is a folder needs `npm install` in that folder first.
   does so without the card. Only an owner of the Pi sees the board.
 - **A new project.** Each list of projects to choose from ends with New project…. It opens the dialog of Pi Roam, and
   the new project is then the chosen one.
-- **Start on a card.** On a card without a project it first asks for one, and then starts. It runs `ship` with the text
-  of the card, or another workflow of the project or of the kit that has a description and takes a text by its place.
-  The run works in the folder of the project, on its machine. The card is in Doing while the run goes on, and in To
+- **Start on a card.** On a card without a project it first asks for one, and then starts. It runs a workflow of
+  the project or of the kit that has a description and takes a text by its place, with the text of the card: `ship`, or
+  `task` in a folder that is in no Git repository, or another one that the person chooses. The run works in the folder of the project, on its machine. The card is in Doing while the run goes on, and in To
   review when it ends, with the reason when it did not do its work, and Start again. A start that is refused puts the
   card back and says why. A press on the run opens it on the board, so its way back goes to the board.
 - **Land on a card.** The same as Land on the page of its run. A card whose branch is on main goes to Done. A card that a
-  person moves stays there until its run changes state.
+  person moves stays there until its run changes state. A card whose run passed and left nothing to land has Done.
 - **Delete.** On a run that ended. It removes the session of the run and those of its lands, and its worktree when
   nothing in it is uncommitted. It keeps the branch. It is refused when the machine of the worktree does not answer, and
   when the work is only in a clone that the run made for itself.

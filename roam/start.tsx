@@ -1,6 +1,16 @@
 // How a person starts a workflow, from a card or without one: the project, the workflow, and the button. A new project
 // comes from the dialog of Pi Roam.
-import { Button, Dropdown, Field, IconButton, Text, TextArea } from "@earendil-works/elanor-react";
+import {
+	Button,
+	Dropdown,
+	Field,
+	Fieldset,
+	IconButton,
+	Radio,
+	SelectionControlAndLabel,
+	Text,
+	TextArea,
+} from "@earendil-works/elanor-react";
 import { type Context, uuidv7, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import {
@@ -15,7 +25,7 @@ import {
 	usePopup,
 } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useState } from "react";
-import { CARD_CHARS, FIRST_WORKFLOW, type Offer, type RunsKind } from "./contract.ts";
+import { CARD_CHARS, type Offer, type RunsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { type Projects, useProjects, usePi, useRuns } from "./pages.ts";
 import { useRead } from "./run-view.tsx";
@@ -32,6 +42,7 @@ type Start = {
 	readonly action: Action;
 	readonly primary?: boolean;
 	readonly disabled?: boolean;
+	readonly write: Workflows;
 	start(workflow: string, project: WorkspaceId, ctx: Context): Promise<unknown>;
 };
 
@@ -42,12 +53,10 @@ export function Failure({ action: { error } }: { readonly action: Action }) {
 /** Starts the first workflow, or one that the person chooses. Without a project it asks for one, and then starts. */
 export function StartButton({
 	project,
-	write,
 	children,
 	...how
 }: Start & {
 	readonly project: WorkspaceId | undefined;
-	readonly write: Workflows;
 	/** What the button says. */
 	readonly children: ReactNode;
 }) {
@@ -55,12 +64,12 @@ export function StartButton({
 	const popup = usePopup();
 
 	if (project === undefined) return <StartIn {...how}>{children}</StartIn>;
-	const { action, disabled = false, start } = how;
+	const { action, disabled = false, start, write } = how;
 	const go = (workflow: string) => void action.run((ctx) => start(workflow, project, ctx));
 
 	return (
 		<span className={styles.start}>
-			<Button {...looksOf(how)} onClick={() => go(FIRST_WORKFLOW)}>
+			<Button {...looksOf(how)} onClick={() => startFirst(how, project)}>
 				{children}
 			</Button>
 			<Menu.Root popup={popup}>
@@ -79,6 +88,15 @@ export function StartButton({
 	);
 }
 
+/** Starts the first workflow that `project` has. */
+function startFirst({ action, start, write }: Start, project: WorkspaceId): void {
+	void action.run(async (ctx) => {
+		const [first] = await write.workflows({ project }, ctx);
+
+		if (first !== undefined) await start(first.name, project, ctx);
+	});
+}
+
 function looksOf({ action, primary = false, disabled = false }: Start) {
 	return {
 		density: primary ? "default" : "compact",
@@ -93,8 +111,7 @@ function StartIn({ children, ...how }: Start & { readonly children: ReactNode })
 	const { t } = useMessages(messages);
 	const popup = usePopup();
 	const projects = useProjects();
-	const { action, start } = how;
-	const go = (project: WorkspaceId) => void action.run((ctx) => start(FIRST_WORKFLOW, project, ctx));
+	const go = (project: WorkspaceId) => startFirst(how, project);
 	const { make, dialog } = useNewProject(go);
 
 	return (
@@ -165,12 +182,20 @@ function Offers({
 
 	return answer.value.map(({ name, description }) => (
 		<Menu.Item key={name} onClick={() => go(name)}>
-			<span className={styles.offer}>
-				{t("workflow", name)}
-				<span className={styles.offerText}>{description}</span>
-			</span>
+			<OfferText name={name} description={description} />
 		</Menu.Item>
 	));
+}
+
+function OfferText({ name, description }: Offer) {
+	const { t } = useMessages(messages);
+
+	return (
+		<span className={styles.offer}>
+			{t("workflow", name)}
+			<span className={styles.offerText}>{description}</span>
+		</span>
+	);
 }
 
 /** The item of a list of projects that makes a new one. */
@@ -270,34 +295,57 @@ export function RunForm({
 	const [id] = useState(uuidv7);
 	const [draft, setDraft] = useState("");
 	const [picked, setPicked] = useState<WorkspaceId | null>(null);
+	const [chosen, setChosen] = useState<string>();
 	const text = draft.trim();
 	const last = runs?.find(({ place }) => projects.some(({ project }) => project === place))?.place;
 	const recent = projects.toSorted((a, b) => Number(b.project === last) - Number(a.project === last));
 	const project = picked ?? recent[0]?.project;
+	const read = useRead(write, async (ctx) => project && write.workflows({ project }, ctx), project ?? "");
+	const offers = read?.kind === "failed" ? undefined : read?.value;
+	const workflow = (offers?.find(({ name }) => name === chosen) ?? offers?.[0])?.name;
+
+	const start = async (ctx: Context) => {
+		if (project !== undefined && workflow !== undefined) open(await write.start({ id, text, project, workflow }, ctx));
+	};
 
 	return (
 		<div className={styles.form}>
 			<Field.Root>
 				<Field.Label>{t("runText")}</Field.Label>
-				<TextArea autoFocus maxLength={CARD_CHARS.text} rows={8} value={draft} onValueChange={setDraft} />
-				<Field.Description>{t("runTextHint")}</Field.Description>
+				<TextArea autoFocus maxLength={CARD_CHARS.text} rows={4} value={draft} onValueChange={setDraft} />
 			</Field.Root>
 			<ProjectChoice projects={recent} value={project ?? null} onChange={setPicked} />
+			{offers === undefined ? null : (
+				<Fieldset.Root render={<Radio.Group value={workflow} onValueChange={(next) => setChosen(String(next))} />}>
+					<Fieldset.Legend>{t("how")}</Fieldset.Legend>
+					{offers.map(({ name, description }) => (
+						<SelectionControlAndLabel
+							key={name}
+							control={
+								<Radio.Root value={name}>
+									<Radio.Indicator />
+								</Radio.Root>
+							}
+						>
+							<OfferText name={name} description={description} />
+						</SelectionControlAndLabel>
+					))}
+				</Fieldset.Root>
+			)}
+			{project !== undefined && read === undefined ? <Text>{t("startLoading")}</Text> : null}
+			{read?.kind === "failed" ? <ErrorLine text={read.error} /> : null}
 			<Failure action={action} />
 			<div className={styles.formEnd}>
 				<Button hierarchy="tertiary" onClick={close}>
 					{t("cancel")}
 				</Button>
-				<StartButton
-					primary
-					action={action}
-					disabled={text === ""}
-					project={project}
-					start={async (workflow, project, ctx) => open(await write.start({ id, text, project, workflow }, ctx))}
-					write={write}
+				<Button
+					disabled={text === "" || workflow === undefined}
+					pending={action.pending}
+					onClick={() => void action.run(start)}
 				>
 					{t("start")}
-				</StartButton>
+				</Button>
 			</div>
 		</div>
 	);

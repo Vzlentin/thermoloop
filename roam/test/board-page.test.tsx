@@ -206,7 +206,7 @@ const cardText = () => within(main()).getByRole("article", { name: "Read units" 
 /** The words of the buttons of the card that start or land. */
 const acts = () =>
 	onCard()
-		.queryAllByRole("button", { name: /^(Start|Land)/ })
+		.queryAllByRole("button", { name: /^(Start|Land|Done)/ })
 		.map(({ textContent }) => textContent);
 
 /** What the page asked of the board. */
@@ -410,6 +410,7 @@ for (const [name, more, run, row, says, offers] of [
 		["Start again", "Land"],
 	],
 	["a run that is ready", { run: "one" }, ENDED, { branch: "ship/one" }, ["Passed"], ["Land"]],
+	["a run that left nothing to land", { run: "one" }, ENDED, {}, ["Passed"], ["Start again", "Done"]],
 	[
 		"a land that stopped",
 		{ run: "one" },

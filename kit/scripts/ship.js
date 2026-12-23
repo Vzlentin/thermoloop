@@ -1,6 +1,6 @@
 // A change of one part, on a branch and in a worktree of its own: implement, then the end of every change.
 export const meta = {
-	description: "Build one piece of work on a new branch: implement, review in rounds, judge, and one fix when the judge rejects it.",
+	description: "Build one piece of work on a new branch, then review and judge it.",
 	args: {
 		item: { type: "text", positional: true, required: true, label: "work item" },
 		rounds: { type: "number", default: 3 },

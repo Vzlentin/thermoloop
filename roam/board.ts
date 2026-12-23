@@ -18,10 +18,11 @@ import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environments";
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { loadBundle } from "../workflows/bundle.ts";
+import { topLevel } from "../workflows/git.ts";
 import { readMeta } from "../workflows/meta.ts";
 import { messageOf } from "../workflows/text.ts";
 import { keyOf, type Starting } from "./cards.ts";
-import { FIRST_WORKFLOW, NewRun, Offer } from "./contract.ts";
+import { NewRun, Offer } from "./contract.ts";
 import { inTurn, modelFor, reachOf, RunHomes, type Turns } from "./homes.ts";
 import { refusals } from "./messages.ts";
 import { thermoloopPlugin } from "./plugin.ts";
@@ -73,7 +74,7 @@ export function serveBoardWork(host: ServerHost): void {
 			// The kit is beside this plugin.
 			const { scripts, config } = await loadBundle(join(dirname(pluginFile("plugin.json")), "..", "kit"), at, folder);
 
-			return { machine, folder, config, offers: await offersOf(scripts) };
+			return { machine, folder, config, offers: await offersOf(scripts, (await topLevel(at, folder)) !== undefined) };
 		};
 
 		/** Starts `workflow` with `text` in the folder of `project`. */
@@ -162,19 +163,30 @@ export function serveBoardWork(host: ServerHost): void {
 	});
 }
 
-/** The scripts with a description that take one text by its place, `ship` first. */
-async function offersOf(scripts: Readonly<Record<string, string>>) {
+/** The workflow that comes first, in a repository and in another folder. */
+const FIRST = ["ship", "task"];
+
+/**
+ * The scripts with a description that take one text by its place. A folder that is in no Git repository has only those
+ * that need no worktree.
+ */
+async function offersOf(scripts: Readonly<Record<string, string>>, isRepository: boolean) {
 	const offers = await Promise.all(
 		Object.entries(scripts).map(async ([name, source]) => {
 			// One script that is wrong does not hide the others.
 			const meta = await readMeta(source, name).catch(() => undefined);
 			const [argument] = Object.entries(meta?.args ?? {}).find(([, { positional }]) => positional) ?? [];
 
-			return meta?.description === undefined || argument === undefined || meta.args?.[argument]?.type !== "text"
+			return meta?.description === undefined ||
+				argument === undefined ||
+				meta.args?.[argument]?.type !== "text" ||
+				(meta.placement === "worktree" && !isRepository)
 				? []
 				: [{ name, description: meta.description, argument }];
 		}),
 	);
 
-	return offers.flat().sort((a, b) => Number(b.name === FIRST_WORKFLOW) - Number(a.name === FIRST_WORKFLOW));
+	const rank = ({ name }: { readonly name: string }) => (FIRST.includes(name) ? FIRST.indexOf(name) : FIRST.length);
+
+	return offers.flat().sort((a, b) => rank(a) - rank(b));
 }

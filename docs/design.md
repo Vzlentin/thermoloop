@@ -203,6 +203,7 @@ flowchart LR
 
 - **campaign** is this whole line. One part by default. An extra part needs a reason: it does not fit one agent session, or later parts build on it. Only a part that others build on gets its own review.
 - **ship** is a campaign of one part.
+- **task** is outside this line: one agent works in the folder itself and answers in words, with no branch and no review. It is the only one that needs no Git repository.
 - **thermoloop** and **judge** also run alone, on a branch or a pull request.
 - **land** is separate, runs when Val says so, and does not ask for a judge.
 
