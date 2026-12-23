@@ -5,7 +5,11 @@
 	"license": "MIT",
 	"type": "module",
 	"scripts": {
-		"check": "vp check --deny-warnings && tsc -p tsconfig.json",
+		"check": "vp check --deny-warnings && tsc -p tsconfig.json && knip",
+		"fmt": "vp fmt",
+		"lint": "vp lint --deny-warnings",
+		"typecheck": "tsc -p tsconfig.json && tsc -p roam/tsconfig.json",
+		"knip": "knip",
 		"check:roam": "tsc -p roam/tsconfig.json && pi-roam plugin check .",
 		"test": "vp test",
 		"test:roam": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"roam/test/*.test.ts\" && node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/page --test --test-timeout=120000 --test-force-exit \"roam/test/*.test.tsx\""
@@ -34,6 +38,7 @@
 		"@types/proper-lockfile": "4.1.4",
 		"@types/react": "19.2.14",
 		"jsdom": "31.0.1",
+		"knip": "6.56.0",
 		"react": "19.3.0",
 		"react-dom": "19.3.0",
 		"typescript": "7.0.2",

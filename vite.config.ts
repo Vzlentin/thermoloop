@@ -17,7 +17,19 @@ const FOLDERS = Object.keys(ARROWS);
 /** The only file of `workflows` that reads the disk of its own process: the kit comes with the host. */
 const KIT_READER = "workflows/kit.ts";
 
-function arrows([folder, allowed]: [string, readonly string[]], files = `${folder}/**/*.ts`): OxlintOverride {
+/** The files over 500 lines. A new one splits by concern instead. */
+const LONG = ["harness/children/library.ts", "harness/host/push.ts", "workflows/engine.ts"];
+
+/** The folders of `roam`, one for each process that loads it. What two of them need is beside them. */
+const FACETS = ["page", "server", "session"];
+
+type Pattern = { readonly group: string[]; readonly message: string };
+
+function arrows(
+	[folder, allowed]: [string, readonly string[]],
+	files = `${folder}/**/*.{ts,tsx}`,
+	also: readonly Pattern[] = [],
+): OxlintOverride {
 	const refused = FOLDERS.filter((other) => other !== folder && !allowed.includes(other));
 	const shared = folder === "workflows" || folder === "kit";
 	const hosts = folder === "roam" ? [] : ["@earendil-works/pi-roam", "@earendil-works/pi-roam/**"];
@@ -30,6 +42,7 @@ function arrows([folder, allowed]: [string, readonly string[]], files = `${folde
 				"error",
 				{
 					patterns: [
+						...also,
 						...(shared
 							? [
 									{
@@ -63,15 +76,67 @@ export default defineConfig({
 		useTabs: true,
 		printWidth: 120,
 		sortImports: { newlinesBetween: false },
-		ignorePatterns: ["**/dist/**", "kit/**", "docs/**", ".worktrees/**"],
+		ignorePatterns: ["**/dist/**", "kit/**", "docs/**", "tools/oxlint/anti-slop/**", ".worktrees/**"],
 	},
 	lint: {
 		plugins: ["unicorn", "typescript", "oxc", "import"],
-		ignorePatterns: ["**/dist/**", "kit/scripts/**", "kit/lib/**", "roam/**/*.tsx", ".worktrees/**"],
-		rules: { "import/no-cycle": ["error", { ignoreTypes: true }] },
+		jsPlugins: [
+			{ name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" },
+			{ name: "local", specifier: "./tools/oxlint/rules/index.ts" },
+		],
+		ignorePatterns: ["**/dist/**", "kit/scripts/**", "kit/lib/**", "tools/oxlint/anti-slop/**", ".worktrees/**"],
+		options: { typeAware: true },
+		rules: {
+			"import/no-cycle": ["error", { ignoreTypes: true }],
+			"max-lines": ["error", { max: 500, skipBlankLines: false, skipComments: false }],
+			"oxc/no-accumulating-spread": "error",
+			"local/no-barrel-reexports": "error",
+			"local/no-breadcrumbs": "error",
+			"local/no-focused-or-skipped-tests": "error",
+			"local/no-layer-first-folders": "error",
+			"local/no-outer-read-in-commit": "error",
+			"local/no-ts-or-lint-suppression": "error",
+			"local/no-unvalidated-json-parse": "error",
+			"local/one-transaction-per-commit": "error",
+			"anti-slop/no-array-filter-map": "error",
+			"anti-slop/no-module-mocking": "error",
+			"anti-slop/no-object-parameters": "error",
+			"anti-slop/no-reduce-accumulator-copy": "error",
+			"anti-slop/no-reflect-apply": "error",
+			"anti-slop/no-reflect-get": "error",
+			"anti-slop/no-unknown-type-aliases": "error",
+			"anti-slop/no-widen-then-assert": "error",
+			"anti-slop/require-readable-spacing": "error",
+			"anti-slop/require-safety-comment-for-type-assertion": "error",
+			// Types here declare functions as methods, and no value of them uses `this`.
+			"typescript/unbound-method": "off",
+			"typescript/no-floating-promises": [
+				"error",
+				{ allowForKnownSafeCalls: [{ from: "package", package: "node:test", name: ["it", "test", "describe"] }] },
+			],
+		},
 		overrides: [
 			...Object.entries(ARROWS).map((arrow) => arrows(arrow)),
 			arrows(["workflows", ARROWS.workflows], KIT_READER),
+			...FACETS.map((facet) =>
+				arrows(["roam", ARROWS.roam], `roam/${facet}/**/*.{ts,tsx}`, [
+					{
+						group: FACETS.flatMap((other) => (other === facet ? [] : [`../${other}/**`])),
+						message: `roam/${facet} runs in a process of its own: it reaches the others through roam/contract.ts.`,
+					},
+				]),
+			),
+			{
+				files: ["**/test/**"],
+				rules: {
+					"max-lines": "off",
+					"anti-slop/no-reflect-get": "off",
+					"anti-slop/require-safety-comment-for-type-assertion": "off",
+					"local/no-outer-read-in-commit": "off",
+					"local/no-unvalidated-json-parse": "off",
+				},
+			},
+			{ files: LONG, rules: { "max-lines": ["error", { max: 800 }] } },
 		],
 	},
 	test: {
