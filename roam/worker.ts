@@ -12,6 +12,7 @@ import {
 	untilAborted,
 } from "@earendil-works/pi-roam/v1";
 import { CODEMODE_TOOL_NAME, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
+import { MachineUploads } from "@earendil-works/pi-roam/v1/worker/environments";
 import {
 	HarnessPlugins,
 	HeldThings,
@@ -49,6 +50,7 @@ export default defineFacet((host, self) => {
 			harness: part.registry(SessionHarness),
 			settings: part.registry(SessionSettings),
 			held: part.registry(HeldThings),
+			uploads: part.registry(MachineUploads),
 		};
 
 		const flows = flowsOf(sources);

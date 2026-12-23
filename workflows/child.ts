@@ -1,6 +1,7 @@
 import { compile, map, str, tuple, unknown } from "@earendil-works/pi-schema";
 import { type Call, type Caller, parse, TOOLS, valueOf } from "./call.ts";
 import { createRun } from "./create.ts";
+import { reach } from "./machine.ts";
 import { addRun } from "./record.ts";
 import { digest, isObject, toObject } from "./text.ts";
 
@@ -23,7 +24,7 @@ export function runCall({ host, records, key, run, bundle, api, context }: Calle
 				throw new Error(`the key ${child} of the child run is taken`);
 			}
 
-			const record = await createRun(host, bundle, {
+			const record = await createRun(await reach(host, run.cwd, context), bundle, {
 				key: child,
 				workflow: String(workflow),
 				args: isObject(args) ? args : {},

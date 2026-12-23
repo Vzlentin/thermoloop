@@ -1,8 +1,8 @@
 // The engine: a tool that runs the script of a run to its end. Each step that the script awaits is a nested call of a
 // tool. While steps run and the script can do nothing, the call parks on their tasks, with the snapshot of the script
 // as its checkpoint, and runs no code. A crash runs it again from the last checkpoint: a step has a key from its
-// content, so the script finds the steps that it already started.
-import { mkdir } from "node:fs/promises";
+// content, so the script finds the steps that it already started. While the machine of the run is away, the call sleeps
+// instead, before the script, in it or after it.
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type {
@@ -14,21 +14,31 @@ import type {
 } from "@earendil-works/pi-durable";
 import { obj, str, unknown } from "@earendil-works/pi-schema";
 import { Runtime, SnapshotError, toBytes, Host as Vm } from "psychoscript";
+import { endWait, type Waiter, waitAfter } from "./away.ts";
 import { type Bundle, renderPrompt } from "./bundle.ts";
 import { type Call, type Outcome, type Step, TOOLS } from "./call.ts";
 import { callsOf } from "./calls.ts";
 import type { Host } from "./host.ts";
+import { type Reach, reach, valueOf } from "./machine.ts";
 import { programOf } from "./meta.ts";
-import { runDirOf } from "./place.ts";
 import { wrap } from "./prelude.ts";
 import type { Records, RunEnd, RunRecord, StepRecord } from "./record.ts";
 import { checkResult } from "./result.ts";
 import { digest, isObject, messageOf, toJson } from "./text.ts";
 import { ensureWorktree, unlockWorktree, withChange, type Worktree } from "./worktree.ts";
 
-type Checkpoint = {
+/** What the script returned, once it is checked. */
+type Returned = ReturnType<typeof checkResult>;
+
+/** Where the run is. A machine that is away can hold it before the script starts and after it returned `value`. */
+type Stage =
+	| { at: "start" }
 	/** The suspended script, in base64. */
-	snapshot: string;
+	| { at: "script"; snapshot: string }
+	| { at: "end"; value: Returned };
+
+type Checkpoint = {
+	stage: Stage;
 	/** How many steps of each content the script started. */
 	counts: { [digest: string]: number };
 	phase: string | null;
@@ -37,13 +47,14 @@ type Checkpoint = {
 };
 
 type Api = ToolExecutionApi<JsonValue, Checkpoint>;
-type Ended = ToolExecutionResult | ToolPark<Checkpoint>;
+type Ended = ToolExecutionResult | Park;
 type Program = ReturnType<ReturnType<typeof Runtime.make>["program"]>;
 
 /** A step that the script waits for, as the snapshot of the script keeps it. */
 type Started = { key: string; step: Step; phase: string | null };
 
 type Result = { result: JsonValue } | { error: string };
+type Park = ToolPark<Checkpoint>;
 
 /** The script yields to the event loop only after it ran for at least this time. */
 const SLICE_MS = 1;
@@ -97,6 +108,10 @@ class Execution {
 	readonly #running = new Map<string, TaskId>();
 	/** How many steps the engine starts or ends now. */
 	#busy = 0;
+	/** When the engine looks at the machine again, once a step cannot start because the machine is away. */
+	#nextLook: number | undefined;
+	/** Why the record says that the run must fail. */
+	#mustFail: string | undefined;
 	#watching = false;
 	#over = false;
 	/** An error of the engine, which the script cannot catch. */
@@ -126,33 +141,52 @@ class Execution {
 
 	async execute(): Promise<Ended> {
 		if (this.#run.end !== undefined) return ended(this.#key, this.#run, this.#run.end);
-		let end: Result;
+
+		if (this.#run.failure !== undefined) return this.#end({ error: this.#run.failure });
+		let end: Result | Park;
 
 		try {
-			if (this.#api.checkpoint === undefined) await this.#prepare();
-			const outcome = await this.#runScript();
-
-			if (outcome.ok === "suspended") return await this.#park(toBytes(outcome.state));
-			end = outcome.ok
-				? { result: await this.#resultOf(outcome.value) }
-				: { error: scriptError(outcome.error.message) };
+			end = await this.#goOn(this.#api.checkpoint?.stage ?? { at: "start" });
 		} catch (error) {
 			this.#context.abortSignal?.throwIfAborted();
 			end = { error: error instanceof SnapshotError ? outdated(error) : messageOf(error) };
 		}
 
-		return this.#end(end);
+		return "kind" in end ? end : this.#end(end);
+	}
+
+	async #goOn(stage: Stage): Promise<Result | Park> {
+		if (stage.at === "end") return this.#resultOf(stage.value);
+
+		if (stage.at === "start") {
+			try {
+				await this.#prepare();
+			} catch (error) {
+				return this.#waitAfter(error, stage);
+			}
+		}
+
+		const outcome = await this.#runScript(stage.at === "script" ? stage.snapshot : undefined);
+
+		if (outcome.ok === "suspended") return this.#park(toBytes(outcome.state));
+
+		return outcome.ok
+			? this.#resultOf(checkResult(toJson(outcome.value)))
+			: { error: scriptError(outcome.error.message) };
 	}
 
 	async #prepare(): Promise<void> {
-		const { worktree, source } = this.#run;
+		const { worktree, source, runDir } = this.#run;
 
 		await this.#commit((run) => {
 			run.task = this.#api.taskId;
 		});
-		await mkdir(this.#runDir, { recursive: true });
+		const at = await this.#reach();
 
-		if (worktree !== undefined) await this.#prepareWorktree(worktree);
+		valueOf(await at.env.createDir(runDir, { recursive: true }, at.context));
+
+		if (worktree !== undefined) await this.#prepareWorktree(at, worktree);
+		await endWait(this.#waiter());
 		const program = Runtime.make().compile(programOf(source));
 
 		// Compiled alone, an error of syntax has the line of the script. A script without a statement is valid.
@@ -160,34 +194,48 @@ class Execution {
 	}
 
 	/** The script runs only after the record says that the worktree is whole, so nothing makes it again after that. */
-	async #prepareWorktree(worktree: Worktree): Promise<void> {
+	async #prepareWorktree(at: Reach, worktree: Worktree): Promise<void> {
 		if (!worktree.ready) {
-			await ensureWorktree(worktree);
+			await ensureWorktree(at, worktree);
 			await this.#commit((run) => {
 				if (run.worktree !== undefined) run.worktree.ready = true;
 			});
 		}
 
-		await unlockWorktree(worktree);
+		await unlockWorktree(at, worktree);
 	}
 
-	get #runDir(): string {
-		return runDirOf({ runsDir: this.#host.runsDir, key: this.#key });
+	/** The machine of the run. The worktree can still be missing, so this names the folder that the run started from. */
+	#reach(): Promise<Reach> {
+		return reach(this.#host, this.#run.folder, this.#context);
 	}
 
-	async #runScript() {
+	#waiter(): Waiter {
+		return { records: this.#records, run: this.#key, api: this.#api, context: this.#context };
+	}
+
+	/** Sleeps at `stage` until the next look at the machine. Throws an error that is not of a machine that is away. */
+	async #waitAfter(error: unknown, stage: Stage): Promise<Park> {
+		this.#context.abortSignal?.throwIfAborted();
+
+		return this.#sleep(await waitAfter(error, this.#waiter()), stage);
+	}
+
+	async #sleep(until: number, stage: Stage): Promise<Park> {
+		return { kind: "sleep", until, checkpoint: await this.#checkpoint(stage) };
+	}
+
+	async #runScript(snapshot: string | undefined) {
 		const runtime = Runtime.make({
 			limits: { maxValueDepth: MAX_DEPTH },
 			translate: { functions: "drop", promises: "await" },
 			globals: () => this.#globals(),
 		});
 
-		const { checkpoint } = this.#api;
-
 		this.#program =
-			checkpoint === undefined
+			snapshot === undefined
 				? runtime.program(wrap(this.#run.source, this.#bundle.lib))
-				: runtime.resume(new Uint8Array(Buffer.from(checkpoint.snapshot, "base64")));
+				: runtime.resume(new Uint8Array(Buffer.from(snapshot, "base64")));
 		const { abortSignal } = this.#context;
 		const signal = abortSignal === undefined ? this.#stop.signal : AbortSignal.any([abortSignal, this.#stop.signal]);
 
@@ -201,7 +249,7 @@ class Execution {
 	}
 
 	#globals(): Record<string, unknown> {
-		const { cwd, args, prompts } = this.#run;
+		const { cwd, runDir, args, prompts } = this.#run;
 		const bundle = { prompts: { ...this.#bundle.prompts, ...prompts }, after: this.#bundle.after };
 
 		const calls = callsOf({
@@ -217,7 +265,7 @@ class Execution {
 		return {
 			args,
 			runId: this.#key,
-			runDir: this.#runDir,
+			runDir,
 			cwd,
 			config: this.#bundle.config,
 			Date: Vm.fn(unavailable("Date"), { constructible: true, properties: { now: Vm.fn(unavailable("Date.now")) } }),
@@ -273,41 +321,51 @@ class Execution {
 		});
 	}
 
-	/** Starts the step, or finds it. Gives its outcome, or undefined while it runs. */
+	/** Starts the step, or finds it. Gives its outcome, or undefined while it runs or waits to start. */
 	async #advance(started: Started, call: Call): Promise<Outcome | undefined> {
-		const { key, step } = started;
-
 		try {
-			const recorded = await this.#begin(started);
+			const outcome = await this.#outcomeOf(started, call);
 
-			if (recorded === undefined) return undefined;
-			const { id, state, error, conversation } = recorded;
+			if (this.#mustFail !== undefined) throw new Error(this.#mustFail);
 
-			// The script already got this error, before a kill cut it off.
-			if (state === "failed" && error !== undefined) {
-				return conversation === undefined ? { error } : { error, conversation };
-			}
-
-			const refused = await this.#refusal(call, step, id);
-
-			if (refused !== undefined) return await this.#finish(key, { error: refused });
-			const { tool, args } = call.nested(step, id);
-			const nested = await this.#api.executeTool(tool, args, this.#context, { key, wait: false });
-			const task = await this.#api.getTask(nested.taskId, this.#context);
-
-			if (task?.state.status !== "terminal") {
-				this.#running.set(key, nested.taskId);
-
-				return undefined;
-			}
-
-			return await this.#finish(key, call.outcome(await nested.result(this.#context), step, id));
+			return outcome;
 		} catch (error) {
 			this.#failure ??= { error };
 			this.#stop.abort();
 
 			return undefined;
 		}
+	}
+
+	async #outcomeOf(started: Started, call: Call): Promise<Outcome | undefined> {
+		const { key, step } = started;
+		const recorded = await this.#begin(started);
+
+		if (recorded === undefined) return undefined;
+		const { id, state, error, conversation } = recorded;
+
+		// The script already got this error, before a kill cut it off.
+		if (state === "failed" && error !== undefined) {
+			return conversation === undefined ? { error } : { error, conversation };
+		}
+
+		const refused = await this.#refusal(call, step, id);
+
+		if (refused !== undefined) return this.#finish(key, { error: refused });
+
+		// The engine sleeps soon, and starts the step after it.
+		if (this.#nextLook !== undefined) return undefined;
+		const { tool, args } = call.nested(step, id);
+		const nested = await this.#api.executeTool(tool, args, this.#context, { key, wait: false });
+		const task = await this.#api.getTask(nested.taskId, this.#context);
+
+		if (task?.state.status !== "terminal") {
+			this.#running.set(key, nested.taskId);
+
+			return undefined;
+		}
+
+		return this.#finish(key, call.outcome(await nested.result(this.#context), step, id));
 	}
 
 	/** Records the step when it is new, and gives its record. The end of the script comes before a step that it left. */
@@ -336,7 +394,7 @@ class Execution {
 		});
 	}
 
-	/** Why the step cannot start. */
+	/** Why the step cannot start. While the machine is away it can start later, and `#nextLook` says when to try. */
 	async #refusal(call: Call, step: Step, id: number): Promise<string | undefined> {
 		try {
 			await call.prepare?.(step, id);
@@ -345,7 +403,15 @@ class Execution {
 		} catch (error) {
 			this.#context.abortSignal?.throwIfAborted();
 
-			return messageOf(error);
+			try {
+				this.#nextLook = await waitAfter(error, this.#waiter());
+
+				return undefined;
+			} catch (final) {
+				this.#context.abortSignal?.throwIfAborted();
+
+				return messageOf(final);
+			}
 		}
 	}
 
@@ -382,7 +448,7 @@ class Execution {
 		let quiet = 0;
 
 		const look = () => {
-			if (this.#over || this.#busy > 0 || this.#running.size === 0) {
+			if (this.#over || this.#busy > 0 || (this.#running.size === 0 && this.#nextLook === undefined)) {
 				this.#watching = false;
 
 				return;
@@ -408,27 +474,38 @@ class Execution {
 		setImmediate(look);
 	}
 
-	async #park(snapshot: Uint8Array): Promise<Ended> {
-		await this.#commit(() => {});
+	async #park(state: Uint8Array): Promise<Park> {
+		const stage: Stage = { at: "script", snapshot: Buffer.from(state).toString("base64") };
+
+		// A step that ends in this sleep is seen at its end.
+		if (this.#nextLook !== undefined) return this.#sleep(this.#nextLook, stage);
+		await endWait(this.#waiter());
 
 		return {
 			kind: "wait",
 			on: [...this.#running.values()],
 			policy: "any",
-			checkpoint: {
-				snapshot: Buffer.from(snapshot).toString("base64"),
-				counts: this.#counts,
-				phase: this.#phase,
-				logged: this.#recorded,
-			},
+			checkpoint: await this.#checkpoint(stage),
 		};
 	}
 
-	async #resultOf(value: unknown): Promise<JsonValue> {
-		const { worktree } = this.#run;
-		const result = checkResult(toJson(value));
+	async #checkpoint(stage: Stage): Promise<Checkpoint> {
+		await this.#commit(() => {});
 
-		return worktree === undefined || !isObject(result) ? result : withChange(result, worktree);
+		return { stage, counts: this.#counts, phase: this.#phase, logged: this.#recorded };
+	}
+
+	/** The end of a run whose script returned `value`. */
+	async #resultOf(value: Returned): Promise<Result | Park> {
+		const { worktree } = this.#run;
+
+		if (worktree === undefined || !isObject(value)) return { result: value };
+
+		try {
+			return { result: await withChange(await this.#reach(), value, worktree) };
+		} catch (error) {
+			return this.#waitAfter(error, { at: "end", value });
+		}
 	}
 
 	async #end(result: Result): Promise<Ended> {
@@ -456,6 +533,7 @@ class Execution {
 			if (this.#phase !== null) run.phase = this.#phase;
 
 			if (this.#title !== undefined) run.title = this.#title;
+			this.#mustFail = run.failure;
 
 			return change(run);
 		}, this.#context);

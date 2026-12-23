@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
-import { loadBundle } from "../../workflows/bundle.ts";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { type Bundle, loadBundle } from "../../workflows/bundle.ts";
 import { readMeta } from "../../workflows/meta.ts";
 import { messageOf } from "../../workflows/text.ts";
 import { parseStart, usageOf } from "./args.ts";
@@ -45,25 +47,30 @@ export async function main([name, ...args]: readonly string[], shell: Shell): Pr
 	}
 }
 
-async function listWorkflows({ kitDir, configDir, cwd, stdout }: Shell): Promise<number> {
-	const { scripts } = await loadBundle(kitDir, configDir, cwd);
+/** The scripts of the kit and of the project. */
+async function scriptsOf({ kitDir, configDir, cwd }: Shell): Promise<Bundle["scripts"]> {
+	const at = { env: new NodeExecutionEnv({ cwd }), configDir, context: BACKGROUND_CONTEXT };
 
+	return (await loadBundle(kitDir, at, cwd)).scripts;
+}
+
+async function listWorkflows(shell: Shell): Promise<number> {
 	const lines = await Promise.all(
-		Object.entries(scripts).map(async ([name, source]) => {
+		Object.entries(await scriptsOf(shell)).map(async ([name, source]) => {
 			const { description } = await readMeta(source, name);
 
 			return description === undefined ? name : `${name}: ${description}`;
 		}),
 	);
 
-	for (const line of lines) stdout(line);
+	for (const line of lines) shell.stdout(line);
 
 	return 0;
 }
 
 async function start(workflow: string, argv: readonly string[], shell: Shell): Promise<number> {
-	const { door, cwd, kitDir, configDir, stdout, stderr } = shell;
-	const { scripts } = await loadBundle(kitDir, configDir, cwd);
+	const { door, cwd, stdout, stderr } = shell;
+	const scripts = await scriptsOf(shell);
 	const source = Object.hasOwn(scripts, workflow) ? scripts[workflow] : undefined;
 
 	if (source === undefined) throw new UsageError(`no command or workflow ${workflow}`, USAGE);

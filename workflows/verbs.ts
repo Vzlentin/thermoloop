@@ -53,6 +53,8 @@ export const RunView = obj({
 	startedAt: int(),
 	endedAt: opt(int()),
 	question: opt(obj({ id: int({ minimum: 1 }), text: str() })),
+	/** The name of the machine that a `running` run waits for, while a call of the run, its agents or its child runs does. */
+	waitsFor: opt(str()),
 	/** What the script returned. */
 	result: opt(unknown()),
 	/** The exit code of a completed run, from `meta.exit` by the status of its result. */

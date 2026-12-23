@@ -1,8 +1,7 @@
-import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { arr, compile, int, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
 import { type Role, Roles } from "./host.ts";
+import { type Env, found, isThere, type Reach } from "./machine.ts";
 import { messageOf } from "./text.ts";
 
 /** What config.json holds, and what the global one and the project's one give together. */
@@ -23,8 +22,8 @@ export type Config = Static<typeof Config>;
 const config = compile(Config);
 
 /** The settings of a run: `config.json` of the project folder over the one of the global folder, key by key. */
-export async function readConfig(configDir: string, projectDir: string): Promise<Config> {
-	const [global, project] = await Promise.all([readLayer(configDir), readLayer(projectDir)]);
+export async function readConfig(at: Omit<Reach, "runsDir">, projectDir: string): Promise<Config> {
+	const [global, project] = await Promise.all([readLayer(at, at.configDir), readLayer(at, projectDir)]);
 
 	return {
 		...global,
@@ -34,12 +33,14 @@ export async function readConfig(configDir: string, projectDir: string): Promise
 	};
 }
 
-async function readLayer(folder: string): Promise<Config> {
+async function readLayer(at: Env, folder: string): Promise<Config> {
 	const file = join(folder, "config.json");
 	const old = join(folder, "agents.json");
 
-	if (!existsSync(file)) {
-		if (existsSync(old)) throw new Error(`${old}: copy its content to "roles" in ${file}`);
+	const text = found(await at.env.readTextFile(file, at.context));
+
+	if (text === undefined) {
+		if (await isThere(at, old)) throw new Error(`${old}: copy its content to "roles" in ${file}`);
 
 		return {};
 	}
@@ -47,7 +48,7 @@ async function readLayer(folder: string): Promise<Config> {
 	let value: unknown;
 
 	try {
-		value = JSON.parse(await readFile(file, "utf8"));
+		value = JSON.parse(text);
 	} catch (error) {
 		throw new Error(`${file}: ${messageOf(error)}`, { cause: error });
 	}

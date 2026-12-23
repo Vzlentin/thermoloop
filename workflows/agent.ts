@@ -1,10 +1,14 @@
-import type { Wrap } from "@earendil-works/pi-durable";
+import type { Context } from "@earendil-works/chord/context";
+import type { ToolExecutionApi, Wrap } from "@earendil-works/pi-durable";
 import { compile, lit, map, obj, opt, str, tuple, unknown } from "@earendil-works/pi-schema";
 import { Host as Vm } from "psychoscript";
+import { endWait, machineIsBack, waitAfter } from "./away.ts";
 import { type Call, type Caller, errorOf, parse, TOOLS } from "./call.ts";
 import { roleOf } from "./config.ts";
-import { AgentAnswer, type AgentCall, AgentDetails, type Host } from "./host.ts";
+import { AgentAnswer, type AgentCall, AgentDetails, type Host, TurnRefused } from "./host.ts";
+import { reach } from "./machine.ts";
 import type { Records } from "./record.ts";
+import { sleepIn, sleptIn } from "./sleep.ts";
 import { toJson, toObject } from "./text.ts";
 
 const agentArgs = compile(
@@ -31,44 +35,84 @@ const EngineInput = compile(
 
 /**
  * Records the conversation that the agent tool of the host publishes on the step that runs it, while the engine is
- * parked. A call of the tool that no run made is left as it is.
+ * parked. A turn starts only when the machine of the run answers, and until then its call waits. A call of the tool that
+ * no run made is left as it is.
  */
-export function agentWrap({ agentTool }: Host, { Run }: Records): Wrap {
+export function agentWrap(host: Host, records: Records): Wrap {
+	const { agentTool } = host;
+	const { Run } = records;
+
 	return {
 		kind: "tool",
 		tool: agentTool,
 		wrap: (tool) => ({
 			...tool,
 			async execute(args, api, context) {
-				const owner = (await api.getTask(api.taskId, context))?.owner;
-				const input = owner === undefined ? undefined : (await api.getTask(owner, context))?.input;
+				const run = await runOf(api, context);
 
-				if (!EngineInput.check(input)) return tool.execute(args, api, context);
-				const { run } = input.call.arguments;
+				if (run === undefined) return tool.execute(args, api, context);
+				const waiter = { records, run, api, context };
 				const key = api.callId.slice(api.callId.lastIndexOf("/") + 1);
+				const checkpoint = sleptIn(api) ? undefined : api.checkpoint;
+				let started = checkpoint !== undefined;
 
-				return tool.execute(
-					args,
-					{
-						...api,
-						async details(value, detailsContext) {
-							await api.details(value, detailsContext);
+				try {
+					if (!started) {
+						// SAFETY: the engine makes the arguments, and the tool declares their schema.
+						const { cwd, conversation } = args as AgentCall;
+						const steps = (await api.snapshot(Run, run, context))?.steps ?? [];
+						const known = steps.find((record) => record.key === key)?.conversation;
 
-							if (!agentDetails.check(value)) return;
-							const { conversation } = value;
+						// A turn whose new agent is known goes on without a look: a wait would hide that agent from a stop.
+						if (known === undefined || conversation !== undefined) await reach(host, cwd, context);
+						await machineIsBack(waiter);
+						started = true;
+					}
 
-							await api.commit(async (tx) => {
-								const step = (await tx.doc(Run, run, null)).steps.find((record) => record.key === key);
+					return await tool.execute(
+						args,
+						{
+							...api,
+							checkpoint,
+							async details(value, detailsContext) {
+								await api.details(value, detailsContext);
 
-								if (step !== undefined) step.conversation = conversation;
-							}, detailsContext);
+								if (!agentDetails.check(value)) return;
+								const { conversation } = value;
+
+								await api.commit(async (tx) => {
+									const step = (await tx.doc(Run, run, null)).steps.find((record) => record.key === key);
+
+									if (step !== undefined) step.conversation = conversation;
+								}, detailsContext);
+							},
 						},
-					},
-					context,
-				);
+						context,
+					);
+				} catch (error) {
+					context.abortSignal?.throwIfAborted();
+
+					if (started && !(error instanceof TurnRefused)) throw error;
+
+					return sleepIn(api, await waitAfter(error, waiter), context);
+				}
+			},
+			async cancel(args, api, context) {
+				const run = await runOf(api, context);
+
+				if (run !== undefined) await endWait({ records, run, api, context });
+				await tool.cancel?.(args, sleptIn(api) ? { ...api, checkpoint: undefined } : api, context);
 			},
 		}),
 	};
+}
+
+/** The run whose engine made the call, or undefined. */
+async function runOf(api: ToolExecutionApi, context: Context): Promise<string | undefined> {
+	const owner = (await api.getTask(api.taskId, context))?.owner;
+	const input = owner === undefined ? undefined : (await api.getTask(owner, context))?.input;
+
+	return EngineInput.check(input) ? input.call.arguments.run : undefined;
 }
 
 /**

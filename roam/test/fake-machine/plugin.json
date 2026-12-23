@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "fake.machine",
+	"version": "0.1.0",
+	"title": "Fake machine",
+	"description": "A second machine for the tests of Thermoloop: a local pi-env daemon, whose link the test cuts."
+}

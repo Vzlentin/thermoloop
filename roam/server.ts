@@ -10,10 +10,18 @@ import {
 	invalid,
 	type Reference,
 	type Source,
+	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
-import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
-import { admitOwner, OneThing, ServerRuntime, serveRequestTypes } from "@earendil-works/pi-roam/v1/server";
+import {
+	admitOwner,
+	callerOfPrincipal,
+	ServerRuntime,
+	serveRequestTypes,
+	Things,
+} from "@earendil-works/pi-roam/v1/server";
+import { machineAnswer, machineAvailable } from "@earendil-works/pi-roam/v1/server/environments";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { RunIndex, RunQuestion, Runs, SessionRuns, schemasOf, VERB_SWITCHES, WorkflowsKind } from "./contract.ts";
@@ -77,21 +85,16 @@ export default defineFacet((host, self) => {
 
 					if (problem !== undefined) throw invalid("args", `start: ${problem}`);
 
-					if (principal.kind === "worker") {
-						const { thing: machine } = await ctx.get(OneThing, { kind: ThisDevice.name });
+					const machine = principal.kind === "worker" ? await workplaceOf(principal, workspace, shell, ctx) : undefined;
 
-						// A run gives its commands to whoever starts it.
-						if (shell === undefined || shell !== machine.value) {
-							throw forbidden(
-								"a run works on the machine of the server, and you have no bash on that machine: ask a person to start it",
-							);
-						}
-					}
+					const home = {
+						from: workspace,
+						by: makerOf(principal),
+						...(model === undefined ? {} : { model }),
+						...(machine === undefined ? {} : { machine }),
+					};
 
-					return homes.start(
-						{ request, home: { from: workspace, by: makerOf(principal), ...(model === undefined ? {} : { model }) } },
-						ctx,
-					);
+					return homes.start({ request, home }, ctx);
 				},
 				list: (input, ctx) => store.list(input, ctx),
 				show: (input, ctx) => inSession(input.key, (runs, root) => runs.show(input, root), ctx),
@@ -123,6 +126,32 @@ export default defineFacet((host, self) => {
 		},
 	);
 });
+
+/**
+ * The machine `shell`, where the bash of the agent that starts a run works. A run gives its commands to whoever starts
+ * it, and `shell` is what the worker says, so its agents must hold Work there.
+ */
+async function workplaceOf(
+	principal: Principal,
+	session: WorkspaceId,
+	shell: string | undefined,
+	ctx: RootCtx,
+): Promise<MachineId> {
+	const caller = callerOfPrincipal(principal);
+	// SAFETY: an id that is not the one of a machine has no answer.
+	const machine = shell as MachineId | undefined;
+
+	if (
+		machine === undefined ||
+		!machineAvailable(caller, await machineAnswer(await ctx.get(Things, {}), session, machine, caller, ctx))
+	) {
+		throw forbidden(
+			"a run works on the machine that your bash works on, and you have no bash on that machine: ask a person to start it",
+		);
+	}
+
+	return machine;
+}
 
 /** A person is the maker of the session and its Admin. For an agent the plugin makes it: agents may start runs freely. */
 function makerOf(principal: Principal): Source {

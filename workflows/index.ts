@@ -4,6 +4,7 @@ import { agentWrap } from "./agent.ts";
 import { shTool } from "./command.ts";
 import { runTool } from "./engine.ts";
 import type { Host, Question } from "./host.ts";
+import { machineWraps } from "./machine-tools.ts";
 import { endQuestion, inputTool } from "./question.ts";
 import { defineRecords } from "./record.ts";
 import { verbsOf } from "./runs.ts";
@@ -27,8 +28,8 @@ export function workflows(host: Host): Workflows {
 		extension: host.durable.defineExtension({
 			name: "workflows",
 			namespace: { name: "workflow", description: "The steps of a workflow run. Only the engine calls them." },
-			tools: [runTool(host, records), shTool(host), sleepTool(host), inputTool(host, records)],
-			wraps: [agentWrap(host, records)],
+			tools: [runTool(host, records), shTool(host, records), sleepTool(host), inputTool(host, records)],
+			wraps: [agentWrap(host, records), ...machineWraps(host, records)],
 		}),
 		verbs: verbsOf(host, records),
 		failQuestion: (question, why, harness, context) => endQuestion(records, harness, question, { error: why }, context),

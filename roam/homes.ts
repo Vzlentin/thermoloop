@@ -1,6 +1,7 @@
 // The session that a run lives in. A session cannot have a key, so one object starts all runs, and the starts of one key
 // one after the other: a start that is refused removes only a session that no other start uses.
 import {
+	callerKeyOf,
 	invalid,
 	method,
 	obj,
@@ -13,9 +14,11 @@ import {
 	WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { makeWorkspace, OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
+import { MachineConnections, type MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
+import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { RunView, StartRequest } from "../workflows/verbs.ts";
 import { SessionRuns, StartInput, schemasOf } from "./contract.ts";
@@ -28,6 +31,8 @@ const Home = obj({
 	from: WorkspaceId,
 	by: Source,
 	model: opt(ModelChoice),
+	/** The machine that the run works on. Left out for the one that the sessions of the place start on. */
+	machine: opt(MachineId),
 });
 
 export const RunHomes = thermoloopPlugin.local("run-homes", {
@@ -43,15 +48,19 @@ export function serveRunHomes(host: ServerHost): void {
 	host.serve(RunHomes, (_params, self) => {
 		const store = self.get(RunStore, {});
 		const runtime = self.registry(ServerRuntime);
+		const connections = self.registry(MachineConnections);
 		/** The last start of each key that has one now. */
 		const starts = new Map<string, Promise<RunView>>();
 
 		const asServer = <T>(call: (root: RootCtx) => Promise<T>, ctx: RootCtx) => runtime.value.host.root(call, ctx);
 
-		const make = ({ key, workflow, cwd }: StartRequest, { from, by, model }: Static<typeof Home>, ctx: RootCtx) =>
+		const make = ({ key, workflow, cwd }: StartRequest, home: Static<typeof Home>, ctx: RootCtx) =>
 			asServer(async (root) => {
+				const { from, by, model } = home;
 				const { parent, hidden } = await placeOf(from, root);
-				const { thing: machine } = await root.get(OneThing, { kind: ThisDevice.name });
+				const machine = home.machine ?? (await machineOf(parent, root));
+
+				await checkAnswers(connections.value, parent, machine, root);
 
 				const { workspace } = await makeWorkspace(
 					await root.get(Things, {}),
@@ -61,8 +70,8 @@ export function serveRunHomes(host: ServerHost): void {
 						// The first report of the run gives it the title of the run.
 						name: workflow.slice(0, 200),
 						input: {
-							// The workflows run on the machine of the server. The session checks the path.
-							location: { kind: "folder", location: { machine: machine.value as never, folder: cwd as never } },
+							// The session checks the path on the machine.
+							location: { kind: "folder", location: { machine, folder: cwd } },
 							...(model === undefined ? {} : { model }),
 							...(hidden ? { shared: false } : {}),
 						},
@@ -138,4 +147,41 @@ async function placeOf(
 	if (info.parent === null) throw invalid("args", `thermoloop: the session ${from} has no place`);
 
 	return { parent: info.parent, hidden: info.present && info.private };
+}
+
+/** The machine that the sessions of `place` start on. */
+async function machineOf(place: WorkspaceId, root: RootCtx): Promise<MachineId> {
+	const { location } = await nearestDefaults(place, root);
+
+	if (location !== null) return location.kind === "folder" ? location.location.machine : location.machine;
+
+	// SAFETY: this device is a machine.
+	return (await root.get(OneThing, { kind: ThisDevice.name })).thing.value as MachineId;
+}
+
+/** Refuses the start when the machine does not answer. A machine that is not there is for the session to refuse. */
+async function checkAnswers(
+	connections: MachineKeep,
+	workspace: WorkspaceId,
+	machine: MachineId,
+	root: RootCtx,
+): Promise<void> {
+	const things = await root.get(Things, {});
+	const asked = { workspace, thing: machine, callerKey: callerKeyOf({ kind: "server" }) };
+	const known = await things.answerOf(asked, root);
+
+	if (known === null) return;
+
+	try {
+		const host = await connections.reach(machine, known.kind, root);
+		// The host can be one of a connection that is lost: only a call to it tells.
+		const home = await host?.env.absolutePath("~", root);
+
+		if (home?.ok === false) throw home.error;
+	} catch (error) {
+		root.abortSignal?.throwIfAborted();
+		const why = error instanceof Error ? error.message : String(error);
+
+		throw invalid("args", `the machine ${known.name} does not answer: ${why}`);
+	}
 }

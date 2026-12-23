@@ -2,13 +2,16 @@
 // bar and can write to it.
 //
 // The first turn is a call of the spawn tool. Pi Roam does not repeat that call after a restart, but the subagent goes
-// on, so a call that was cut off waits for the subagent itself. A later turn is an input to the conversation of the
-// subagent and not a call of the send tool, because an input that settles wakes this call also after a restart.
+// on, so a call that was cut off waits for the subagent itself. The spawn call waits with a process, so this tool cuts
+// it off when the subagent calls a tool: that call can wait for days. A later turn is an input to the conversation of
+// the subagent and not a call of the send tool, because an input that settles wakes this call also after a restart.
 import { BACKGROUND_CONTEXT, type Context, type JsonValue, until, withCancel } from "@earendil-works/pi-roam/v1";
 import { type ConversationKey, conversationId, conversationKey, inputDraft } from "@earendil-works/pi-roam/v1/harness";
 import {
 	AssistantEntry,
+	defineTask,
 	type EntryId,
+	LiveDoc,
 	type NestedToolExecutionResult,
 	SubmissionSettled,
 	type TaskId,
@@ -19,15 +22,19 @@ import {
 	type Tx,
 } from "@earendil-works/pi-roam/v1/worker";
 import type { KnownSettings } from "@earendil-works/pi-roam/v1/worker/harness";
-import { AgentAnswer, AgentCall } from "../workflows/host.ts";
+import { AgentAnswer, AgentCall, TurnRefused } from "../workflows/host.ts";
 import { askForJson, type JsonObject, readJson, replySchema, replyValue } from "./answers.ts";
 import { modelOf } from "./models.ts";
-import type { Sources } from "./sources.ts";
+import { thermoloopPlugin } from "./plugin.ts";
+import { type Sources, settingsOf } from "./sources.ts";
 
 /** In the namespace of the workflows, whose tools only the engine calls. */
 export const AGENT_TOOL = "workflow__agent";
 
 const SPAWN = "pi__subagents__tools__spawn";
+
+/** In the error of a spawn whose folder the machine did not take. The error is a text, also for a lost link. */
+const UNPLACED = " can't be placed: ";
 
 /** The reply tool that Pi Roam gives a subagent with a schema. */
 const REPLY = "reply";
@@ -46,6 +53,21 @@ type Api = ToolExecutionApi<Details, Checkpoint>;
 
 /** What a turn came to, as the subagent tools say it. */
 type Outcome = { readonly text?: string; readonly result?: JsonValue; readonly error?: string };
+
+/** Ends when `task` does. A tool can park only on tasks of its own, and the one that sends the first prompt is not. */
+export const TaskEnd = defineTask<{ task: TaskId }, { phase: "wait" | "end" }, null>({
+	name: thermoloopPlugin.id("task-end"),
+	version: 1,
+	initial: () => ({ phase: "wait" }),
+	phases: {
+		wait: ({ input: { task } }, runtime, context) =>
+			runtime.commit(() => ({ status: "waiting", on: [task], policy: "any", checkpoint: { phase: "end" } }), context),
+		end: (_task, runtime, context) =>
+			runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: null } }), context),
+	},
+	abort: (_task, runtime, context) =>
+		runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
+});
 
 export function agentTool(sources: Sources): ToolRegistration {
 	const tool: ToolRegistration<typeof AgentCall, Details, Checkpoint> = {
@@ -105,12 +127,16 @@ class FirstTurn {
 		const spawned = await api.executeTool(SPAWN, args, this.#context, { key: `spawn-${attempt}`, wait: false });
 
 		if ((await api.getTask(spawned.taskId, this.#context))?.state.status !== "terminal") {
-			const conversation = await this.#registered(spawned.result(this.#context));
+			const ended = spawned.result(this.#context);
+			const conversation = await this.#registered(ended);
 
 			if (conversation !== undefined) {
 				await api.details({ conversation }, this.#context);
 
-				return { kind: "wait", on: [spawned.taskId], policy: "any", checkpoint: { conversation } };
+				// The harness is open while one of its tools runs.
+				if (await this.#callsTool(conversation, ended)) {
+					await this.#sources.harness.value!.durable.abortTask(spawned.taskId, this.#context);
+				}
 			}
 		}
 
@@ -118,8 +144,14 @@ class FirstTurn {
 		const conversation = conversationOf(await settingsOf(this.#sources, this.#context), this.#name);
 
 		if (conversation === undefined) {
-			if (wasCutOff(result)) return this.#spawn(attempt + 1);
-			throw new Error(errorOf(result));
+			const refused = `refused-${attempt}`;
+
+			if (wasCutOff(result) || (await api.memo(refused, this.#context)) !== undefined) return this.#spawn(attempt + 1);
+			const error = errorOf(result);
+
+			if (!error.includes(UNPLACED)) throw new Error(error);
+			await api.memo(refused, true, this.#context);
+			throw new TurnRefused(error);
 		}
 
 		await api.details({ conversation }, this.#context);
@@ -128,6 +160,8 @@ class FirstTurn {
 			? await this.#outcomeOf(conversation)
 			: // SAFETY: the spawn tool with `wait` gives the outcome of the turn.
 				((result.structuredOutput ?? {}) as Outcome);
+
+		if ("kind" in outcome) return outcome;
 
 		return answer(this.#call, conversation, outcome);
 	}
@@ -167,12 +201,47 @@ class FirstTurn {
 		}
 	}
 
+	/** Resolves with true once the subagent calls a tool, or with false when the spawn call `ended` first. */
+	async #callsTool(conversation: ConversationKey, ended: Promise<unknown>): Promise<boolean> {
+		const { context, cancel } = withCancel(this.#context);
+		const called = Promise.withResolvers<boolean>();
+
+		const look = ({ tools = [] }: { readonly tools?: readonly unknown[] }) => {
+			if (tools.length > 0) called.resolve(true);
+		};
+
+		try {
+			const live = await this.#api.watchDoc(LiveDoc, conversationId(conversation), context);
+
+			if (live !== undefined) {
+				look(live.value);
+				live.start(async (call) => {
+					if (call.kind === "value") look(call.value);
+				});
+			}
+
+			return await Promise.race([called.promise, ended.then(() => false)]);
+		} finally {
+			cancel();
+		}
+	}
+
 	/**
-	 * The outcome of the turn of a subagent whose spawn call was cut off. The latest answer of the subagent can be one to
-	 * a person, so this takes the end of the task that sent it the prompt.
+	 * The outcome of the turn of a subagent whose spawn call was cut off, or the park until the turn ends. The latest
+	 * answer of the subagent can be one to a person, so this takes the end of the task that sent it the prompt.
 	 */
-	async #outcomeOf(conversation: ConversationKey): Promise<Outcome> {
-		const { outcome } = (await this.#api.waitForTask(await this.#carrierOf(conversation), this.#context)).state;
+	async #outcomeOf(conversation: ConversationKey): Promise<Outcome | ToolPark<Checkpoint>> {
+		const task = await this.#carrierOf(conversation);
+		const carrier = await this.#api.getTask(task, this.#context);
+
+		if (carrier?.state.status !== "terminal") {
+			const ownership = { kind: "task", taskId: this.#api.taskId } as const;
+			const end = await this.#api.createTask(TaskEnd, { task }, { ownership, key: "end" }, this.#context);
+
+			return { kind: "wait", on: [end], policy: "any", checkpoint: { conversation } };
+		}
+
+		const { outcome } = carrier.state;
 
 		if (outcome.status !== "completed") return { error: `the agent gave no answer: its turn is ${outcome.status}` };
 		// SAFETY: the subagents of Pi Roam give this result to a spawn with `wait`.
@@ -319,14 +388,6 @@ async function stopAgent({ harness }: Sources, conversation: ConversationKey, co
 
 	if (owner !== undefined) await durable.abortTask(owner.taskId, context);
 	await (await durable.conversation(id, context))?.abort(context);
-}
-
-async function settingsOf({ settings }: Sources, context: Context): Promise<KnownSettings> {
-	const known = await until(settings, (now) => now !== undefined, context);
-
-	if (known?.known !== true) throw new Error("this worker has no session");
-
-	return known;
 }
 
 function conversationOf({ conversations }: KnownSettings, name: string): ConversationKey | undefined {

@@ -1,12 +1,11 @@
 // What a run needs of the files of the kit and of the project. A run saves it before it starts, so an edit of a file
 // changes only the runs that start later.
-import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Config, readConfig } from "./config.ts";
 import { topLevel } from "./git.ts";
+import { readKit, type Texts } from "./kit.ts";
+import { type Env, found, type Reach, valueOf } from "./machine.ts";
 import type { StartRequest } from "./verbs.ts";
-
-type Texts = { [name: string]: string };
 
 export type Bundle = {
 	scripts: Texts;
@@ -24,28 +23,25 @@ export type Bundle = {
 const AFTER = ".after";
 
 /** The files of the kit, with those of the project of `cwd` over them, and the settings of both levels. */
-export async function loadBundle(kitDir: string, configDir: string, cwd: string): Promise<Bundle> {
-	const project = await projectFolder(cwd);
+export async function loadBundle(kitDir: string, at: Omit<Reach, "runsDir">, cwd: string): Promise<Bundle> {
+	const project = await projectFolder(at, cwd);
 
-	const [config, kitScripts, scripts, kitPrompts, prompts, lib, declarations] = await Promise.all([
-		readConfig(configDir, project),
-		readFolder(join(kitDir, "scripts"), ".js"),
-		readFolder(join(project, "scripts"), ".js"),
-		readFolder(join(kitDir, "prompts"), ".md"),
-		readFolder(join(project, "prompts"), ".md"),
-		readFolder(join(kitDir, "lib"), ".js"),
-		readFile(join(kitDir, "script.d.ts"), "utf8"),
+	const [config, kit, scripts, prompts] = await Promise.all([
+		readConfig(at, project),
+		readKit(kitDir),
+		readFolder(at, join(project, "scripts"), ".js"),
+		readFolder(at, join(project, "prompts"), ".md"),
 	]);
 
 	const bundle: Bundle = {
-		scripts: { ...kitScripts, ...scripts },
-		lib: libOf(Object.values(lib).join("\n"), declarations),
+		scripts: { ...kit.scripts, ...scripts },
+		lib: libOf(Object.values(kit.lib).join("\n"), kit.declarations),
 		prompts: {},
 		after: {},
 		config,
 	};
 
-	for (const [name, text] of Object.entries({ ...kitPrompts, ...prompts })) {
+	for (const [name, text] of Object.entries({ ...kit.prompts, ...prompts })) {
 		if (name.endsWith(AFTER)) bundle.after[name.slice(0, -AFTER.length)] = instructionsOf(text);
 		else bundle.prompts[name] = instructionsOf(text);
 	}
@@ -58,16 +54,22 @@ export async function loadBundle(kitDir: string, configDir: string, cwd: string)
 }
 
 /** `.workflows/` at the top of the Git repository of `cwd`, or in `cwd` outside a repository. */
-async function projectFolder(cwd: string): Promise<string> {
-	return join((await topLevel(cwd)) ?? cwd, ".workflows");
+async function projectFolder(at: Env, cwd: string): Promise<string> {
+	return join((await topLevel(at, cwd)) ?? cwd, ".workflows");
 }
 
 /** The files of `folder` that end in `extension`, by name. A missing folder has none. */
-async function readFolder(folder: string, extension: string): Promise<Texts> {
-	const files = (await readdir(folder).catch(() => [])).filter((file) => file.endsWith(extension)).sort();
+async function readFolder({ env, context }: Env, folder: string, extension: string): Promise<Texts> {
+	const files = (found(await env.listDir(folder, context)) ?? [])
+		.map(({ name }) => name)
+		.filter((name) => name.endsWith(extension))
+		.sort();
 
 	const texts = await Promise.all(
-		files.map(async (file) => [file.slice(0, -extension.length), await readFile(join(folder, file), "utf8")] as const),
+		files.map(
+			async (file) =>
+				[file.slice(0, -extension.length), valueOf(await env.readTextFile(join(folder, file), context))] as const,
+		),
 	);
 
 	return Object.fromEntries(texts);

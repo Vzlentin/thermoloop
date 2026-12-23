@@ -1,22 +1,36 @@
 import { type ChildProcess, fork } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Question } from "../host.ts";
 import type { VerbName } from "../verbs.ts";
-import type { FakeAnswer, FakeTurn, HostUnderTest } from "./conformance.ts";
-import { type FromHost, MODELS, PROVIDER, type ToHost } from "./protocol.ts";
+import type { FakeTurn, HostUnderTest } from "./conformance.ts";
+import { type BareAnswer, type FromHost, MODELS, PROVIDER, SWITCHES, type ToHost } from "./protocol.ts";
 
 const PROCESS = fileURLToPath(new URL("bare-process.ts", import.meta.url));
 
 /** pi-durable alone, in a process of its own, so `restart` is a real kill. */
-export interface BareHost extends HostUnderTest {
+export interface BareHost extends Omit<HostUnderTest, "turns"> {
+	turns(answer: (turn: FakeTurn) => BareAnswer | Promise<BareAnswer>): void;
 	/** The questions that the host showed. */
 	readonly questions: readonly Question[];
 	/** The questions that it took back. */
 	readonly hidden: readonly Question[];
+	/** Cuts the link to `MACHINE`: each call of its environment fails, as over a connection that is lost. */
+	cutLink(): Promise<void>;
+	restoreLink(): Promise<void>;
+	/** Makes each command end with an unknown error, on a machine that answers. */
+	breakCommands(): Promise<void>;
+	/** Makes the machine one that the agents may not use. */
+	forbidMachine(): Promise<void>;
+	/** Makes the agent tool refuse each new turn, because the machine does not take its folder. */
+	refuseTurns(): Promise<void>;
+	/** How many turns it refused. */
+	refusals(): Promise<number>;
+	/** Restarts the process with a clock that is `ms` milliseconds ahead. */
+	restartAhead(ms: number): Promise<void>;
 	/** Kills the process and leaves it dead. */
 	kill(): Promise<void>;
 	close(): Promise<void>;
@@ -32,7 +46,7 @@ export async function openBareHost(env: Readonly<Record<string, string>> = {}): 
 	const pending = new Map<number, Pending>();
 	const questions: Question[] = [];
 	const hidden: Question[] = [];
-	let answer: (turn: FakeTurn) => FakeAnswer | Promise<FakeAnswer> = () => ({ fail: "the test expects no turn" });
+	let answer: (turn: FakeTurn) => BareAnswer | Promise<BareAnswer> = () => ({ fail: "the test expects no turn" });
 	let calls = 0;
 
 	await mkdir(cwd);
@@ -105,6 +119,11 @@ export async function openBareHost(env: Readonly<Record<string, string>> = {}): 
 			host.send((verb === "idle" ? { kind: verb, id } : { kind: "call", id, verb, input }) as ToHost);
 		});
 
+	const restart = async () => {
+		await kill();
+		host = await open();
+	};
+
 	return {
 		cwd,
 		configDir,
@@ -121,11 +140,18 @@ export async function openBareHost(env: Readonly<Record<string, string>> = {}): 
 		answer: (key, question, text) => call("answer", { key, question, text }),
 		stop: (key) => call("stop", { key }),
 		idle: () => call("idle", {}),
-		kill,
-		async restart() {
-			await kill();
-			host = await open();
+		cutLink: () => writeFile(join(folder, SWITCHES.away), ""),
+		restoreLink: () => rm(join(folder, SWITCHES.away)),
+		breakCommands: () => writeFile(join(folder, SWITCHES.broken), ""),
+		forbidMachine: () => writeFile(join(folder, SWITCHES.forbidden), ""),
+		refuseTurns: () => writeFile(join(folder, SWITCHES.refused), ""),
+		refusals: async () => (await readFile(join(folder, "refusals"), "utf8")).split("\n").length - 1,
+		async restartAhead(ms) {
+			await writeFile(join(folder, SWITCHES.ahead), String(ms));
+			await restart();
 		},
+		kill,
+		restart,
 		async close() {
 			await kill();
 			await rm(folder, { recursive: true, force: true });

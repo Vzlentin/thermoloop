@@ -25,6 +25,7 @@ export const messages = thermoloopPlugin.messages({
 		newsEnd: (title: string) => `The run “${title}” ended.`,
 		runUnread: "The run could not be read. Trying again.",
 		stateRunning: "Working",
+		stateAway: (machine: string) => `Waiting for ${machine}`,
 		stateWaiting: "Needs your answer",
 		stateCompleted: "Done",
 		stateShort: (status: string) => status.charAt(0).toUpperCase() + status.slice(1),

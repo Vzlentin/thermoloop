@@ -2,6 +2,8 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { checkPrompts, loadBundle, renderPrompt } from "../bundle.ts";
 import { createRun } from "../create.ts";
@@ -13,6 +15,13 @@ import { git, repository, write } from "./support.ts";
 
 const KIT = fileURLToPath(new URL("../../kit", import.meta.url));
 let folder: string;
+
+const at = () => ({
+	env: new NodeExecutionEnv({ cwd: folder }),
+	context: BACKGROUND_CONTEXT,
+	runsDir: folder,
+	configDir: join(folder, "none"),
+});
 
 beforeEach(async () => {
 	folder = await mkdtemp(join(tmpdir(), "scripts-"));
@@ -26,7 +35,7 @@ describe("loadBundle", () => {
 		await write(join(folder, ".workflows/prompts/judge.md"), "---\ndescription: x\n---\nMine.\n\n$@\n");
 		await write(join(folder, ".workflows/prompts/judge.after.md"), "And this.");
 		await write(join(folder, "deep/file"), "");
-		const bundle = await loadBundle(KIT, join(folder, "none"), join(folder, "deep"));
+		const bundle = await loadBundle(KIT, at(), join(folder, "deep"));
 
 		expect(Object.keys(bundle.scripts)).toEqual(expect.arrayContaining(["judge", "mine"]));
 		expect(renderPrompt(bundle, "judge", { item: " it ", empty: " " })).toBe("Mine.\n\nAnd this.\n\n## item\nit");
@@ -34,7 +43,7 @@ describe("loadBundle", () => {
 
 	it("refuses a text that adds to no prompt, and a script that uses no prompt of the bundle", async () => {
 		await write(join(folder, ".workflows/prompts/nothing.after.md"), "x");
-		await expect(loadBundle(KIT, join(folder, "none"), folder)).rejects.toThrow("nothing.after.md adds to no prompt");
+		await expect(loadBundle(KIT, at(), folder)).rejects.toThrow("nothing.after.md adds to no prompt");
 		expect(() => checkPrompts("await agent(prompts.plan({}))", "mine", { judge: "" })).toThrow(
 			"mine uses prompts.plan, which has no template",
 		);
@@ -46,9 +55,9 @@ describe("the workflows that a start with an unknown name lists", () => {
 	const PARTS = ["implement"];
 
 	const listed = async () => {
-		const bundle = await loadBundle(KIT, join(folder, "none"), folder);
+		const bundle = await loadBundle(KIT, at(), folder);
 		const run = { key: "run", workflow: "?", args: {}, cwd: folder, startedAt: 0 };
-		const message = await createRun({ runsDir: folder }, bundle, run).then(() => "", messageOf);
+		const message = await createRun(at(), bundle, run).then(() => "", messageOf);
 
 		return message.split("\n- ").slice(1);
 	};
@@ -117,7 +126,7 @@ describe("readMeta", () => {
 
 describe("placeRoot", () => {
 	const place = async (args: { [name: string]: string | number | boolean }, literal: string) =>
-		placeRoot({ workflow: "mine", meta: await meta(literal), args, cwd: folder, key: "run", runsDir: folder });
+		placeRoot(at(), { workflow: "mine", meta: await meta(literal), args, cwd: folder, key: "run", runDir: folder });
 
 	it("fills the defaults, reads a text from its file, and names the run after it", async () => {
 		await write(join(folder, "plan.md"), "\n# The plan\nmore");

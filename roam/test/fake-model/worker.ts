@@ -68,7 +68,9 @@ function messageOf(answer: ModelAnswer) {
 	const call =
 		"script" in answer
 			? fauxToolCall("codemode", { code: answer.script })
-			: fauxToolCall("reply", answer.result as never);
+			: "bash" in answer
+				? fauxToolCall("bash", { command: answer.bash })
+				: fauxToolCall("reply", answer.result as never);
 
 	return fauxAssistantMessage([call], { stopReason: "toolUse" });
 }

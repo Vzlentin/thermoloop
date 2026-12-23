@@ -79,16 +79,26 @@ In Pi, the extension of the chat that started a run follows it with the verbs `s
 
 A view of a run gives `folder`, the folder that started it, beside `cwd`, the folder that it works in, which is its worktree when it has one. `/workflows` lists the runs whose `folder` is the folder of the chat. After the choice of a run, it shows its steps, state and question, then opens one of its agents, also those of its child runs, with the one that works first. `workflows attach <key>` opens the agent that works, else the last one. Both take the agents and their titles, as `implementer of ship slug-truncate`, from one function, `pi-workflows/cli/agents.ts`.
 
+A run waits for its machine. While the machine does not answer, the calls of the run and of its agents that need it park, without a process, and look again after a pause that grows to three minutes. The state stays `running`, and `waitsFor` of the view names the machine. When the machine is back:
+
+- A command of a script that was cut off runs again from its start, as after a crash. The work of the engine on the machine goes on too: the worktree, the place of a child run, and the change at the end. The script does not run again for it, and its result is not lost.
+- A turn of an agent that had not started starts. The agent gets no prompt before that.
+- A call of an agent that had not started runs. One that was cut off ends with the error that it was interrupted and may have partly run, because a repeat could push or publish twice, and the agent decides.
+
+One wait lasts 7 days at most. Then the run fails, also when its script or its agent catches the error, and each run above it fails too. A start does not wait: it is refused.
+
 Every start carries a key. The same key gives the same run, so a retry never starts a second one. The workflows keep the keys: a host does not know them. Every project without a host of its own shares one host, so a start with the key of a run of another folder is refused, and the error names that folder.
 
 ## 4. The seam between the workflows and a host
 
-**A host gives two things**, beside its folders and its pi-durable module:
+**A host gives two things**, beside the machine of a run, the kit and its pi-durable module:
 
 | | In Pi | In Pi Roam |
 | --- | --- | --- |
 | `agent`: a tool that runs one turn of an agent and gives its answer | A child of the harness | A subagent |
 | Show a question to a person, and take it back when it ends | The extension of the chat that started the run, which follows it with `show`, and the CLI | A Pi request |
+
+The machine of a run is one function of the host. It takes a folder and gives the environment of the machine that the folder is on, with its files and commands, the folder of the runs there, and the folder of the global config there. All that the workflows do with the project, the worktrees, the config and the run folder goes through that environment, Git too. They ask for it again at each use, because a connection can be replaced. In Pi it is the machine of the host. In Pi Roam it is the machine of the session of the run. The function throws `MachineAway`, with the name of the machine, when the machine does not answer after a short look, and any other error when a wait cannot help. The look is a call to the machine, because a connection can seem alive for some time after its link is lost. The link can still drop between the look and the start of an agent: then the agent tool throws `TurnRefused`, and the workflows look again and repeat the turn, three times in a row at most while the machine answers. A host whose machine can be away also names the tools with which its agents use the machine (`machineTools`), and the workflows wrap them for the agents of a run. The rest of the wait is shared: `workflows/away.ts` decides it for all callers, and the record of the run keeps it. In Pi the machine is never away, so nothing waits. Only the kit is read on the machine of the host, by one module, `workflows/kit.ts`: a lint rule keeps `node:fs` and `node:child_process` out of the others.
 
 The `agent` tool publishes its conversation as soon as it has one, so a person can open an agent that works, and a session goes on after a failed turn.
 
@@ -99,6 +109,8 @@ In Pi, the harness host loads the workflows as an entry that the `package.json` 
 The harness entry leaves `showQuestion` and `hideQuestion` unset. A second `answers` listener on one session would replace the listener of pi-agents, so the chat's extension shows the question instead.
 
 A command, the durable wait and the question are steps of the workflows. A command runs in the execution environment that the host gives its tools, as `bash` does. It is not the `bash` tool: that one mixes stdout with stderr, cuts the output and takes no folder.
+
+pi-durable refuses a park that a wrap of a tool makes itself, and takes one that a wrapped tool returned in the same call. So a wrapped machine tool sleeps through the sleep tool of the workflows.
 
 The shared part takes the pi-durable module from the host and imports only its types, because two copies of the module do not share their definitions.
 
@@ -161,7 +173,7 @@ One file name, two places. The project wins over the global one, key by key.
 }
 ```
 
-- Both hosts read the same files. Pi Roam reads the global file of the machine that it runs on.
+- Both hosts read the same files. Pi Roam reads the global file of the machine that the run works on, which can be another one than the machine of its server.
 - `roles` takes the place of `agents.json`, with the same content. With an old `agents.json` and no `config.json`, a run stops and says to copy it. Beside a `config.json` it counts for nothing, so the OG workflows can run on the same machine.
 - A start can give `roles` of its own, as `--agents` of the command does. They win over `config.json` field by field, and their `"*"` wins over a name of the config.
 - The agents of a run use, in this order, the roles of the start, the roles of `config.json`, the model and thinking level of the chat that started the run, then the default of the host. The run keeps them, also after a restart, and its child runs use them too.
@@ -276,7 +288,7 @@ With a real model:
 - In a Pi chat: `ship`, a `campaign` with a question, and a Pi that quits while a run works.
 - In a real Pi Roam: `judge`, and the same OG script, unchanged.
 
-Not proven: a run of many hours, the CLI over Tailscale.
+Not proven: a run of many hours, the CLI over Tailscale, a run on a second machine over a real SSH connection. The tests of Pi Roam have a second machine on the same Mac.
 
 Known:
 

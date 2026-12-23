@@ -334,6 +334,17 @@ it("follows the run live, and stops it while it goes on", async () => {
 	assert.deepEqual(on.errors, []);
 });
 
+it("says that the run waits for a machine that is away, by its name", async () => {
+	const run = { ...RUNNING.run, waitsFor: "Studio" };
+	const { page: on } = await opened({ ...RUNNING, run });
+
+	await on.screen.findByText(RUN.title);
+	assert.match(bodyText(), /wait(s|ing) for Studio/i);
+	assert.doesNotMatch(bodyText(), /needs your answer/i);
+	assert.ok(on.screen.queryByRole("button", { name: "Stop" }) !== null, "a run that waits can be stopped");
+	assert.deepEqual(on.errors, []);
+});
+
 it("says the result of a run that ends, and no more Stop", async () => {
 	const { page: on, shown: run } = await opened(RUNNING);
 

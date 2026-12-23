@@ -1,18 +1,25 @@
 // The workflows as Pi Roam installs them in the harness of every session: the shared extension, with the agent tool and
 // the questions of this host.
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { pluginFile } from "@earendil-works/chord/plugins";
-import type { Context } from "@earendil-works/pi-roam/v1";
+import { awaitWithContext, type Context, until, withCancel } from "@earendil-works/pi-roam/v1";
+import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import * as Durable from "@earendil-works/pi-roam/v1/worker";
-import type { Host, Question } from "../workflows/host.ts";
+import { type Host, type Machine, MachineAway, type Question } from "../workflows/host.ts";
 import { workflows } from "../workflows/index.ts";
+import { messageOf } from "../workflows/text.ts";
 import type { VerbName } from "../workflows/verbs.ts";
-import { AGENT_TOOL, agentTool } from "./agent.ts";
+import { AGENT_TOOL, agentTool, TaskEnd } from "./agent.ts";
 import type { VerbInput, VerbOutput } from "./contract.ts";
 import type { RootCtx } from "./principal.ts";
 import { questionsOf } from "./questions.ts";
-import type { Sources } from "./sources.ts";
+import { type Sources, settingsOf } from "./sources.ts";
+
+/** How long a look at a machine waits for its answer. A new connection can take longer, and the next look then has it. */
+const LOOK_MS = 15_000;
+
+/** The coding tools of Pi Roam, which work on the machine of the agent. */
+const MACHINE_TOOLS = ["bash", "read", "edit", "write"];
 
 /** The verbs over the harness of a session. */
 export type SessionVerbs = {
@@ -43,8 +50,8 @@ export function flowsOf(sources: Sources): Flows {
 	const host = {
 		durable: Durable,
 		agentTool: AGENT_TOOL,
-		runsDir: join(sources.runtime.value.dir, "runs"),
-		configDir: join(homedir(), ".config", "workflows"),
+		machine: (folder: string, context: Context) => machineOf(sources, folder, context),
+		machineTools: MACHINE_TOOLS,
 		kitDir: join(plugin, "..", "kit"),
 		showQuestion: questions.show,
 		hideQuestion: questions.hide,
@@ -61,7 +68,71 @@ export function flowsOf(sources: Sources): Flows {
 		extension: {
 			...extension,
 			tools: [...(extension.tools ?? []), agentTool(sources)],
-			tasks: [...(extension.tasks ?? []), questions.task],
+			tasks: [...(extension.tasks ?? []), questions.task, TaskEnd],
 		},
 	};
+}
+
+/**
+ * The machine of the session, in `folder`. An error of it is what the person or the agent who starts a run reads. Pi
+ * Roam gives no environment when the agents have no Work on the machine, and also when it has no connection to it: only
+ * the first is an error that a run cannot wait for.
+ */
+async function machineOf(sources: Sources, folder: string, parent: Context): Promise<Machine> {
+	const { harness, held, runtime, uploads } = sources;
+	const { location } = await settingsOf(sources, parent);
+	const { context, cancel } = withCancel(parent);
+	const timer = setTimeout(cancel, LOOK_MS);
+
+	const workplace = (now: Sources["held"]["value"]) =>
+		[...(now?.things.values() ?? [])]
+			.flat()
+			.find(({ thing, granted }) => thing === location?.machine && granted.has("work"));
+
+	// A machine leaves the list for a moment when the worker loses its link to the server.
+	const machine = workplace(
+		await until(held, (now) => location === null || workplace(now) !== undefined, context).catch(() => undefined),
+	);
+
+	parent.abortSignal?.throwIfAborted();
+
+	if (location === null || machine === undefined) {
+		clearTimeout(timer);
+		cancel();
+		throw new Error("the session of the run cannot work on its machine: its agents need Work there");
+	}
+
+	try {
+		const env = await harness.value?.env({ machine: location.machine, folder }, context);
+
+		if (env === undefined) throw new Error("there is no connection to it");
+		const home = await env.absolutePath("~", context);
+
+		if (!home.ok) throw home.error;
+		// The connection knows the home without the machine. Only a look at a file shows that the machine answers, and on a
+		// silent link it does not end with the context.
+		const look = await awaitWithContext(env.fileInfo(home.value, context), context);
+
+		if (!look.ok) throw look.error;
+		const { dir, session } = runtime.value;
+
+		return {
+			env,
+			runsDir:
+				machine.kind === ThisDevice.name
+					? join(dir, "runs")
+					: join(await uploads.value.folder(env, context), "..", "thermoloop", session, "runs"),
+			configDir: join(home.value, ".config", "workflows"),
+		};
+	} catch (error) {
+		parent.abortSignal?.throwIfAborted();
+		// SAFETY: the reference of a thing has its name.
+		const { name } = machine.ref as unknown as { readonly name: { readonly value: string } };
+		const late = `no answer in ${LOOK_MS / 1000} seconds`;
+
+		throw new MachineAway(name.value, context.abortSignal?.aborted === true ? late : messageOf(error));
+	} finally {
+		clearTimeout(timer);
+		cancel();
+	}
 }

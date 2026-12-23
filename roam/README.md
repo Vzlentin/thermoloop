@@ -1,14 +1,15 @@
 # Thermoloop
 
 Runs workflows in Pi Roam: durable scripts whose steps are agents, commands and questions to a person. A run goes on
-after a restart. It needs no process while it waits for a person.
+after a restart. It needs no process while it waits for a person or for its machine.
 
 A plugin source that is a folder needs `npm install` in that folder first.
 
 ## What it adds
 
 - **A session for each run.** It is in the project or place that the run starts from, and it works in the folder of the
-  request. The same key gives the same run and the same session. A start that is refused leaves no session.
+  request, on the machine of the agent that starts it. For a person, that is the machine that the sessions of the place
+  start on. The same key gives the same run and the same session. A start that is refused leaves no session.
 - **The run in its session.** The session has the title of the run as its name, and its chat starts with the run: its
   state, its time, and its result or its error. While the run goes on, each phase that is done is one line, and the phase
   that works now shows its agents. After the end, one line opens the phases. A press on an agent opens its subagent. Only
@@ -27,6 +28,11 @@ A plugin source that is a folder needs `npm install` in that folder first.
   question was declined" or "the question expired", and the script can catch that. It also fails, with "the question was
   not shown", when Pi Roam takes no card for 5 minutes. When the session comes back from the archive, the question gets
   a new card as soon as the session opens.
+- **A wait for a machine that is away.** When the machine of a run sleeps or loses its link, the run waits and says so by
+  name in its session, for example "Waiting for Studio". It goes on by itself, at most three minutes after the machine is
+  back. A command of a script that was cut off runs again from its start. A call of an agent that had not started runs
+  then. One that was cut off does not run again: the agent gets the error that it was interrupted and may have partly
+  run, and decides. After 7 days of one wait the run fails, and the error names the machine. Stop ends a wait at once.
 - **Workflows** (`vzlentin.thermoloop.workflows`): the agent tools, with one switch per tool in the Settings of a place.
 
 ## For agents
@@ -46,13 +52,14 @@ The tools are in the namespace `vzlentin__thermoloop__workflows`:
   that session answers on the card.
 - `stop({ key })` stops a run with its agents and commands.
 
-An agent of any session can start a run when it has bash on the machine of the server, where the run works. Else the start
-is refused, so a run gives no agent a power that it does not have. The agents of the run use the model of the agent that
-started it, unless a role in the config has another one.
+An agent of any session can start a run when it has bash. The run works on the machine that this bash works on. Without
+bash the start is refused, so a run gives no agent a power that it does not have. The agents of the run use the model of
+the agent that started it, unless a role in the config has another one.
 
 ## Configuration
 
-- `~/.config/workflows/config.json` and `.workflows/config.json` of the project. The project wins.
+- `~/.config/workflows/config.json` on the machine of the run, and `.workflows/config.json` of the project. The project
+  wins.
 - A model is `<provider>/<id>`. The provider is the type of a model provider that the session may use, for example
   `anthropic`.
 
@@ -60,6 +67,10 @@ started it, unless a role in the config has another one.
 
 - Stop the active runs before you switch the plugin off or remove it. A step that runs at that moment fails its run, and
   its shell command goes on.
-- The runs work on the machine of the server. The folder of a request is a folder of that machine.
-- A run keeps its clone of a repository in the private folder of its session. Pi Roam removes it with the session.
+- All of a run is on its machine: its worktree, its commands, its agents and its own folder. The folder of a request is a
+  folder of that machine. A start is refused when the machine does not answer, or when the agents may not work there.
+- A run keeps its own files, such as its clone of a repository, in a folder of its session. On the device of the server
+  that is the private folder of the session, which Pi Roam removes with the session. On another machine it is
+  `thermoloop/<session>` in the data folder of Pi, beside the uploads. Nothing removes it, as with the scratch folders of
+  Pi Roam.
 - The index of the runs is on the server, so `list` starts no session.

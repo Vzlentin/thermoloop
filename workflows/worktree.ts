@@ -1,9 +1,8 @@
 // The Git worktree of a run, next to its repository, and the name of its branch.
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readlink, realpath, rm, stat, symlink } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { git, gitSucceeds, topLevel } from "./git.ts";
+import { type Env, isThere, realFolder, valueOf } from "./machine.ts";
 import { exec, failure } from "./process.ts";
 import type { ResultObject } from "./result.ts";
 
@@ -41,70 +40,84 @@ export type WorktreeRequest = {
 };
 
 /** The top level of the Git repository at `path` itself, or undefined when `path` is not one. */
-export async function repositoryAt(path: string): Promise<string | undefined> {
-	const found = await stat(path).catch(() => undefined);
+export async function repositoryAt(at: Env, path: string): Promise<string | undefined> {
+	const real = await realFolder(at, path);
 
-	if (!found?.isDirectory()) return undefined;
-	const root = await topLevel(path);
+	if (real === undefined) return undefined;
+	const root = await topLevel(at, path);
 
-	return root !== undefined && (await realpath(root)) === (await realpath(path)) ? realpath(root) : undefined;
+	return root !== undefined && (await realFolder(at, root)) === real ? real : undefined;
 }
 
 /** A worktree on a new branch from `base`. It makes nothing but the clone of a repository that is not on the machine. */
-export async function newWorktree(request: WorktreeRequest): Promise<Worktree> {
+export async function newWorktree(at: Env, request: WorktreeRequest): Promise<Worktree> {
 	const { workflow, folder, base, branch } = request;
-	const { repository, cloned } = await sourceOf(request);
+	const { repository, cloned } = await sourceOf(at, request);
 
 	try {
 		const name = branch ?? `${workflow}/${folder}`;
-		const path = freePath(repository, folder);
-		const start = await commitOf(repository, cloned ? `refs/remotes/origin/${base}` : base);
+		const path = await freePath(at, repository, folder);
+		const start = await commitOf(at, repository, cloned ? `refs/remotes/origin/${base}` : base);
 
-		if (!(await gitSucceeds(repository, "check-ref-format", "--branch", name)))
+		if (!(await gitSucceeds(at, repository, "check-ref-format", "--branch", name)))
 			throw new Error(`${name} is not a valid branch name`);
 
-		if (await hasBranch(repository, name)) throw new Error(`branch ${name} exists`);
+		if (await hasBranch(at, repository, name)) throw new Error(`branch ${name} exists`);
 
 		return { ...claim(repository, path), cloned, start, branch: name, makes: true, renames: branch === undefined };
 	} catch (error) {
-		await discardClone({ repository, cloned });
+		await discardClone(at, { repository, cloned });
 		throw error;
 	}
 }
 
 /** The repository of `cwd`, or the one that `repo` names: a local path, or a GitHub repository to clone. */
-async function sourceOf({ cwd, repo, runDir }: WorktreeRequest): Promise<Pick<Worktree, "repository" | "cloned">> {
-	if (repo === undefined) return { repository: await repositoryOf(cwd), cloned: false };
-	const local = await repositoryAt(resolve(cwd, repo));
+async function sourceOf(
+	at: Env,
+	{ cwd, repo, runDir }: WorktreeRequest,
+): Promise<Pick<Worktree, "repository" | "cloned">> {
+	if (repo === undefined) return { repository: await repositoryOf(at, cwd), cloned: false };
+	const local = await repositoryAt(at, resolve(cwd, repo));
 
 	if (local !== undefined) return { repository: local, cloned: false };
-	await mkdir(runDir, { recursive: true });
 	// Each start has a folder of its own, so it never meets the clone of another one, or a half of one.
-	const clone = { repository: await realpath(await mkdtemp(join(runDir, "repository-"))), cloned: true };
+	const folder = join(runDir, `repository-${randomUUID()}`);
+
+	valueOf(await at.env.createDir(folder, { recursive: true }, at.context));
+	const clone = { repository: valueOf(await at.env.canonicalPath(folder, at.context)), cloned: true };
 
 	try {
-		const ran = await exec("gh", ["repo", "clone", repo, clone.repository], cwd);
+		const ran = await exec(at, ["gh", "repo", "clone", repo, clone.repository], cwd);
 
 		if (ran.code !== 0) throw new Error(failure(["gh repo clone", repo], ran));
 
 		return clone;
 	} catch (error) {
-		await discardClone(clone);
+		await discardClone(at, clone);
 		throw error;
 	}
 }
 
 /** Removes the clone of a run that does not start. */
-export async function discardClone({ repository, cloned }: Pick<Worktree, "repository" | "cloned">): Promise<void> {
-	if (cloned) await rm(repository, { recursive: true, force: true });
+export async function discardClone(
+	{ env, context }: Env,
+	{ repository, cloned }: Pick<Worktree, "repository" | "cloned">,
+): Promise<void> {
+	if (cloned) valueOf(await env.remove(repository, { recursive: true, force: true }, context));
 }
 
 /** A worktree on the branch `branch`, which exists, of the repository of `cwd`. */
-export async function checkoutWorktree(cwd: string, folder: string, branch: string, start: string): Promise<Worktree> {
-	const repository = await repositoryOf(cwd);
-	const path = freePath(repository, folder);
+export async function checkoutWorktree(
+	at: Env,
+	cwd: string,
+	folder: string,
+	branch: string,
+	start: string,
+): Promise<Worktree> {
+	const repository = await repositoryOf(at, cwd);
+	const path = await freePath(at, repository, folder);
 
-	if (!(await hasBranch(repository, branch))) throw new Error(`no branch ${branch}`);
+	if (!(await hasBranch(at, repository, branch))) throw new Error(`no branch ${branch}`);
 
 	return { ...claim(repository, path), cloned: false, start, branch, makes: false, renames: false };
 }
@@ -117,68 +130,83 @@ function claim(repository: string, path: string): Pick<Worktree, "repository" | 
  * Makes the worktree, locked with the owner of the run as the reason. What a kill left of it is made again. On a
  * failure nothing of it stays, and what is of another run is not touched.
  */
-export async function ensureWorktree(worktree: Worktree): Promise<void> {
+export async function ensureWorktree(at: Env, worktree: Worktree): Promise<void> {
 	const { path, owner } = worktree;
 	const claimed = `${path}.claim`;
 
-	await mkdir(dirname(path), { recursive: true });
-	const resumed = await claimFolder(claimed, owner);
+	valueOf(await at.env.createDir(dirname(path), { recursive: true }, at.context));
+	const resumed = await claimFolder(at, claimed, owner);
 
 	try {
 		// The Git of a host that was killed can still run and make the worktree in between. Its next try is alone.
 		for (let tries = resumed ? 2 : 1; ; tries--) {
 			try {
-				await discardWorktree(worktree);
+				await discardWorktree(at, worktree);
 
-				return await addWorktree(worktree);
+				return await addWorktree(at, worktree);
 			} catch (error) {
-				await discardWorktree(worktree);
+				await discardWorktree(at, worktree);
 
 				if (tries === 1) throw error;
 			}
 		}
 	} finally {
-		await rm(claimed, { force: true });
+		valueOf(await at.env.remove(claimed, { force: true }, at.context));
 	}
 }
 
 /**
  * Claims the folder for the time that Git makes it, and says whether the run had the claim before a kill. Git looks at
  * the folder first and writes the owner later, so without a claim two runs can both pass. A symlink because it is made
- * together with its content, so a kill leaves no claim without an owner.
+ * together with its content, so a kill leaves no claim without an owner. An `ExecutionEnv` has no call that makes or
+ * reads one.
  */
-async function claimFolder(claimed: string, owner: string): Promise<boolean> {
-	try {
-		await symlink(owner, claimed);
+async function claimFolder(at: Env, claimed: string, owner: string): Promise<boolean> {
+	const folder = dirname(claimed);
+	const made = await exec(at, ["ln", "-s", owner, claimed], folder);
 
-		return false;
-	} catch (error) {
-		if ((await readlink(claimed).catch(() => undefined)) === owner) return true;
+	if (made.code === 0) return false;
+	const holder = await exec(at, ["readlink", claimed], folder);
 
-		throw (error as NodeJS.ErrnoException).code === "EEXIST" ? taken(claimed) : error;
-	}
+	if (holder.stdout.trim() === owner) return true;
+
+	// The run that had the claim can drop it before it is read.
+	if (holder.code === 0 || made.stderr.includes("File exists")) throw taken(claimed);
+
+	throw new Error(failure(["ln", "-s"], made));
 }
 
-async function addWorktree({ repository, path, branch, start, makes, owner }: Worktree): Promise<void> {
-	if (existsSync(join(path, ".git"))) throw taken(path);
+async function addWorktree(at: Env, { repository, path, branch, start, makes, owner }: Worktree): Promise<void> {
+	if (await isThere(at, join(path, ".git"))) throw taken(path);
 
 	if (makes) {
-		if (await hasBranch(repository, branch)) throw new Error(`branch ${branch} exists`);
+		if (await hasBranch(at, repository, branch)) throw new Error(`branch ${branch} exists`);
 		// The empty old value makes Git refuse a branch that another run makes at the same time.
-		await git(repository, "update-ref", "--create-reflog", "-m", createdBy(owner), `refs/heads/${branch}`, start, "");
+		await git(
+			at,
+			repository,
+			"update-ref",
+			"--create-reflog",
+			"-m",
+			createdBy(owner),
+			`refs/heads/${branch}`,
+			start,
+			"",
+		);
 	}
 
-	await git(repository, "worktree", "add", "--lock", "--reason", owner, path, branch);
+	await git(at, repository, "worktree", "add", "--lock", "--reason", owner, path, branch);
 }
 
 /** Removes the worktree that has the lock of the run, and the branch that the run made when it did not move since. */
-async function discardWorktree(worktree: Worktree): Promise<void> {
+async function discardWorktree(at: Env, worktree: Worktree): Promise<void> {
 	const { repository, path, branch, start, makes, owner } = worktree;
 
-	if (await isHeld(worktree)) await git(repository, "worktree", "remove", "-f", "-f", path);
+	if (await isHeld(at, worktree)) await git(at, repository, "worktree", "remove", "-f", "-f", path);
 
-	if (!makes || !(await hasBranch(repository, branch))) return;
+	if (!makes || !(await hasBranch(at, repository, branch))) return;
 	const last = await git(
+		at,
 		repository,
 		"log",
 		"-g",
@@ -189,7 +217,7 @@ async function discardWorktree(worktree: Worktree): Promise<void> {
 		"--",
 	);
 
-	if (last === createdBy(owner)) await gitSucceeds(repository, "update-ref", "-d", `refs/heads/${branch}`, start);
+	if (last === createdBy(owner)) await gitSucceeds(at, repository, "update-ref", "-d", `refs/heads/${branch}`, start);
 }
 
 function createdBy(owner: string): string {
@@ -197,34 +225,34 @@ function createdBy(owner: string): string {
 }
 
 /** Takes the lock off the worktree, so a person can remove it as any other. */
-export async function unlockWorktree(worktree: Worktree): Promise<void> {
-	if (await isHeld(worktree)) await git(worktree.repository, "worktree", "unlock", worktree.path);
+export async function unlockWorktree(at: Env, worktree: Worktree): Promise<void> {
+	if (await isHeld(at, worktree)) await git(at, worktree.repository, "worktree", "unlock", worktree.path);
 }
 
-async function isHeld({ repository, path, owner }: Worktree): Promise<boolean> {
+async function isHeld(at: Env, { repository, path, owner }: Worktree): Promise<boolean> {
 	const folder = dirname(path);
 	// Git lists real paths. The worktree itself can be gone, so only its folder is resolved.
-	const real = join(await realpath(folder).catch(() => folder), basename(path));
+	const real = join((await realFolder(at, folder)) ?? folder, basename(path));
 
-	return (await worktreesOf(repository)).some((entry) => entry.path === real && entry.lock === owner);
+	return (await worktreesOf(at, repository)).some((entry) => entry.path === real && entry.lock === owner);
 }
 
 /**
  * The result of a run with a worktree, with its `change`: the main checkout of the repository and the branch. The
  * `subject` of the result names a branch that still has its default name.
  */
-export async function withChange(result: ResultObject, worktree: Worktree): Promise<ResultObject> {
-	const repository = (await worktreesOf(worktree.repository))[0]?.path ?? worktree.repository;
+export async function withChange(at: Env, result: ResultObject, worktree: Worktree): Promise<ResultObject> {
+	const repository = (await worktreesOf(at, worktree.repository))[0]?.path ?? worktree.repository;
 
 	if (result.subject === undefined) return { ...result, change: { repository, branch: worktree.branch } };
-	const { branch, line } = await nameBranch(worktree, result.subject);
+	const { branch, line } = await nameBranch(at, worktree, result.subject);
 
 	return { ...result, change: { repository, branch }, report: [...(result.report ?? []), line] };
 }
 
 /** The branch that the worktree ends on, and the line that reports it. */
-async function nameBranch({ path, branch, renames }: Worktree, subject: string) {
-	const current = await git(path, "branch", "--show-current");
+async function nameBranch(at: Env, { path, branch, renames }: Worktree, subject: string) {
+	const current = await git(at, path, "branch", "--show-current");
 	const wanted = branchOf(subject);
 
 	if (current === "") return { branch, line: `the worktree is on a detached HEAD; kept ${branch}` };
@@ -232,9 +260,9 @@ async function nameBranch({ path, branch, renames }: Worktree, subject: string) 
 	if (!renames || wanted === "" || current !== branch) return { branch: current, line: `branch ${current}` };
 	let name = wanted;
 
-	for (let n = 2; await hasBranch(path, name); n++) name = `${wanted}-${n}`;
+	for (let n = 2; await hasBranch(at, path, name); n++) name = `${wanted}-${n}`;
 
-	if (await gitSucceeds(path, "branch", "-m", name)) return { branch: name, line: `branch ${name}` };
+	if (await gitSucceeds(at, path, "branch", "-m", name)) return { branch: name, line: `branch ${name}` };
 
 	return { branch, line: `branch ${name} is in conflict with an existing branch; kept ${branch}` };
 }
@@ -258,10 +286,10 @@ export function branchOf(subject: string): string {
 type Entry = { path: string; lock?: string };
 
 /** The worktrees of a repository, the main checkout first. */
-async function worktreesOf(repository: string): Promise<Entry[]> {
+async function worktreesOf(at: Env, repository: string): Promise<Entry[]> {
 	const entries: Entry[] = [];
 
-	for (const line of (await git(repository, "worktree", "list", "--porcelain")).split("\n")) {
+	for (const line of (await git(at, repository, "worktree", "list", "--porcelain")).split("\n")) {
 		const last = entries.at(-1);
 
 		if (line.startsWith("worktree ")) entries.push({ path: line.slice("worktree ".length) });
@@ -271,22 +299,22 @@ async function worktreesOf(repository: string): Promise<Entry[]> {
 	return entries;
 }
 
-async function repositoryOf(cwd: string): Promise<string> {
-	const repository = await topLevel(cwd);
+async function repositoryOf(at: Env, cwd: string): Promise<string> {
+	const repository = await topLevel(at, cwd);
 
 	if (repository === undefined) throw new Error(`${cwd} is not in a Git repository`);
 
 	return repository;
 }
 
-function hasBranch(cwd: string, branch: string): Promise<boolean> {
-	return gitSucceeds(cwd, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`);
+function hasBranch(at: Env, cwd: string, branch: string): Promise<boolean> {
+	return gitSucceeds(at, cwd, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`);
 }
 
-async function commitOf(repository: string, ref: string): Promise<string> {
+async function commitOf(at: Env, repository: string, ref: string): Promise<string> {
 	const ran = await exec(
-		"git",
-		["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`],
+		at,
+		["git", "rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`],
 		repository,
 	);
 
@@ -296,10 +324,10 @@ async function commitOf(repository: string, ref: string): Promise<string> {
 }
 
 /** The path of the worktree `folder`, which must not exist yet. */
-function freePath(repository: string, folder: string): string {
+async function freePath(at: Env, repository: string, folder: string): Promise<string> {
 	const path = join(dirname(repository), ".worktrees", basename(repository), folder);
 
-	if (existsSync(path)) throw taken(path);
+	if (await isThere(at, path)) throw taken(path);
 
 	return path;
 }

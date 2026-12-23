@@ -1,5 +1,6 @@
+import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import type { ToolRegistration } from "@earendil-works/pi-durable";
+import type { ToolExecutionApi, ToolExecutionResult, ToolPark, ToolRegistration } from "@earendil-works/pi-durable";
 import { compile, int, obj, tuple } from "@earendil-works/pi-schema";
 import { type Call, errorOf, parse, TOOLS } from "./call.ts";
 import type { Host } from "./host.ts";
@@ -22,6 +23,27 @@ export function sleepTool({ durable }: Host): ToolRegistration {
 			return api.now() < until ? { kind: "sleep", until, checkpoint: until } : { output: [] };
 		},
 	});
+}
+
+/**
+ * Parks the call until `until`. pi-durable refuses a park that a wrap makes itself, and takes one that a wrapped tool
+ * returned in the same call, so this one comes from the sleep tool.
+ */
+export async function sleepIn(
+	api: ToolExecutionApi,
+	until: number,
+	context: Context,
+): Promise<ToolExecutionResult | ToolPark> {
+	const sleep = (await api.agent(context)).callable.find(({ name }) => name === TOOLS.sleep);
+
+	if (sleep === undefined) throw new Error("the machine of the run does not answer, and this call cannot wait for it");
+
+	return sleep.execute({ ms: Math.max(1, until - api.now()) }, { ...api, checkpoint: undefined }, context);
+}
+
+/** Whether a call that runs again was parked by `sleepIn`, and not by its own tool. */
+export function sleptIn({ checkpoint }: Pick<ToolExecutionApi, "checkpoint">): boolean {
+	return typeof checkpoint === "number";
 }
 
 export const sleepCall: Call = {

@@ -5,49 +5,21 @@ import { join } from "node:path";
 import { it } from "node:test";
 import {
 	BACKGROUND_CONTEXT as context,
-	idOf,
 	Request,
 	RequestInbox,
 	type SessionId,
-	sessionOf,
-	ThingsList,
 	until,
-	uuidv7,
 	Workspace,
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { CodemodeKind } from "@earendil-works/pi-roam/v1/harness";
-import { makeThing, makeWorkspace, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
-import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { CodingToolsKind } from "@earendil-works/pi-roam/v1/tools";
+import { makeThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { RunEntry, RunQuestion, Runs, SessionRuns } from "../contract.ts";
 import { tell } from "../news.ts";
-import type { RootCtx } from "../principal.ts";
 import { RunStore } from "../store.ts";
+import { go, mainOf, makeProject, makeSession, TOOLS, withoutBash } from "./chats.ts";
 import { eventually, onRoam, type RoamHost } from "./roam-host.ts";
-
-const TOOLS = "tools.vzlentin__thermoloop__workflows";
-
-/** A project of the owner, whose sessions work in the folder of the test. */
-async function makeProject({ server, owner, pi, cwd }: RoamHost): Promise<WorkspaceId> {
-	return server.host.root(async (ctx) => {
-		const by = { kind: "person", person: owner.person } as const;
-		const asked = { workspace: pi, name: "Home", input: { folder: cwd }, by };
-
-		return (await makeWorkspace(await ctx.get(Things, {}), Project, asked, ctx)).workspace;
-	}, context);
-}
-
-async function makeSession({ server, owner, model }: RoamHost, workspace: WorkspaceId): Promise<SessionId> {
-	return server.host.root(async (ctx) => {
-		const by = { kind: "person", person: owner.person } as const;
-		const asked = { workspace, name: "Chat", input: { model }, by };
-
-		return sessionOf((await makeWorkspace(await ctx.get(Things, {}), SessionWorkspace, asked, ctx)).workspace);
-	}, context);
-}
 
 /** The names of the sessions right below a place. */
 async function sessionsIn({ asOwner }: RoamHost, workspace: WorkspaceId): Promise<string[]> {
@@ -57,23 +29,6 @@ async function sessionsIn({ asOwner }: RoamHost, workspace: WorkspaceId): Promis
 
 		return rows.map(({ name }) => name);
 	});
-}
-
-/** The main conversation of a session, as the owner has it. */
-async function mainOf(session: SessionId, ctx: RootCtx) {
-	const things = await ctx.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
-	const [row] = (await until(things.list, ({ rows }) => rows.length > 0, ctx)).rows;
-
-	assert.ok(row);
-	const thing = idOf(AgentKind, row);
-
-	assert.ok(thing);
-	const agent = await ctx.get(AgentKind.contract, { workspace: session, thing });
-	const main = await until(agent.main, (key) => key !== null, ctx);
-
-	assert.ok(main);
-
-	return ctx.get(AgentConversation, { session, conversation: main });
 }
 
 /** The newest entries of the main conversation of a session, newest first. */
@@ -110,15 +65,6 @@ async function onlyQuestion(host: RoamHost) {
 	assert.ok(row);
 
 	return row;
-}
-
-/** Sends the main agent of a session to work, as the owner. The model of the test answers "Go.". */
-async function go({ asOwner }: RoamHost, session: SessionId): Promise<void> {
-	await asOwner(async (ctx) => {
-		const send = withTicks(await mainOf(session, ctx), "send");
-
-		await send?.submit({ parts: ["Go."], whenBusy: "steer", requestId: uuidv7() }, ctx);
-	});
 }
 
 /** The session of the only run. */
@@ -430,12 +376,7 @@ it("lets an agent start a run only where it has a shell itself", () =>
 		const prompts: string[] = [];
 		const request = inline(host, "power", `return ok("echo ran");`);
 
-		await host.server.host.root(async (ctx) => {
-			const by = { kind: "person", person: host.owner.person } as const;
-			const off = { workspace: chat, name: "Coding tools", input: { disabled: ["bash" as const] }, by };
-
-			await makeThing(await ctx.get(Things, {}), CodingToolsKind, off, ctx);
-		}, context);
+		await withoutBash(host, chat);
 		host.turns(({ prompt }) => {
 			prompts.push(prompt);
 

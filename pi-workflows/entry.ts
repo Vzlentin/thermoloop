@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { Extension, Harness } from "@earendil-works/pi-durable";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { obj, str } from "@earendil-works/pi-schema";
 import type { Entry, EntryHandles, EntryRequest } from "../harness/host/entries.ts";
 import { workflows } from "../workflows/index.ts";
@@ -17,8 +18,11 @@ export default function workflowsEntry(handles: EntryHandles): Entry {
 	const { extension, verbs } = workflows({
 		durable: handles.durable,
 		agentTool: agent.name,
-		runsDir: join(handles.stateDir, "runs"),
-		configDir: CONFIG_DIR,
+		machine: async (folder) => ({
+			env: new NodeExecutionEnv({ cwd: folder }),
+			runsDir: join(handles.stateDir, "runs"),
+			configDir: CONFIG_DIR,
+		}),
 		kitDir: KIT_DIR,
 	});
 

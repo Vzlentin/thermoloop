@@ -29,6 +29,7 @@ import type { FakeTurn, HostUnderTest } from "../../workflows/test/conformance.t
 import type { RunView, StartRequest } from "../../workflows/verbs.ts";
 import { Runs } from "../contract.ts";
 import type { RootCtx } from "../principal.ts";
+import { FOLDER } from "./fake-machine/contract.ts";
 import { ADDRESS, type ModelAnswer, type ModelRequest, Probe } from "./fake-model/contract.ts";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -44,7 +45,8 @@ const INSTALLED = [
 	"node_modules/acorn",
 ];
 
-const FAKE_MODEL = fileURLToPath(new URL("fake-model", import.meta.url));
+/** The plugins of the tests. */
+const FAKES = ["fake-model", "fake-machine"];
 
 /** A request to the model, with the system prompt. */
 type RoamTurn = FakeTurn & Pick<ModelRequest, "system">;
@@ -58,6 +60,8 @@ export interface RoamHost extends Omit<HostUnderTest, "turns"> {
 	readonly pi: WorkspaceId;
 	readonly cwd: FolderPath;
 	readonly model: ModelChoice;
+	/** The folder of the fake machine, which `openStudio` makes. */
+	readonly machineDir: string;
 	turns(answer: (turn: RoamTurn) => ModelAnswer | Promise<ModelAnswer>): void;
 	/** Runs `call` as the owner, over a link as a page has. */
 	asOwner<T>(call: (ctx: RootCtx) => Promise<T>): Promise<T>;
@@ -73,7 +77,8 @@ export async function openRoamHost(): Promise<RoamHost> {
 	const configDir = join(folder, "home", ".config", "workflows");
 	const cwd = join(folder, "work");
 	const repo = join(folder, "thermoloop");
-	const environment = { HOME: process.env.HOME };
+	const machineDir = join(folder, "studio");
+	const environment = { HOME: process.env.HOME, PATH: process.env.PATH };
 	let answer: (turn: RoamTurn) => ModelAnswer | Promise<ModelAnswer> = () => ({ fail: "the test expects no turn" });
 
 	await mkdir(configDir, { recursive: true });
@@ -81,7 +86,9 @@ export async function openRoamHost(): Promise<RoamHost> {
 	// A plugin cannot import the contracts of the running Pi Roam when that is in the node_modules of the plugin.
 	for (const path of INSTALLED) await cp(join(ROOT, path), join(repo, path), { recursive: true });
 	// Pi Roam refuses a plugin inside another one.
-	await cp(FAKE_MODEL, join(folder, "fake-model"), { recursive: true });
+	for (const name of FAKES) {
+		await cp(fileURLToPath(new URL(name, import.meta.url)), join(folder, name), { recursive: true });
+	}
 
 	const model = createServer(async (request, response) => {
 		const chunks: Buffer[] = [];
@@ -96,6 +103,7 @@ export async function openRoamHost(): Promise<RoamHost> {
 	await once(model, "listening");
 	// The processes of the sessions inherit the environment of the test.
 	process.env.HOME = join(folder, "home");
+	process.env[FOLDER] = machineDir;
 	process.env[ADDRESS] = `http://127.0.0.1:${(model.address() as AddressInfo).port}`;
 
 	const closeModel = async () => {
@@ -105,12 +113,13 @@ export async function openRoamHost(): Promise<RoamHost> {
 		await rm(folder, { recursive: true, force: true });
 	};
 
-	let server = await testServer({ plugins: [repo, TEST_MODEL_PROVIDER, join(folder, "fake-model")] }, context).catch(
-		async (error: unknown) => {
-			await closeModel();
-			throw error;
-		},
-	);
+	let server = await testServer(
+		{ plugins: [repo, TEST_MODEL_PROVIDER, ...FAKES.map((name) => join(folder, name))] },
+		context,
+	).catch(async (error: unknown) => {
+		await closeModel();
+		throw error;
+	});
 
 	const owner = await ownerOf(server, context);
 	const pi = await server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
@@ -137,6 +146,7 @@ export async function openRoamHost(): Promise<RoamHost> {
 		cwd: ids.folder(cwd),
 		configDir,
 		model: choice,
+		machineDir,
 		defaultModel: "faux/faux-1",
 		otherModel: "faux/faux-thinking",
 		asOwner,

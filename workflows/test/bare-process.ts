@@ -1,27 +1,66 @@
 // The process of the bare host: pi-durable on the SQLite file of its folder, with an agent tool on a fake provider. The
 // test process, its parent, calls the verbs and decides the turns.
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import { createModels, fauxAssistantMessage, fauxProvider, type TranscriptContext } from "@earendil-works/pi-ai";
+import {
+	createModels,
+	fauxAssistantMessage,
+	fauxProvider,
+	fauxToolCall,
+	type TranscriptContext,
+} from "@earendil-works/pi-ai";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import * as durable from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
+import { type ExecutionEnv, ExecutionError, err, FileError } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { createBashTool } from "@earendil-works/pi-durable/tools";
 import { compile } from "@earendil-works/pi-schema";
-import { AgentAnswer, AgentCall } from "../host.ts";
+import { AgentAnswer, AgentCall, MachineAway, TurnRefused } from "../host.ts";
 import { workflows } from "../index.ts";
-import type { FakeAnswer } from "./conformance.ts";
-import { type FromHost, MODELS, PROVIDER, type ToHost } from "./protocol.ts";
+import { type BareAnswer, type FromHost, MACHINE, MODELS, PROVIDER, SWITCHES, type ToHost } from "./protocol.ts";
 
 const folder = process.argv[2] ?? "";
-const turns = new Map<number, (answer: FakeAnswer) => void>();
+const turns = new Map<number, (answer: BareAnswer) => void>();
 let lastTurn = 0;
 
 function send(message: FromHost): void {
 	process.send?.(message);
+}
+
+const aheadFile = join(folder, SWITCHES.ahead);
+
+if (existsSync(aheadFile)) {
+	const ahead = Number(readFileSync(aheadFile, "utf8"));
+	const now = Date.now;
+
+	Date.now = () => now() + ahead;
+}
+
+const LOST = "pi-env connection lost";
+const isOn = (name: string) => existsSync(join(folder, name));
+
+/** The environment of `MACHINE`. Its errors while the link is cut are those of a remote environment of pi-env. */
+function machineEnv(cwd: string): ExecutionEnv {
+	return new Proxy(new NodeExecutionEnv({ cwd }), {
+		get(env, name) {
+			const value: unknown = Reflect.get(env, name, env);
+
+			if (typeof value !== "function") return value;
+
+			return async (...args: unknown[]) => {
+				if (name === "exec" && isOn(SWITCHES.broken)) return err(new ExecutionError("unknown", "broken"));
+
+				if (name === "cleanup" || !isOn(SWITCHES.away)) return value.apply(env, args);
+
+				return err(name === "exec" ? new ExecutionError("unknown", LOST) : new FileError("unknown", LOST));
+			};
+		},
+	});
 }
 
 const faux = fauxProvider({ provider: PROVIDER, models: MODELS.map((id) => ({ id })) });
@@ -45,6 +84,11 @@ const agent = durable.defineTool<typeof AgentCall, { conversation: string }, { c
 	structuredOutputSchema: AgentAnswer,
 	async execute(call, api, context) {
 		if (api.checkpoint === undefined) {
+			if (isOn(SWITCHES.refused)) {
+				appendFileSync(join(folder, "refusals"), "refused\n");
+				throw new TurnRefused("the folder can't be placed");
+			}
+
 			const id = await api.commit(async (tx) => {
 				const known = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0]?.id;
 				const given = (await tx.conversation(Number(call.conversation) as durable.ConversationId))?.id;
@@ -103,8 +147,14 @@ const agent = durable.defineTool<typeof AgentCall, { conversation: string }, { c
 const { extension, verbs } = workflows({
 	durable,
 	agentTool: agent.name,
-	runsDir: join(folder, "runs"),
-	configDir: join(folder, "config"),
+	async machine(cwd) {
+		if (isOn(SWITCHES.forbidden)) throw new Error("the agents have no Work there");
+
+		if (isOn(SWITCHES.away)) throw new MachineAway(MACHINE, LOST);
+
+		return { env: machineEnv(cwd), runsDir: join(folder, "runs"), configDir: join(folder, "config") };
+	},
+	machineTools: ["bash"],
 	kitDir: fileURLToPath(new URL("../../kit", import.meta.url)),
 	async showQuestion(question) {
 		send({ kind: "shown", question });
@@ -120,7 +170,7 @@ registry.install(
 	createCodemodeExtension({ models: false, sandbox: new CodemodeSandbox({ memoryLimitBytes: 64 * 1024 * 1024 }) }),
 );
 registry.install(extension);
-registry.install(durable.defineExtension({ name: "agents", tools: [agent] }));
+registry.install(durable.defineExtension({ name: "agents", tools: [agent, createBashTool()] }));
 
 const harness = await durable.Harness.open(
 	await openNodeSqliteStorage(join(folder, "store.sqlite")),
@@ -128,7 +178,7 @@ const harness = await durable.Harness.open(
 		models,
 		registry,
 		settings: { retry: { maxRetries: 5, baseDelayMs: 10 } },
-		env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? folder }),
+		env: ({ cwd }) => machineEnv(cwd ?? folder),
 	},
 	context,
 );
@@ -139,7 +189,7 @@ function expectTurn(): void {
 		async (transcript, _options, _state, { id }) => {
 			expectTurn();
 			const turn = ++lastTurn;
-			const { promise, resolve } = Promise.withResolvers<FakeAnswer>();
+			const { promise, resolve } = Promise.withResolvers<BareAnswer>();
 
 			turns.set(turn, resolve);
 			send({ kind: "turn", id: turn, turn: { prompt: promptOf(transcript), model: `${PROVIDER}/${id}` } });
@@ -147,6 +197,10 @@ function expectTurn(): void {
 
 			if ("fail" in answer) {
 				return fauxAssistantMessage("", { stopReason: "error", errorMessage: answer.fail });
+			}
+
+			if ("bash" in answer) {
+				return fauxAssistantMessage([fauxToolCall("bash", { command: answer.bash })], { stopReason: "toolUse" });
 			}
 
 			return fauxAssistantMessage("text" in answer ? answer.text : JSON.stringify(answer.result));

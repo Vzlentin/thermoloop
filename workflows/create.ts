@@ -1,9 +1,9 @@
-import { realpath } from "node:fs/promises";
+import { join } from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { type Bundle, checkPrompts } from "./bundle.ts";
-import type { Host } from "./host.ts";
+import { type Reach, valueOf } from "./machine.ts";
 import { argsLine, readMeta } from "./meta.ts";
-import { placeChild, placeRoot } from "./place.ts";
+import { folderOf, placeChild, placeRoot } from "./place.ts";
 import type { RunRecord } from "./record.ts";
 import { messageOf } from "./text.ts";
 
@@ -23,7 +23,7 @@ export type NewRun = {
 
 /** Finds the script of a run, checks it with its arguments, places the run, and gives its record. */
 export async function createRun(
-	{ runsDir }: Pick<Host, "runsDir">,
+	at: Reach,
 	bundle: Readonly<Bundle>,
 	{ key, workflow, script, args, cwd, startedAt, parent }: NewRun,
 ): Promise<Omit<RunRecord, "owner">> {
@@ -35,12 +35,14 @@ export async function createRun(
 
 	checkPrompts(source, workflow, bundle.prompts);
 	const meta = await readMeta(source, workflow);
-	const unplaced = { workflow, meta, args, cwd, key, runsDir };
+	const runDir = join(at.runsDir, folderOf(key));
+	const unplaced = { workflow, meta, args, cwd, key, runDir };
 	const exit = meta.exit === undefined ? {} : { exit: meta.exit };
-	const base = { workflow, source, ...exit, folder: await realpath(cwd), startedAt, steps: [], log: [] };
+	const folder = valueOf(await at.env.canonicalPath(cwd, at.context));
+	const base = { workflow, source, ...exit, folder, runDir, startedAt, steps: [], log: [] };
 
-	if (parent === undefined) return { ...base, ...(await placeRoot(unplaced)), root: key, prompts: {} };
-	const { prompts, ...placed } = await placeChild(unplaced, bundle);
+	if (parent === undefined) return { ...base, ...(await placeRoot(at, unplaced)), root: key, prompts: {} };
+	const { prompts, ...placed } = await placeChild(at, unplaced, bundle);
 	const { root, prompts: inherited } = parent.run;
 
 	return { ...base, ...placed, root, parent: parent.key, prompts: { ...inherited, ...prompts } };

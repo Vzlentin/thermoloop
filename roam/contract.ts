@@ -65,7 +65,8 @@ export const Runs = thermoloopPlugin.remote("runs", {
 	methods: {
 		/**
 		 * Starts the run in a session of its own, on `model` when it is given, else on the model of the session defaults.
-		 * An agent gives as `shell` the machine that its bash works on, and nothing when it has no bash.
+		 * An agent gives as `shell` the machine that its bash works on, where the run then works, and nothing when it has no
+		 * bash. A run of a person works on the machine that the sessions of the place start on.
 		 */
 		start: method(obj({ request: StartInput, model: opt(ModelChoice), shell: opt(str()) }), schemasOf("start").output),
 		list: verbMethod("list"),

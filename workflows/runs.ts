@@ -1,13 +1,14 @@
 // The verbs over the record of the runs.
-import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import type { Harness, TaskId, Tx } from "@earendil-works/pi-durable";
 import { loadBundle } from "./bundle.ts";
 import { TOOLS } from "./call.ts";
 import { mergeRoles } from "./config.ts";
+import { withSignal } from "./context.ts";
 import { createRun } from "./create.ts";
 import type { Host } from "./host.ts";
+import { found, reach, realFolder } from "./machine.ts";
 import { endQuestion } from "./question.ts";
 import { addRun, detailOf, type Records, type RunRecord, readRun, taskOf, viewOf } from "./record.ts";
 import { toObject } from "./text.ts";
@@ -16,16 +17,18 @@ import { discardClone } from "./worktree.ts";
 
 export function verbsOf(host: Host, records: Records): Verbs {
 	const view = async (harness: Harness, key: string, context: Context) =>
-		viewOf(harness, key, await readRun(records, harness, key, context), context);
+		viewOf(records, harness, key, await readRun(records, harness, key, context), context);
 
 	return {
 		async start(request, harness, context) {
 			const { key, cwd } = request;
 
+			if (!isAbsolute(cwd)) throw new Error(`cwd must be an absolute path: ${cwd}`);
+
 			const exists = async () => {
 				const run = await harness.snapshot(records.Run, key, context);
 
-				if (run !== undefined) await checkFolder(key, run, cwd);
+				if (run !== undefined) await checkFolder(host, key, run, cwd, context);
 
 				return run !== undefined;
 			};
@@ -33,7 +36,7 @@ export function verbsOf(host: Host, records: Records): Verbs {
 			if (await exists()) return view(harness, key, context);
 
 			try {
-				const { bundle, run } = await load(host, request);
+				const { at, bundle, run } = await load(host, request, context);
 
 				const added = await harness.commit(async (tx) => {
 					const isNew = await addRun(tx, records, key, run, () => createCall(tx, host, key, cwd));
@@ -43,7 +46,7 @@ export function verbsOf(host: Host, records: Records): Verbs {
 					return isNew;
 				}, context);
 
-				if (!added && run.worktree !== undefined) await discardClone(run.worktree);
+				if (!added && run.worktree !== undefined) await discardClone(at, run.worktree);
 				harness.resume();
 
 				if (!added) await exists();
@@ -65,7 +68,7 @@ export function verbsOf(host: Host, records: Records): Verbs {
 		async show({ key, wait }, harness, context) {
 			if (wait !== undefined) await waitWhileRunning(records, harness, key, wait, context);
 
-			return detailOf(harness, key, await readRun(records, harness, key, context), context);
+			return detailOf(records, harness, key, await readRun(records, harness, key, context), context);
 		},
 
 		async answer({ key, question, text }, harness, context) {
@@ -89,24 +92,37 @@ export function verbsOf(host: Host, records: Records): Verbs {
 }
 
 /** Throws when the run of `key` was started in another folder than `cwd`. */
-async function checkFolder(key: string, { folder }: Readonly<RunRecord>, cwd: string): Promise<void> {
-	if (folder !== (await realpath(cwd).catch(() => cwd))) {
+async function checkFolder(
+	host: Host,
+	key: string,
+	{ folder }: Readonly<RunRecord>,
+	cwd: string,
+	parent: Context,
+): Promise<void> {
+	if (folder === cwd) return;
+	const { env, context } = await reach(host, folder, parent);
+
+	if (folder !== found(await env.canonicalPath(cwd, context))) {
 		throw new Error(`the key ${key} belongs to a run of ${folder}: take another key`);
 	}
 }
 
 /** The bundle and the record of a new run. */
-async function load(host: Host, { key, workflow, script, args = {}, cwd, roles, caller }: StartRequest) {
-	if (!isAbsolute(cwd)) throw new Error(`cwd must be an absolute path: ${cwd}`);
+async function load(
+	host: Host,
+	{ key, workflow, script, args = {}, cwd, roles, caller }: StartRequest,
+	context: Context,
+) {
+	const at = await reach(host, cwd, context);
 
-	if (!(await stat(cwd).catch(() => undefined))?.isDirectory()) throw new Error(`cwd is not a folder: ${cwd}`);
-	const bundle = await loadBundle(host.kitDir, host.configDir, cwd);
+	if ((await realFolder(at, cwd)) === undefined) throw new Error(`cwd is not a folder: ${cwd}`);
+	const bundle = await loadBundle(host.kitDir, at, cwd);
 
 	if (roles !== undefined) bundle.config.roles = mergeRoles(roles, bundle.config.roles ?? {});
 
 	if (caller !== undefined) bundle.caller = caller;
 
-	const run = await createRun(host, bundle, {
+	const run = await createRun(at, bundle, {
 		key,
 		workflow,
 		...(script === undefined ? {} : { script }),
@@ -115,7 +131,7 @@ async function load(host: Host, { key, workflow, script, args = {}, cwd, roles, 
 		startedAt: Date.now(),
 	});
 
-	return { bundle, run };
+	return { at, bundle, run };
 }
 
 /**
@@ -197,18 +213,9 @@ async function waitWhileRunning(
 	}
 }
 
-/** Chord's `withCancel`, by hand: shared code imports only types from Chord, because a host brings its own copy. */
 function cancellable(parent: Context): { readonly context: Context; readonly cancel: () => void } {
 	const stop = new AbortController();
 	const signals = parent.abortSignal === undefined ? [stop.signal] : [parent.abortSignal, stop.signal];
 
-	return {
-		context: {
-			abortSignal: AbortSignal.any(signals),
-			telemetry: parent.telemetry,
-			value: (key) => parent.value(key),
-			toString: () => String(parent),
-		},
-		cancel: () => stop.abort(),
-	};
+	return { context: withSignal(parent, AbortSignal.any(signals)), cancel: () => stop.abort() };
 }

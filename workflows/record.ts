@@ -26,6 +26,16 @@ export type StepRecord = {
 
 export type RunEnd = { at: number; result: JsonValue; error?: never } | { at: number; error: string; result?: never };
 
+/** The wait of a call for the machine of its run. */
+export type MachineWait = {
+	/** While the machine is away: its name, when a look first found it so, and how many looks did. */
+	away?: { machine: string; since: number; looks: number };
+	/** How many times in a row the work was cut off while the machine answered at the next look. */
+	cuts: number;
+	/** The error of the last cut. */
+	cut?: string;
+};
+
 export type RunRecord = {
 	workflow: string;
 	title: string;
@@ -33,6 +43,8 @@ export type RunRecord = {
 	folder: string;
 	/** The folder that the run works in: its worktree, or `folder`. */
 	cwd: string;
+	/** The folder of its own files (`runDir` in a script). */
+	runDir: string;
 	startedAt: number;
 	parent?: string;
 	/** The run that a person or an agent started, whose bundle this run uses. */
@@ -50,6 +62,10 @@ export type RunRecord = {
 	worktree?: Worktree;
 	phase?: string;
 	question?: { id: number; text: string; task: TaskId };
+	/** The calls of the run and of its agents that wait for the machine, by the task of the call. */
+	waits?: { [task: string]: MachineWait };
+	/** Why the run fails at its next step, whatever its script and its agents catch. */
+	failure?: string;
 	end?: RunEnd;
 	steps: StepRecord[];
 	log: string[];
@@ -140,18 +156,20 @@ export function taskOf(run: Readonly<RunRecord>): TaskId {
 }
 
 export async function detailOf(
+	records: Records,
 	harness: Harness,
 	key: string,
 	record: Readonly<RunRecord>,
 	context: Context,
 ): Promise<RunDetail> {
-	const run = await viewOf(harness, key, record, context);
+	const run = await viewOf(records, harness, key, record, context);
 	const over = run.state !== "running" && run.state !== "waiting";
 
 	return { run, steps: record.steps.map((step) => stepView(step, over ? run : undefined)), log: [...record.log] };
 }
 
 export async function viewOf(
+	records: Records,
 	harness: Harness,
 	key: string,
 	record: Readonly<RunRecord>,
@@ -179,9 +197,35 @@ export async function viewOf(
 
 	if (lost !== undefined) return { ...base, ...lost };
 
-	return question === undefined
-		? { ...base, state: "running" }
-		: { ...base, state: "waiting", question: { id: question.id, text: question.text } };
+	if (question !== undefined) {
+		return { ...base, state: "waiting", question: { id: question.id, text: question.text } };
+	}
+
+	const waitsFor = await machineAwayOf(records, harness, record, context);
+
+	return { ...base, state: "running", ...(waitsFor === undefined ? {} : { waitsFor }) };
+}
+
+/** The machine that the run waits for, or one of its child runs. */
+async function machineAwayOf(
+	records: Records,
+	harness: Harness,
+	{ waits = {}, steps }: Readonly<RunRecord>,
+	context: Context,
+): Promise<string | undefined> {
+	const own = Object.values(waits).find(({ away }) => away !== undefined);
+
+	if (own?.away !== undefined) return own.away.machine;
+
+	for (const { run, state } of steps) {
+		const child =
+			run === undefined || state !== "running" ? undefined : await harness.snapshot(records.Run, run, context);
+		const machine = child === undefined ? undefined : await machineAwayOf(records, harness, child, context);
+
+		if (machine !== undefined) return machine;
+	}
+
+	return undefined;
 }
 
 /** The exit code of a run that returned `result`. A status that the script does not declare is 1. */

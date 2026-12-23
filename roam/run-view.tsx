@@ -189,7 +189,7 @@ const STATES = {
 	stopped: { semantic: "neutral", word: "stateStopped" },
 } as const;
 
-/** How the run is. A run that returned without what it was asked for, as its exit code says, gives its own word. */
+/** How the run is. One that waits for a machine says so by its name. A run that returned without what it was asked for, as its exit code says, gives its own word. */
 function State({ run }: { readonly run: RunView }) {
 	const { t } = useMessages(messages);
 	const { semantic, word } = STATES[run.state];
@@ -197,12 +197,18 @@ function State({ run }: { readonly run: RunView }) {
 
 	return (
 		<Chip.Root semantic={short ? "warning" : semantic} variant="soft">
-			{run.state === "running" ? (
+			{run.state === "running" && run.waitsFor === undefined ? (
 				<Chip.Icon>
 					<WorkingMark working />
 				</Chip.Icon>
 			) : null}
-			<Chip.Label>{short ? t("stateShort", (run.result as { status: string }).status) : t(word)}</Chip.Label>
+			<Chip.Label>
+				{run.waitsFor !== undefined
+					? t("stateAway", run.waitsFor)
+					: short
+						? t("stateShort", (run.result as { status: string }).status)
+						: t(word)}
+			</Chip.Label>
 		</Chip.Root>
 	);
 }

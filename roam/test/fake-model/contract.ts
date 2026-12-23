@@ -8,12 +8,13 @@ export const ADDRESS = "THERMOLOOP_FAKE_MODEL";
 /** What a request tells the test process. */
 export type ModelRequest = { readonly prompt: string; readonly model: string; readonly system: string };
 
-/** The answer of the test process. `script` is a call of code mode. */
+/** The answer of the test process. `script` is a call of code mode, and `bash` a command of the bash tool. */
 export type ModelAnswer =
 	| { readonly text: string }
 	| { readonly result: unknown }
 	| { readonly fail: string }
-	| { readonly script: string };
+	| { readonly script: string }
+	| { readonly bash: string };
 
 /** Looks into the worker of a session, for the server alone. */
 export const Probe = fakePlugin.remote("probe", {
