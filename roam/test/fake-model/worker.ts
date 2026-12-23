@@ -34,7 +34,11 @@ function fakeProvider(): Provider {
 			const provider = fauxProvider({ provider: "faux" });
 
 			provider.setResponses([
-				async ({ messages }) => messageOf(await ask({ prompt: promptOf(messages), model: model.id }, options?.signal)),
+				async ({ messages }) => {
+					const system = JSON.stringify(messages.filter(({ role }) => role === "system"));
+
+					return messageOf(await ask({ prompt: promptOf(messages), model: model.id, system }, options?.signal));
+				},
 			]);
 
 			return provider.provider.streamSimple(model, context, options);

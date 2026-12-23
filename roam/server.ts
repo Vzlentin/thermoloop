@@ -108,6 +108,7 @@ export default defineFacet((host, self) => {
 					return inSession(input.key, (runs, root) => runs.answer(input, root), ctx);
 				},
 				stop: (input, ctx) => inSession(input.key, (runs, root) => runs.stop(input, root), ctx),
+				sessionOf: (input, ctx) => store.sessionOf(input, ctx),
 			};
 		},
 		{

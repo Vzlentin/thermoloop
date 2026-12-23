@@ -72,6 +72,8 @@ export const Runs = thermoloopPlugin.remote("runs", {
 		show: verbMethod("show"),
 		answer: verbMethod("answer"),
 		stop: verbMethod("stop"),
+		/** The session of the run `key`. */
+		sessionOf: method(obj({ key: str() }), union([SessionId, nul()])),
 	},
 });
 
@@ -102,8 +104,13 @@ export const RunIndex = thermoloopPlugin.remote("run-index", {
 	methods: { report: method(obj({ runs: arr(View) }), nul()) },
 });
 
-/** The entry that shows a run in the main conversation of its session. */
-export const RunEntry = thermoloopPlugin.entry<{ key: string }>("run");
+/** The entry that shows a run live to people. `session` is the one of the run, when the entry is in another one. */
+export const RunEntry = thermoloopPlugin.entry<{ key: string; session?: SessionId }>("run");
+
+/** What people see of a message about a run, which is for the agent. The entry of the run has the rest. */
+export type Headline = { readonly title: string; readonly what: "question" | "end" };
+
+export const NewsEntry = thermoloopPlugin.entry<Headline>("news");
 
 const DAY_MS = 86_400_000;
 

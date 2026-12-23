@@ -46,6 +46,9 @@ const INSTALLED = [
 
 const FAKE_MODEL = fileURLToPath(new URL("fake-model", import.meta.url));
 
+/** A request to the model, with the system prompt. */
+type RoamTurn = FakeTurn & Pick<ModelRequest, "system">;
+
 export interface RoamHost extends Omit<HostUnderTest, "turns"> {
 	/** Starts a run from `from`, or from Pi itself. */
 	start(request: StartRequest, from?: WorkspaceId): Promise<RunView>;
@@ -55,7 +58,7 @@ export interface RoamHost extends Omit<HostUnderTest, "turns"> {
 	readonly pi: WorkspaceId;
 	readonly cwd: FolderPath;
 	readonly model: ModelChoice;
-	turns(answer: (turn: FakeTurn) => ModelAnswer | Promise<ModelAnswer>): void;
+	turns(answer: (turn: RoamTurn) => ModelAnswer | Promise<ModelAnswer>): void;
 	/** Runs `call` as the owner, over a link as a page has. */
 	asOwner<T>(call: (ctx: RootCtx) => Promise<T>): Promise<T>;
 	/** The sessions that have a process now. */
@@ -71,7 +74,7 @@ export async function openRoamHost(): Promise<RoamHost> {
 	const cwd = join(folder, "work");
 	const repo = join(folder, "thermoloop");
 	const environment = { HOME: process.env.HOME };
-	let answer: (turn: FakeTurn) => ModelAnswer | Promise<ModelAnswer> = () => ({ fail: "the test expects no turn" });
+	let answer: (turn: RoamTurn) => ModelAnswer | Promise<ModelAnswer> = () => ({ fail: "the test expects no turn" });
 
 	await mkdir(configDir, { recursive: true });
 	await mkdir(cwd);
@@ -84,9 +87,9 @@ export async function openRoamHost(): Promise<RoamHost> {
 		const chunks: Buffer[] = [];
 
 		for await (const chunk of request) chunks.push(chunk);
-		const { prompt, model: id }: ModelRequest = JSON.parse(Buffer.concat(chunks).toString());
+		const { prompt, model: id, system }: ModelRequest = JSON.parse(Buffer.concat(chunks).toString());
 
-		response.end(JSON.stringify(await answer({ prompt, model: `faux/${id}` })));
+		response.end(JSON.stringify(await answer({ prompt, model: `faux/${id}`, system })));
 	});
 
 	model.listen(0, "127.0.0.1");

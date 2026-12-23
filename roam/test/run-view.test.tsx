@@ -2,7 +2,7 @@
 // entry of a run. `Runs` is a stand-in of the test, whose `show` answers what the test sets.
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
-import { allow, BACKGROUND_CONTEXT as context, constant } from "@earendil-works/pi-roam/v1";
+import { allow, BACKGROUND_CONTEXT as context, constant, invalid } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { type PageStandIns, pageStandIns, type StandIn } from "@earendil-works/pi-roam/v1/testing/page";
@@ -10,11 +10,13 @@ import { useRegistry } from "@earendil-works/pi-roam/v1/web";
 import { EntryRenderers, OpenConversationProvider } from "@earendil-works/pi-roam/v1/web/transcript";
 import { waitFor, within } from "@testing-library/dom";
 import type { RunDetail, RunView } from "../../workflows/verbs.ts";
-import { RunEntry, Runs } from "../contract.ts";
+import { NewsEntry, RunEntry, Runs } from "../contract.ts";
 import roamWeb from "../web.tsx";
 
 const session = ids.session("run-session");
 const KEY = "judge-12";
+/** The key of a run whose session was removed. */
+const GONE = "gone";
 const T0 = Date.UTC(2025, 0, 1, 9, 0, 0);
 
 const RUN: RunView = {
@@ -117,6 +119,8 @@ function runsStandIn(shown: Shown): StandIn {
 						show: async (input) => {
 							calls.record(call("show", input));
 
+							if (input.key === GONE) throw invalid("args", `no run ${input.key}`);
+
 							return shown.next(input.wait);
 						},
 						stop: async (input) => {
@@ -128,6 +132,7 @@ function runsStandIn(shown: Shown): StandIn {
 						start: (input, ctx) => calls.answer(call("start", input), ctx),
 						list: (input, ctx) => calls.answer(call("list", input), ctx),
 						answer: (input, ctx) => calls.answer(call("answer", input), ctx),
+						sessionOf: (input, ctx) => calls.answer(call("sessionOf", input), ctx),
 					};
 				},
 				{ admit: () => constant(allow({})) },
@@ -145,22 +150,21 @@ afterEach(async () => {
 	shown = undefined;
 });
 
-/** The entry of the run, as a transcript draws it. */
-function Entry() {
-	const Render = useRegistry(EntryRenderers)?.get(RunEntry.kind)?.value.component;
+/** An entry, as a transcript draws it. */
+function Entry({ kind, data }: { readonly kind: string; readonly data: Record<string, string> }) {
+	const Render = useRegistry(EntryRenderers)?.get(kind)?.value.component;
 
 	return Render === undefined ? null : (
-		<Render
-			entry={{ kind: RunEntry.kind, data: { key: KEY } }}
-			committed={undefined}
-			session={session}
-			conversation={"main" as ConversationKey}
-		/>
+		<Render entry={{ kind, data }} committed={undefined} session={session} conversation={"main" as ConversationKey} />
 	);
 }
 
-/** The page with the view of the run, whose `show` answers `detail` first. `opened` gets each conversation opened. */
-async function opened(detail: RunDetail, opened: string[] = []): Promise<{ page: PageStandIns; shown: Shown }> {
+/** The page with an entry, whose `show` answers `detail` first. `opened` gets each conversation opened. */
+async function opened(
+	detail: RunDetail,
+	opened: string[] = [],
+	entry: Parameters<typeof Entry>[0] = { kind: RunEntry.kind, data: { key: KEY } },
+): Promise<{ page: PageStandIns; shown: Shown }> {
 	shown = new Shown(detail);
 	page = await pageStandIns(
 		{
@@ -172,7 +176,7 @@ async function opened(detail: RunDetail, opened: string[] = []): Promise<{ page:
 	);
 	page.render(
 		<OpenConversationProvider value={(conversation) => opened.push(conversation)}>
-			<Entry />
+			<Entry {...entry} />
 		</OpenConversationProvider>,
 	);
 
@@ -215,6 +219,49 @@ it("opens an agent and a child run", async () => {
 			on.log.calls.some(({ method, args }) => method === "show" && (args as { key: string }).key === "land-12"),
 		),
 	);
+	assert.deepEqual(on.errors, []);
+});
+
+it("leads to the session of the run from another chat, which cannot open its agents", async () => {
+	const conversations: string[] = [];
+	const { page: on } = await opened(DETAIL, conversations, {
+		kind: RunEntry.kind,
+		data: { key: KEY, session: "another-session" },
+	});
+	const title = await on.screen.findByRole("link", { name: RUN.title });
+
+	assert.match(title.getAttribute("href") ?? "", /another-session/);
+	assert.match(bodyText(), /Review the diff/);
+	assert.ok(on.screen.queryByRole("button", { name: /Review the diff/ }) === null);
+	assert.deepEqual(on.errors, []);
+});
+
+it("says that a run is gone when the server does not know it", async () => {
+	const { page: on } = await opened(DETAIL, [], { kind: RunEntry.kind, data: { key: GONE, session: "removed" } });
+
+	await on.screen.findByText(/gone/);
+	assert.ok(!bodyText().includes("Trying again"));
+	assert.deepEqual(on.errors, []);
+});
+
+it("says in one line what a message about a run is", async () => {
+	const { page: on } = await opened(DETAIL, [], { kind: NewsEntry.kind, data: { title: RUN.title, what: "end" } });
+
+	await on.screen.findByText(/Judge calibre#12.*ended/);
+	assert.deepEqual(on.errors, []);
+});
+
+it("leaves a command that failed to the commands, while the run goes on and after", async () => {
+	const failed = { ...DETAIL.steps[0]!, state: "failed", error: "no pull request" } as const;
+	const { page: on, shown: run } = await opened({ ...RUNNING, steps: [failed, ...DETAIL.steps.slice(1, 3)] });
+
+	await on.screen.findByText(/Review the diff/);
+	assert.ok(!bodyText().includes("no pull request"));
+	run.set({ ...run.detail, run: { ...run.detail.run, state: "completed", endedAt: T0 } });
+	await on.user.click(await on.screen.findByRole("button", { name: /Steps/ }));
+	await on.user.click(await on.screen.findByRole("button", { name: /review/ }));
+	await on.user.click(await on.screen.findByRole("button", { name: /1 command/ }));
+	await on.screen.findByText(/no pull request/);
 	assert.deepEqual(on.errors, []);
 });
 

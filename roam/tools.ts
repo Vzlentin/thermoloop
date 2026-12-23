@@ -6,6 +6,7 @@ import { answered, type CodeModeTool } from "@earendil-works/pi-roam/v1/worker/h
 import type { VerbName } from "../workflows/verbs.ts";
 import { Runs, schemasOf, type VerbInput, type VerbOutput, WorkflowsKind } from "./contract.ts";
 import type { RootCtx } from "./principal.ts";
+import { showRun } from "./run-entry.ts";
 import type { Sources } from "./sources.ts";
 
 export const DESCRIPTION =
@@ -15,9 +16,9 @@ const DESCRIPTIONS: Readonly<Record<VerbName, string>> = {
 	start:
 		"Starts a run of a workflow of the project or of the kit, in a new session next to yours, and answers at once. " +
 		"The same `key` gives the same run, so repeat a start with its key. The agents of the run use your model, unless " +
-		"the config gives a role another one. You need bash on the machine of the server, where the run works. When the run asks " +
-		"a question or ends, a message comes to this chat: do not wait for it with `show`. An agent of a run gets no " +
-		"message, and waits with `show`.",
+		"the config gives a role another one. You need bash on the machine of the server, where the run works. The person sees " +
+		"the run live in this chat, with its result. When the run asks a question or ends, a message comes to this chat: do " +
+		"not wait for it with `show`. An agent of a run gets no message, and waits with `show`.",
 	list: "Lists the runs of this Pi, the newest first.",
 	show:
 		"Shows a run with its steps and its log. With `wait`, it answers once the run ends or asks a question, or after that " +
@@ -42,7 +43,17 @@ export function verbTools(sources: Sources): readonly CodeModeTool[] {
 				...(shell === undefined ? {} : { shell }),
 			};
 
-			return chord(async (ctx) => (await runs(ctx)).start(start, ctx), context);
+			const { run, session } = await chord(async (ctx) => {
+				const all = await runs(ctx);
+
+				return { run: await all.start(start, ctx), session: await all.sessionOf({ key: request.key }, ctx) };
+			}, context);
+
+			// The harness is open while one of its tools runs.
+			if (session !== null)
+				await showRun(sources.settings, sources.harness.value!.durable, { key: run.key, session }, context);
+
+			return run;
 		}),
 		verbTool("list", "safe", (input, _api, context) =>
 			chord(async (ctx) => (await runs(ctx)).list(input, ctx), context),

@@ -3,26 +3,40 @@ import { agentTool, type SessionId, Workspace, type WorkspaceId } from "@earendi
 import type { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { RunView } from "../workflows/verbs.ts";
-import { reportOf, WorkflowsKind } from "./contract.ts";
+import { type Headline, NewsEntry, reportOf, WorkflowsKind } from "./contract.ts";
 import { thermoloopPlugin } from "./plugin.ts";
 import type { RootCtx } from "./principal.ts";
 
 /** One message. `id` is the same at each report of the same change, so Pi Roam places it once. */
-export type News = { readonly id: string; readonly text: string };
+export type News = {
+	readonly id: string;
+	/** For the agent. */
+	readonly text: string;
+	/** For people. */
+	readonly shown: Headline;
+};
 
 const ENDED: readonly RunView["state"][] = ["completed", "failed", "stopped"];
 
 /** What changed from `before` to `run` that the chat must know. `session` is the session of the run. */
 export function newsOf(session: SessionId, before: RunView | undefined, run: RunView): News[] {
 	const news: News[] = [];
-	const { question } = run;
+	const { question, title } = run;
 
 	if (question !== undefined && question.id !== before?.question?.id) {
-		news.push({ id: `thermoloop:${session}:${run.key}:question:${question.id}`, text: questionText(run, question) });
+		news.push({
+			id: `thermoloop:${session}:${run.key}:question:${question.id}`,
+			text: questionText(run, question),
+			shown: { title, what: "question" },
+		});
 	}
 
 	if (ENDED.includes(run.state) && (before === undefined || !ENDED.includes(before.state))) {
-		news.push({ id: `thermoloop:${session}:${run.key}:end`, text: endText(run) });
+		news.push({
+			id: `thermoloop:${session}:${run.key}:end`,
+			text: endText(run),
+			shown: { title, what: "end" },
+		});
 	}
 
 	return news;
@@ -41,9 +55,14 @@ export async function tell(
 		if (kind !== SessionWorkspace.name) return;
 		const control = await root.get(SessionControl, { session: from as SessionId });
 
-		for (const { id, text } of news) {
+		for (const { id, text, shown } of news) {
 			await control.send(
-				{ text, author: { kind: "plugin", plugin: thermoloopPlugin.name, name: "Workflows" }, requestId: id },
+				{
+					text,
+					author: { kind: "plugin", plugin: thermoloopPlugin.name, name: "Workflows" },
+					entry: { kind: NewsEntry.kind, data: shown },
+					requestId: id,
+				},
 				root,
 			);
 		}
@@ -56,10 +75,13 @@ function questionText({ key, workflow }: RunView, { id, text }: { id: number; te
 	return `Workflow run ${key} (${workflow}) asks question ${id}:\n${text}\n\nShow the question to the person. The person can also answer it on its card in the Inbox. Give the words of the person with: ${call}`;
 }
 
+const SEEN =
+	"The person sees this result in the chat. Do not repeat it: say in a sentence or two what it means for what they asked, and what comes next.";
+
 function endText(run: RunView): string {
 	const { key, workflow, state, title, exit, error } = run;
 	const status = exit === undefined ? "" : `, exit ${exit}`;
 	const outcome = state === "completed" ? reportOf(run.result) : state === "failed" ? [error ?? "no reason"] : [];
 
-	return [`Workflow run ${key} (${workflow}) ${state}${status}: ${title}`, ...outcome].join("\n");
+	return [`Workflow run ${key} (${workflow}) ${state}${status}: ${title}`, ...outcome, "", SEEN].join("\n");
 }

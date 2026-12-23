@@ -7,12 +7,10 @@ import {
 	contribute,
 	defineFacet,
 	deny,
-	type RegistryValue,
 	reportError,
 	until,
 	untilAborted,
 } from "@earendil-works/pi-roam/v1";
-import { conversationId } from "@earendil-works/pi-roam/v1/harness";
 import { CODEMODE_TOOL_NAME, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
 import {
 	HarnessPlugins,
@@ -24,10 +22,12 @@ import {
 	switchesTools,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import type { RunView } from "../workflows/verbs.ts";
-import { RunEntry, RunIndex, SessionRuns, VERB_SWITCHES, WorkflowsKind } from "./contract.ts";
+import { RunIndex, SessionRuns, VERB_SWITCHES, WorkflowsKind } from "./contract.ts";
 import { type Flows, flowsOf } from "./flows.ts";
 import { thermoloopPlugin } from "./plugin.ts";
 import { type Reports, reportRuns } from "./reports.ts";
+import { showRun } from "./run-entry.ts";
+import { runSection } from "./run-section.ts";
 import type { Sources } from "./sources.ts";
 import { DESCRIPTION, verbTools } from "./tools.ts";
 
@@ -54,7 +54,7 @@ export default defineFacet((host, self) => {
 		const flows = flowsOf(sources);
 		const installed = part.writable<Installed | undefined>(undefined);
 
-		part.contribute(HarnessPlugins, [flows.extension]);
+		part.contribute(HarnessPlugins, [flows.extension, runSection(sources.settings)]);
 		part.contribute(InstalledRuns, installed);
 		switchedTools(part, WorkflowsKind, verbTools(sources));
 
@@ -143,7 +143,7 @@ export default defineFacet((host, self) => {
 							return refused(error instanceof Error ? error.message : String(error));
 						}
 
-						await showRun(open, settings, run.key, ctx);
+						await showRun(settings, open.durable, { key: run.key }, ctx);
 
 						return { kind: "started" as const, run };
 					}, ctx),
@@ -161,28 +161,6 @@ export default defineFacet((host, self) => {
 		},
 	);
 });
-
-/**
- * Writes the entry that shows the run `key` in the main conversation of the session, one time per key. It starts no
- * turn and adds nothing to the context of the model.
- */
-async function showRun(
-	{ durable }: OpenHarness,
-	settings: RegistryValue<SessionSettings | undefined | null>,
-	key: string,
-	context: Context,
-): Promise<void> {
-	const now = await until(settings, (value) => value !== undefined, context);
-
-	if (now?.known !== true) throw new Error("this worker has no session");
-	const main = await durable.conversation(conversationId(now.main), context);
-
-	if (main === undefined) throw new Error("the session has no main conversation");
-	await main.submit(
-		{ type: "write", requestId: `thermoloop:run:${key}`, entry: { kind: RunEntry.kind, data: { key } } },
-		context,
-	);
-}
 
 /** The tools that a run needs and that the session does not have. The wait for a session ends also when it is not ready. */
 async function missingTools({ extension }: Flows, { durable }: OpenHarness, context: Context): Promise<string[]> {

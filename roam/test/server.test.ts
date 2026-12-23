@@ -22,9 +22,8 @@ import { CodemodeKind } from "@earendil-works/pi-roam/v1/harness";
 import { makeThing, makeWorkspace, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { CodingToolsKind } from "@earendil-works/pi-roam/v1/tools";
-import { RunQuestion, Runs, SessionRuns } from "../contract.ts";
+import { RunEntry, RunQuestion, Runs, SessionRuns } from "../contract.ts";
 import { tell } from "../news.ts";
-import { thermoloopPlugin } from "../plugin.ts";
 import type { RootCtx } from "../principal.ts";
 import { RunStore } from "../store.ts";
 import { eventually, onRoam, type RoamHost } from "./roam-host.ts";
@@ -559,7 +558,10 @@ it("sends no message to any session for a run that a person starts", () =>
 
 		await eventually(host.idle, (idle) => idle);
 		assert.deepEqual(prompts, []);
-		assert.ok(!(await kindsIn(host, chat)).includes("pi.assistant"), "the chat took a turn");
+		const kinds = await kindsIn(host, chat);
+
+		assert.ok(!kinds.includes("pi.assistant"), "the chat took a turn");
+		assert.ok(!kinds.includes(RunEntry.kind), "the chat shows the run");
 	}));
 
 it("sends no message for a run that an agent of a run starts", () =>
@@ -594,7 +596,7 @@ it("places a message once when the server sends it again", () =>
 	onRoam(async (host) => {
 		const chat = await makeSession(host, await makeProject(host));
 		const prompts: string[] = [];
-		const news = [{ id: "thermoloop:again", text: "THE NEWS" }];
+		const news = [{ id: "thermoloop:again", text: "THE NEWS", shown: { title: "A run", what: "end" } }] as const;
 
 		host.turns(({ prompt }) => {
 			prompts.push(prompt);
@@ -613,12 +615,11 @@ it("places a message once when the server sends it again", () =>
 
 it("shows the run in the main conversation of its session with one entry, also after a second start", () =>
 	onRoam(async (host) => {
-		const kind = thermoloopPlugin.id("run");
 		const request = inline(host, "shown", "await sleep(3600000);");
 
 		await host.start(request);
 		const session = await onlySession(host);
-		const isRun = (kinds: string[]) => kinds.filter((each) => each === kind).length;
+		const isRun = (kinds: string[]) => kinds.filter((kind) => kind === RunEntry.kind).length;
 
 		await eventually(
 			() => kindsIn(host, session),
@@ -627,6 +628,87 @@ it("shows the run in the main conversation of its session with one entry, also a
 		await host.start(request);
 		await eventually(host.idle, (idle) => idle);
 		assert.equal(isRun(await kindsIn(host, session)), 1);
+	}));
+
+it("shows a run once in the main conversation of the chat whose subagent started it", () =>
+	onRoam(async (host) => {
+		const chat = await makeSession(host, await makeProject(host));
+		const prompts: string[] = [];
+		const start = `await ${TOOLS}__start(${JSON.stringify(inline(host, "shown", "return 1;"))}); return "STARTED";`;
+
+		host.turns(({ prompt }) => {
+			prompts.push(prompt);
+
+			if (prompt.includes("Go.")) {
+				return {
+					script: `await tools.pi__subagents__tools__spawn({ name: "helper", task: "start the run", wait: true });\n${start}`,
+				};
+			}
+
+			return prompt.includes("start the run") ? { script: start } : { text: "Noted." };
+		});
+		await go(host, chat);
+		await eventually(
+			async () => prompts.filter((prompt) => prompt.includes("Script completed")),
+			(found) => found.length === 2,
+		);
+		await host.show("shown", 60_000);
+		await eventually(host.idle, (idle) => idle);
+		const [session] = (await host.sessions()).filter((each) => each !== chat);
+
+		const shown = (await entriesIn(host, chat)).flatMap((entry) => {
+			const { kind, data } = entry as { kind: string; data: unknown };
+
+			return kind === RunEntry.kind ? [data] : [];
+		});
+
+		assert.deepEqual(shown, [{ key: "shown", session }]);
+	}));
+
+it("tells the main agent of the session of a run about the run, and no other agent", () =>
+	onRoam(async (host) => {
+		const chat = await makeSession(host, host.pi);
+		const systems = new Map<string, string>();
+		const read = `return (await ${TOOLS}__show({ key: "known" })).run.result;`;
+		const long = "x".repeat(5_000);
+
+		host.turns(({ prompt, system }) => {
+			const asked = ["Go.", "say hello", "Script completed"].find((text) => prompt.includes(text)) ?? prompt;
+
+			systems.set(asked, system);
+
+			return asked === "Go." ? { script: read } : { text: asked === "say hello" ? "HELLO" : prompt };
+		});
+		await host.start({
+			...inline(host, "known", 'title("Fix the parser"); return "THE " + await agent("say hello");'),
+			args: { item: "Read `3 km` as one number", long },
+		});
+		await host.show("known", 60_000);
+		const [session] = (await host.sessions()).filter((each) => each !== chat);
+
+		assert.ok(session);
+		await go(host, session);
+		await eventually(
+			async () => systems.get("Script completed"),
+			(system) => system !== undefined,
+		);
+		const known = systems.get("Go.") ?? "";
+
+		for (const part of ["workflow run known of test: Fix the parser", "Read `3 km` as one number", host.cwd]) {
+			assert.ok(known.includes(part), part);
+		}
+
+		assert.ok(!known.includes(long), "a long argument is cut");
+		assert.ok(await countIn(host, session, "THE HELLO"), "the agent has the tools of the workflows");
+		assert.ok(!systems.get("say hello")?.includes("workflow run known"), "an agent of the run");
+
+		systems.clear();
+		await go(host, chat);
+		await eventually(
+			async () => systems.get("Go."),
+			(system) => system !== undefined,
+		);
+		assert.ok(!systems.get("Go.")?.includes("workflow run known"), "the agent of a chat");
 	}));
 
 it("says no more that a run waits once its question was answered or declined", () =>

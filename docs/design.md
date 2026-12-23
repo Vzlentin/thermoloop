@@ -70,7 +70,7 @@ Each host has its own store. pi-agents and pi-workflows never use the store of P
 | **It gets a home** | The harness host of the project | A new session in the project |
 | **The engine runs the script** | The same | The same |
 | **A step needs an agent** | The host starts a conversation | The plugin starts a subagent |
-| **You watch** | `/workflows` or `workflows attach <key>` opens an agent of the run in the TUI | The session of the run, on any device. It has the title of the run as its name, and an entry at the top of its chat shows the run live: its state, its result, its phases and a Stop button |
+| **You watch** | `/workflows` or `workflows attach <key>` opens an agent of the run in the TUI | The session of the run, on any device. It has the title of the run as its name, and an entry at the top of its chat shows the run live: its state, its result, its phases and a Stop button. The same entry is in the chat whose agent started it. The main agent of the session knows the run and answers questions about it |
 | **It asks you something** | The chat that started it, or the CLI | The Inbox, also on the phone, and a message to the chat whose agent started it |
 | **It waits** | No process | No process |
 | **It ends** | The result comes back to the chat that started it | A message with the result comes to the chat whose agent started it |
@@ -276,7 +276,8 @@ Not proven: a run of many hours, the CLI over Tailscale.
 Known:
 
 - A Pi Roam plugin may import a sibling folder of its repository by a relative path, and refuses a package linked from outside `node_modules`. So the folders import each other by relative paths, and `roam/` needs no build step.
-- How a run looks in Pi Roam: the start writes one entry of the run in the main conversation of its session. The entry holds only the key, and the page draws it from the verb `show`, live, for an owner of the Pi, with Stop. A write entry starts no turn and adds nothing to the context of the model. The coding app draws a session as its own transcript, so a view of the session or a header item does not show there, and the entry does.
+- How a run looks in Pi Roam: the start writes one entry of the run in the main conversation of its session, and the `start` tool writes one in the main conversation of the session that calls it. The entry holds only the key, and in the second place the session to open, and the page draws it from the verb `show`, live, for an owner of the Pi, with Stop. A write entry starts no turn and adds nothing to the context of the model. The coding app draws a session as its own transcript, so a view of the session or a header item does not show there, and the entry does. The message of a question or an end is for the agent: it is an entry of its own kind, which the page draws as one line.
+- What the main agent of the session of a run knows: a section of its prompt with the key, the title, the arguments and the folders, from the record of the run at each request. It holds no state, and names `show`. The section looks at the conversation that asks, so the agents of the run do not get it.
 
 ## 15. Open
 

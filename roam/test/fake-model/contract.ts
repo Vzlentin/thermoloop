@@ -6,7 +6,7 @@ export const fakePlugin = plugin("fake.model");
 export const ADDRESS = "THERMOLOOP_FAKE_MODEL";
 
 /** What a request tells the test process. */
-export type ModelRequest = { readonly prompt: string; readonly model: string };
+export type ModelRequest = { readonly prompt: string; readonly model: string; readonly system: string };
 
 /** The answer of the test process. `script` is a call of code mode. */
 export type ModelAnswer =

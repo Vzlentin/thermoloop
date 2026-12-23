@@ -1,18 +1,19 @@
-// The view of a run in the main conversation of its session, live: how it is and what came out, then its phases. The
-// phase that works now is open, and each other one is one line, which opens. Its data is the verb `show`, held at the
-// session.
+// The view of a run in its session and in the chat that started it, live: how it is and what came out, then its phases.
+// The phase that works now is open, and each other one is one line, which opens. Its data is the verb `show`, held at
+// the session that shows it.
 import { Markdown } from "@earendil-works/elanor-markdown/react";
 import {
 	Button,
 	Chip,
 	Heading,
+	Link,
 	Message,
 	ProgressiveDisclosure,
 	Stack,
 	Text,
 	Ticker,
 } from "@earendil-works/elanor-react";
-import { withAbortSignal, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { isChordError, type SessionId, withAbortSignal, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
 	CheckIcon,
@@ -29,12 +30,18 @@ import {
 	TerminalIcon,
 	useAction,
 	useHeld,
+	useLinks,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
-import { type EntryRendererProps, useOpenConversation, WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
+import {
+	type EntryRendererProps,
+	OpenConversationProvider,
+	useOpenConversation,
+	WorkingMark,
+} from "@earendil-works/pi-roam/v1/web/transcript";
 import { Fragment, type ReactNode, useEffect, useEffectEvent, useState } from "react";
 import type { RunDetail, RunView, StepView } from "../workflows/verbs.ts";
-import { reportOf, Runs } from "./contract.ts";
+import { type Headline, reportOf, Runs } from "./contract.ts";
 import { messages } from "./messages.ts";
 
 /** How long a `show` of a running run waits for its end or its question. A change of phase shows after it. */
@@ -47,14 +54,23 @@ const NO_READ = [] as const;
 type Shown =
 	| { readonly kind: "loading" }
 	| { readonly kind: "failed" }
+	| { readonly kind: "gone" }
 	| { readonly kind: "ready"; readonly detail: RunDetail };
 
 type Plain = PlainAccess<typeof Runs>;
 
 type Span = { readonly startedAt: number; readonly endedAt?: number | undefined };
 
+/** What a chat shows of a message about a run. */
+export function NewsEntryView({ entry }: EntryRendererProps<Headline>) {
+	const { t } = useMessages(messages);
+	const { title, what } = entry.data;
+
+	return <Text>{t(what === "end" ? "newsEnd" : "newsQuestion", title)}</Text>;
+}
+
 /** The entry of a run in the transcript. */
-export function RunEntryView({ entry, session }: EntryRendererProps<{ key: string }>) {
+export function RunEntryView({ entry, session }: EntryRendererProps<{ key: string; session?: SessionId }>) {
 	const { t } = useMessages(messages);
 	const hold = useHeld(Runs, { workspace: session as WorkspaceId }, NO_READ);
 
@@ -66,23 +82,37 @@ export function RunEntryView({ entry, session }: EntryRendererProps<{ key: strin
 		case "failed":
 			return <ErrorLine text={hold.error} />;
 		case "ready":
-			return <LiveRun runs={hold.held.plain} run={entry.data.key} />;
+			return <LiveRun runs={hold.held.plain} run={entry.data.key} elsewhere={entry.data.session} />;
 	}
 }
 
-function LiveRun({ runs, run: key }: { readonly runs: Plain; readonly run: string }) {
+/** `elsewhere` is the session of the run, when another one shows it: only the session of the run can open its agents. */
+function LiveRun({
+	runs,
+	run: key,
+	elsewhere,
+}: {
+	readonly runs: Plain;
+	readonly run: string;
+	readonly elsewhere: SessionId | undefined;
+}) {
 	const { t } = useMessages(messages);
+	const links = useLinks();
 	const shown = useShown(runs, key);
 
 	if (shown.kind !== "ready") return <Unread shown={shown} />;
 	const { run, steps } = shown.detail;
 	const phases = <Phases runs={runs} run={run} steps={steps} />;
 
-	return (
+	const view = (
 		<Stack align="stretch" gap="medium">
 			<Stack align="stretch" gap="small">
 				<Heading level={3} size={5}>
-					{run.title}
+					{elsewhere === undefined ? (
+						run.title
+					) : (
+						<Link href={links.href({ kind: "workspace", workspace: elsewhere })}>{run.title}</Link>
+					)}
 				</Heading>
 				<Stack align="center" direction="row" gap="small">
 					<State run={run} />
@@ -116,6 +146,8 @@ function LiveRun({ runs, run: key }: { readonly runs: Plain; readonly run: strin
 			)}
 		</Stack>
 	);
+
+	return elsewhere === undefined ? view : <OpenConversationProvider value={undefined}>{view}</OpenConversationProvider>;
 }
 
 /** A run that a run started, below the line that names it. */
@@ -135,7 +167,14 @@ function ChildRun({ runs, run }: { readonly runs: Plain; readonly run: string })
 function Unread({ shown }: { readonly shown: Exclude<Shown, { kind: "ready" }> }) {
 	const { t } = useMessages(messages);
 
-	return shown.kind === "loading" ? <Text>{t("runLoading")}</Text> : <ErrorLine text={t("runUnread")} />;
+	switch (shown.kind) {
+		case "loading":
+			return <Text>{t("runLoading")}</Text>;
+		case "gone":
+			return <Text>{t("runGone")}</Text>;
+		case "failed":
+			return <ErrorLine text={t("runUnread")} />;
+	}
 }
 
 function goesOn({ state }: RunView): boolean {
@@ -229,7 +268,10 @@ function Phases({
 	);
 }
 
-/** The steps of one phase. The commands that are done are one line, and none while the phase works. */
+/**
+ * The steps of one phase. The commands that ended are one line, and none while the phase works: a script can go on after
+ * a command that failed, and the outcome of the run has the failure that ended it.
+ */
 function Steps({
 	runs,
 	steps,
@@ -240,14 +282,14 @@ function Steps({
 	readonly now: boolean;
 }) {
 	const { t } = useMessages(messages);
-	const quiet = steps.filter(({ kind, state }) => kind === "sh" && state === "done");
+	const quiet = steps.filter(({ kind, state }) => kind === "sh" && state !== "running");
 
 	return (
 		<>
 			{now || quiet.length === 0 ? null : (
 				<Fold icon={<TerminalIcon />} words={t("commands", quiet.length)}>
 					{quiet.map((step) => (
-						<Line key={step.id} words={step.label} span={step} />
+						<Step key={step.id} runs={runs} step={step} />
 					))}
 				</Fold>
 			)}
@@ -374,7 +416,12 @@ function useShown(runs: Plain, key: string): Shown {
 
 		const next = async (wait: number | undefined): Promise<void> => {
 			const answer = await read((ctx) =>
-				runs.show(wait === undefined ? { key } : { key, wait }, withAbortSignal(ended.signal, ctx)),
+				runs
+					.show(wait === undefined ? { key } : { key, wait }, withAbortSignal(ended.signal, ctx))
+					.catch((error: unknown) => {
+						if (isChordError(error) && error.code === "invalid") return undefined;
+						throw error;
+					}),
 			);
 
 			if (ended.signal.aborted) return;
@@ -382,6 +429,12 @@ function useShown(runs: Plain, key: string): Shown {
 			if (answer.kind === "failed") {
 				setShown({ key, shown: { kind: "failed" } });
 				timer = setTimeout(() => void next(undefined), POLL_MS);
+
+				return;
+			}
+
+			if (answer.value === undefined) {
+				setShown({ key, shown: { kind: "gone" } });
 
 				return;
 			}
