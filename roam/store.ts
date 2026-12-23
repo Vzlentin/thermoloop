@@ -335,8 +335,9 @@ export function serveRunStore(host: ServerHost): void {
 				}, ctx);
 
 				for (const { from, news } of told) {
-					// A session that is gone takes no news, and the index goes on.
-					await tell(runtime, from, news, ctx).catch((error: unknown) =>
+					// The session of a run that asks can close its link while the chat still takes the news, so they do not end
+					// with its call. A chat that is gone takes no news, and the index goes on.
+					await tell(runtime, from, news, BACKGROUND_CONTEXT).catch((error: unknown) =>
 						reportError("thermoloop: tell the chat of a run", error, BACKGROUND_CONTEXT),
 					);
 				}

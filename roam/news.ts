@@ -1,12 +1,11 @@
 // Tells the chat whose agent started a run that the run asks a question or ended, with a message that starts a turn.
-import { agentTool, type SessionId, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { agentTool, type Context, type SessionId, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { RunView } from "../workflows/verbs.ts";
 import { again } from "./again.ts";
 import { goesOn, type Headline, NewsEntry, reportOf, WorkflowsKind } from "./contract.ts";
 import { thermoloopPlugin } from "./plugin.ts";
-import type { RootCtx } from "./principal.ts";
 
 /** One message. `id` is the same at each report of the same change, so Pi Roam places it once. */
 export type News = {
@@ -49,7 +48,7 @@ export function tell(
 	runtime: { readonly value: Pick<ServerRuntime, "host"> },
 	from: WorkspaceId,
 	news: readonly News[],
-	ctx: RootCtx,
+	ctx: Context,
 ): Promise<void> {
 	return again(() => send(runtime, from, news, ctx), ctx);
 }
@@ -58,7 +57,7 @@ async function send(
 	runtime: { readonly value: Pick<ServerRuntime, "host"> },
 	from: WorkspaceId,
 	news: readonly News[],
-	ctx: RootCtx,
+	ctx: Context,
 ): Promise<void> {
 	await runtime.value.host.root(async (root) => {
 		const { kind } = (await root.get(Workspace, { workspace: from })).info.value;
