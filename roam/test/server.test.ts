@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { it } from "node:test";
 import {
 	BACKGROUND_CONTEXT as context,
+	ChordError,
 	Request,
 	RequestInbox,
 	type SessionId,
@@ -546,6 +547,29 @@ it("places a message once when the server sends it again", () =>
 		await eventually(host.idle, (idle) => idle);
 		assert.equal(await countIn(host, chat, "THE NEWS"), 1);
 		assert.equal(prompts.filter((prompt) => prompt.includes("THE NEWS")).length, 1);
+	}));
+
+it("sends a message again, and places it once, when the link to the chat closes before the answer", () =>
+	onRoam(async (host) => {
+		const chat = await makeSession(host, await makeProject(host));
+		const news = [{ id: "thermoloop:cut", text: "THE NEWS", shown: { title: "A run", what: "end" } }] as const;
+		const { host: server } = (await host.server.host.registry(ServerRuntime, context)).value;
+		let sent = 0;
+
+		host.turns(() => ({ text: "Noted." }));
+		const root: typeof server.root = async (...args) => {
+			const answer = await server.root(...args);
+
+			if (++sent === 1) throw new ChordError({ code: "unavailable", message: "the link closed" });
+
+			return answer;
+		};
+		const cut = { value: { host: Object.assign(Object.create(server), { root }) } };
+
+		await server.root((ctx) => tell(cut, chat, news, ctx), context);
+		await eventually(host.idle, (idle) => idle);
+		assert.equal(sent, 2);
+		assert.equal(await countIn(host, chat, "THE NEWS"), 1);
 	}));
 
 it("shows a run once in the main conversation of the chat whose subagent started it", () =>

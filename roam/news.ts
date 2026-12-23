@@ -1,5 +1,6 @@
 // Tells the chat whose agent started a run that the run asks a question or ended, with a message that starts a turn.
-import { agentTool, type SessionId, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { setTimeout } from "node:timers/promises";
+import { agentTool, isChordError, type SessionId, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { RunView } from "../workflows/verbs.ts";
@@ -40,9 +41,32 @@ export function newsOf(session: SessionId, before: RunView | undefined, run: Run
 	return news;
 }
 
-/** Sends `news` to the main conversation of `from`, as the server, when `from` is a session. */
+/** How often `tell` sends again when the link to the session closes, and its first pause, which doubles. */
+const TRIES = 6;
+const PAUSE_MS = 100;
+
+/**
+ * Sends `news` to the main conversation of `from`, as the server, when `from` is a session. The process of an idle
+ * session can end while a message is on its way, so a closed link sends all of them again, to the next process.
+ */
 export async function tell(
-	runtime: { readonly value: ServerRuntime },
+	runtime: { readonly value: Pick<ServerRuntime, "host"> },
+	from: WorkspaceId,
+	news: readonly News[],
+	ctx: RootCtx,
+): Promise<void> {
+	for (let tries = 1; ; tries++) {
+		try {
+			return await send(runtime, from, news, ctx);
+		} catch (error) {
+			if (!isChordError(error, "unavailable") || tries === TRIES) throw error;
+			await setTimeout(PAUSE_MS * 2 ** (tries - 1), undefined, { signal: ctx.abortSignal });
+		}
+	}
+}
+
+async function send(
+	runtime: { readonly value: Pick<ServerRuntime, "host"> },
 	from: WorkspaceId,
 	news: readonly News[],
 	ctx: RootCtx,

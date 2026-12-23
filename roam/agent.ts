@@ -9,6 +9,7 @@ import { BACKGROUND_CONTEXT, type Context, type JsonValue, until, withCancel } f
 import { type ConversationKey, conversationId, conversationKey, inputDraft } from "@earendil-works/pi-roam/v1/harness";
 import {
 	AssistantEntry,
+	type ConversationId,
 	defineTask,
 	type EntryId,
 	LiveDoc,
@@ -42,8 +43,8 @@ const REPLY = "reply";
 /** The key of the signal that ends a later turn. */
 const TURN = "turn";
 
-/** How long a stop waits for the name of a subagent whose spawn it cut off. */
-const REGISTER_MS = 2_000;
+/** How long a stop waits for the end of the spawn call that it cut off. */
+const CUT_OFF_MS = 2_000;
 
 type Details = { conversation: string };
 
@@ -99,7 +100,8 @@ class FirstTurn {
 	readonly #context: Context;
 	/** Unique in the session, so it finds the subagent also after a restart. */
 	readonly #name: string;
-	#spawning = false;
+	/** The call of the spawn tool. */
+	#spawned: TaskId | undefined;
 
 	constructor(sources: Sources, call: AgentCall, api: Api, context: Context) {
 		this.#sources = sources;
@@ -123,8 +125,9 @@ class FirstTurn {
 		const api = this.#api;
 		const args = await this.#spawnArgs();
 
-		this.#spawning = true;
 		const spawned = await api.executeTool(SPAWN, args, this.#context, { key: `spawn-${attempt}`, wait: false });
+
+		this.#spawned = spawned.taskId;
 
 		if ((await api.getTask(spawned.taskId, this.#context))?.state.status !== "terminal") {
 			const ended = spawned.result(this.#context);
@@ -271,29 +274,51 @@ class FirstTurn {
 	}
 
 	/**
-	 * A stop can come before the call parks, and only a parked call gets `cancel`. The spawn call can have registered the
-	 * subagent at the server just before, so this waits a moment for its name.
+	 * A stop can come before the call parks, and only a parked call gets `cancel`. The spawn call first makes the
+	 * conversation of the subagent and the task that starts it, and then registers its name at the server, which can take
+	 * long. So this looks for that task, once the spawn call can make none any more.
 	 */
 	async #stopWhenAborted(): Promise<void> {
-		if (this.#context.abortSignal?.aborted !== true || !this.#spawning) return;
+		if (this.#context.abortSignal?.aborted !== true) return;
 		const open = this.#sources.harness.value;
 
 		// The end of the worker aborts the call too, but then the agent goes on after the restart.
 		if (open === undefined || open.closing) return;
-		const task = await open.durable.getTask(this.#api.taskId, BACKGROUND_CONTEXT).catch(() => undefined);
+		const { durable } = open;
+		const task = await durable.getTask(this.#api.taskId, BACKGROUND_CONTEXT).catch(() => undefined);
 
 		if (task?.abortRequested !== true) return;
-		const { context, cancel } = withCancel(BACKGROUND_CONTEXT);
-		const timer = setTimeout(cancel, REGISTER_MS);
 
-		try {
-			const conversation = await this.#registration(context).catch(() => undefined);
+		if (this.#spawned !== undefined) {
+			const { context, cancel } = withCancel(BACKGROUND_CONTEXT);
+			const timer = setTimeout(cancel, CUT_OFF_MS);
 
-			if (conversation !== undefined) await stopAgent(this.#sources, conversation, BACKGROUND_CONTEXT);
-		} finally {
+			await durable.waitForTask(this.#spawned, context).catch(() => undefined);
 			clearTimeout(timer);
-			cancel();
 		}
+		const conversation = await durable.commit((tx) => this.#madeConversation(tx), BACKGROUND_CONTEXT);
+
+		if (conversation !== undefined) await stopAgent(this.#sources, conversation, BACKGROUND_CONTEXT);
+	}
+
+	/** The conversation that the spawn call made, also before the session lists it. Its first task has the name. */
+	async #madeConversation(tx: Tx): Promise<ConversationKey | undefined> {
+		const { conversationId: caller, taskId } = this.#api;
+		let cursor: Parameters<Tx["scanTasks"]>[2];
+
+		do {
+			const page = await tx.scanTasks({ conversationId: caller, order: "descending" }, 50, cursor);
+
+			for (const { id, input } of page.items) {
+				if (id <= taskId) return undefined;
+				const { name, to } = (input ?? {}) as { readonly name?: JsonValue; readonly to?: ConversationId };
+
+				if (name === this.#name && to !== undefined) return conversationKey(to);
+			}
+			cursor = page.next;
+		} while (cursor !== undefined);
+
+		return undefined;
 	}
 
 	/** The conversation of the subagent once the session lists it. */
