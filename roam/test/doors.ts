@@ -19,6 +19,7 @@ import type { RunView, StepView } from "../../workflows/verbs.ts";
 import * as contract from "../contract.ts";
 import type { RootCtx } from "../principal.ts";
 import type { RoamHost } from "./roam-host.ts";
+import { eventually } from "./roam-host.ts";
 
 /** A line of the list of runs. */
 export interface RunRow {
@@ -270,6 +271,11 @@ export async function sessionsBelow({ asOwner }: RoamHost, place: WorkspaceId): 
 	});
 }
 
+/** The names of the sessions below a place, with those of the runs. */
+export async function sessionsIn(host: RoamHost, workspace: WorkspaceId): Promise<string[]> {
+	return (await sessionsBelow(host, workspace)).map(({ name }) => name);
+}
+
 /** Removes a session, as the owner does. */
 export async function removeSession({ asOwner }: RoamHost, { session, parent }: Lived): Promise<void> {
 	await asOwner(async (ctx) => {
@@ -288,4 +294,22 @@ export async function removeModels({ asOwner, pi, model }: RoamHost): Promise<vo
 		assert.ok(workspace);
 		await workspace.removeThing({ thing: model.provider }, ctx);
 	});
+}
+
+/** Resolves once the run is in `state`. */
+export const untilState = (host: RoamHost, key: string, state: string) =>
+	eventually(
+		() => host.show(key),
+		({ run }) => run.state === state,
+	);
+
+/** Answers the question of a run, and resolves once it ended. */
+export async function answerRun(host: RoamHost, key: string, text: string): Promise<void> {
+	const { run } = await untilState(host, key, "waiting");
+
+	await host.answer(key, run.question?.id ?? 0, text);
+	await eventually(
+		() => host.show(key),
+		(detail) => detail.run.endedAt !== undefined,
+	);
 }

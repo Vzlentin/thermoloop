@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentCall } from "../host.ts";
@@ -49,6 +50,15 @@ async function until(host: HostUnderTest, key: string, done: (detail: RunDetail)
 		if (done(detail)) return detail;
 		assert.ok(Date.now() < end, `gave up on ${key}: ${JSON.stringify(detail)}`);
 		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+}
+
+/** Whether a process has the number `pid`. */
+function isAlive(pid: number): boolean {
+	try {
+		return process.kill(pid, 0);
+	} catch {
+		return false;
 	}
 }
 
@@ -410,10 +420,22 @@ return { out, failed: failed.error, yes: await ok("true"), no: await ok(["false"
 	{
 		name: "stops a run and the command it runs",
 		async run(host) {
-			await host.start(script(host, "stop", `await sh("sleep 3; touch late"); return 1;`));
-			await until(host, "stop", ({ steps }) => steps.length > 0);
+			const file = join(host.cwd, "shell");
+			const go = join(host.cwd, "go");
+			const command = "echo $$ > shell; while [ ! -e go ]; do sleep 0.05; done; touch late";
+
+			await host.start(script(host, "stop", `await sh(${JSON.stringify(command)}); return 1;`));
+			await until(host, "stop", () => existsSync(file) && readFileSync(file, "utf8").endsWith("\n"));
+			const shell = Number(readFileSync(file, "utf8"));
+
 			assert.equal((await host.stop("stop")).state, "stopped");
-			await new Promise((resolve) => setTimeout(resolve, 3500));
+
+			try {
+				await until(host, "stop", () => !isAlive(shell));
+			} finally {
+				await writeFile(go, "");
+			}
+
 			await assert.rejects(readFile(join(host.cwd, "late")));
 			assert.equal((await host.show("stop")).run.state, "stopped");
 		},

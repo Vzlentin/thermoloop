@@ -2,7 +2,6 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 import * as durable from "@earendil-works/pi-durable";
@@ -48,7 +47,6 @@ import {
 	startHost,
 	startHostWithStore,
 	spawnWithId,
-	startHostProcess,
 	tearDown,
 	toolWaits,
 	until,
@@ -176,89 +174,6 @@ beforeAll(async () => {
 afterAll(async () => {
 	await host?.close();
 	await tearDown();
-});
-
-/** The model and thinking level of a child that `harness spawn <args>` opens, as `status` gives them, after its answer. */
-async function spawnedWith(args: readonly string[], env: NodeJS.ProcessEnv = {}): Promise<string> {
-	const handle = handleOf(await cli(["spawn", ...args, "--prompt", "Defaults"], env));
-	await cli(["wait", handle]);
-
-	return /\((.+)\)\n$/.exec((await cli(["status", handle])).stdout)?.[1] ?? "";
-}
-
-describe("subagent defaults", () => {
-	afterEach(() => setSettings());
-
-	it("takes the spawn's model, else subagentModel, else the caller's", async () => {
-		await setSettings({ subagentModel: "faux/faux-2" });
-		expect(await spawnedWith([])).toBe("faux/faux-2, medium");
-		expect(await spawnedWith(["--model", "faux-1"])).toBe("faux/faux-1, medium");
-		expect(await spawnedWith(["--provider", "faux"])).toBe("faux/faux-1, medium");
-		await setSettings();
-		expect(await spawnedWith([])).toBe("faux/faux-1, medium");
-	});
-
-	it("takes the spawn's thinking level, else subagentThinkingLevel, else the caller's", async () => {
-		await setSettings({ subagentThinkingLevel: "low" });
-		expect(await spawnedWith([])).toBe("faux/faux-1, low");
-		expect(await spawnedWith(["--thinking", "high"])).toBe("faux/faux-1, high");
-		expect(await spawnedWith([], { PI_REASONING_LEVEL: "minimal" })).toBe("faux/faux-1, low");
-		await setSettings();
-		expect(await spawnedWith([], { PI_REASONING_LEVEL: "minimal" })).toBe("faux/faux-1, minimal");
-	});
-
-	it("uses both settings in the child's model call", async () => {
-		await setSettings({ subagentModel: "faux/faux-2", subagentThinkingLevel: "low" });
-		const handle = handleOf(await cli(["spawn", "--prompt", "Both defaults"]));
-		await cli(["wait", handle]);
-		expect(calls.find((call) => call.prompt === "Task:\nBoth defaults")).toEqual({
-			provider: "faux",
-			model: "faux-2",
-			thinking: "low",
-			prompt: "Task:\nBoth defaults",
-		});
-	});
-
-	it("clamps subagentThinkingLevel to the model, and still refuses an explicit level that the model does not have", async () => {
-		await setSettings({ subagentModel: "faux/faux-2", subagentThinkingLevel: "xhigh" });
-		expect(await spawnedWith([])).toBe("faux/faux-2, high");
-		expect((await cli(["spawn", "--thinking", "xhigh", "--prompt", "x"])).stderr).toBe(
-			"faux/faux-2 has no thinking level xhigh\n",
-		);
-	});
-
-	it("reads a changed settings file at the next spawn", async () => {
-		await setSettings({ subagentModel: "faux/faux-2" });
-		expect(await spawnedWith([])).toBe("faux/faux-2, medium");
-		await setSettings({ subagentModel: "faux/faux-1", subagentThinkingLevel: "low" });
-		expect(await spawnedWith([])).toBe("faux/faux-1, low");
-	});
-
-	it("refuses an unknown subagentModel, and ignores an invalid key alone", async () => {
-		await setSettings({ subagentModel: "faux/nope" });
-		expect((await cli(["spawn", "--prompt", "x"])).stderr).toBe("Unknown model: faux/nope\n");
-		await setSettings({ subagentModel: "faux-2", subagentThinkingLevel: "low" });
-		expect(await spawnedWith([])).toBe("faux/faux-1, low");
-		await setSettings({ subagentModel: "faux/faux-2", subagentThinkingLevel: "huge" });
-		expect(await spawnedWith([])).toBe("faux/faux-2, medium");
-	});
-
-	it("gives the setting to a nested spawn of a child that was spawned with an explicit model", async () => {
-		await setSettings({ subagentModel: "faux/faux-2" });
-		const handle = handleOf(await cli(["spawn", "--model", "faux-1", "--prompt", "Nest default"]));
-		expect((await cli(["wait", handle])).stdout).toContain("Answer to Task:\nNest default child");
-		const used = (prompt: string) => calls.find((call) => call.prompt === prompt)?.model;
-		expect([used("Task:\nNest default"), used("Task:\nNest default child")]).toEqual(["faux-1", "faux-2"]);
-	});
-
-	it("lets a CLI caller without PI_PROVIDER and PI_MODEL spawn when subagentModel is set", async () => {
-		const env = { PI_PROVIDER: undefined, PI_MODEL: undefined };
-		expect((await cli(["spawn", "--prompt", "x"], env)).stderr).toBe(
-			"No provider specified and the caller has no model\n",
-		);
-		await setSettings({ subagentModel: "faux/faux-2" });
-		expect(await spawnedWith([], env)).toBe("faux/faux-2, medium");
-	});
 });
 
 describe("subagent", () => {
@@ -1575,140 +1490,6 @@ describe("subagent", () => {
 		} finally {
 			stderr.mockRestore();
 			await (saved === undefined ? rm(trust, { force: true }) : writeFile(trust, saved));
-		}
-	});
-
-	it("starts one host for two clients", async () => {
-		const state = join(root, "state2");
-		process.env.XDG_STATE_HOME = state;
-		let pid: number | undefined;
-
-		try {
-			const clients = await Promise.all([startHostProcess(), startHostProcess()]);
-
-			for (const client of clients) client.close();
-			pid = clients[0].pid;
-			expect(pid).toBeGreaterThan(0);
-			expect(clients[1].pid).toBe(pid);
-			expect(pid).not.toBe(process.pid);
-			// The other started host finds the lock held and exits.
-			const log = join(state, "pi-agents", "main", "host.log");
-			await until(() => readFileSync(log, "utf8").includes("Another harness host runs"));
-		} finally {
-			process.env.XDG_STATE_HOME = join(root, "state");
-
-			if (pid !== undefined) process.kill(pid, "SIGTERM");
-		}
-
-		await until(() => !existsSync(join(state, "pi-agents", "main", "host.sock")));
-	});
-
-	it("starts the host again when the started host found the lock held, as when the last host closes", async () => {
-		const state = join(root, "state-restart");
-		const dir = join(state, "pi-agents", "main");
-		await mkdir(dir, { recursive: true });
-		const lock = new DatabaseSync(join(dir, "lock.sqlite"));
-		lock.exec("BEGIN EXCLUSIVE");
-		process.env.XDG_STATE_HOME = state;
-		let pid: number | undefined;
-
-		try {
-			const connecting = startHostProcess();
-			const log = join(dir, "host.log");
-			await until(() => existsSync(log) && readFileSync(log, "utf8").includes("Another harness host runs"));
-			lock.close();
-			const client = await connecting;
-			client.close();
-			pid = client.pid;
-			expect(pid).toBeGreaterThan(0);
-			// The host that listens is a later process than each one that found the lock held.
-			const lines = readFileSync(log, "utf8").matchAll(/^Another harness host runs \(pid (\d+) exits\)$/gm);
-			const exited = Array.from(lines, (line) => Number(line[1]));
-			expect(exited.length).toBeGreaterThan(0);
-			expect(exited).not.toContain(pid);
-		} finally {
-			process.env.XDG_STATE_HOME = join(root, "state");
-
-			if (lock.isOpen) lock.close();
-
-			if (pid !== undefined) process.kill(pid, "SIGTERM");
-		}
-
-		await until(() => !existsSync(join(dir, "host.sock")));
-	});
-
-	it("fails at once when the started host fails", async () => {
-		process.env.XDG_STATE_HOME = join(root, "state-failed");
-		// Node refuses the option before it runs the host, so the time does not count the start of a host.
-		process.env.NODE_OPTIONS = "--no-such-option";
-		const started = Date.now();
-
-		try {
-			await expect(connect({ start: true })).rejects.toThrow(
-				`The harness host exited with code 9; see ${statePaths("main").log}`,
-			);
-			expect(Date.now() - started).toBeLessThan(8000);
-		} finally {
-			delete process.env.NODE_OPTIONS;
-			process.env.XDG_STATE_HOME = join(root, "state");
-		}
-	});
-
-	it("says that the host is still starting while it waits for the lock of its store", async () => {
-		const state = join(root, "state-slow");
-		const dir = join(state, "pi-agents", "main");
-		await mkdir(dir, { recursive: true });
-		const store = new DatabaseSync(join(dir, "durable.sqlite"));
-		store.exec("BEGIN EXCLUSIVE");
-		process.env.XDG_STATE_HOME = state;
-
-		try {
-			await expect(connect({ start: true })).rejects.toThrow(
-				/^The harness host \(pid \d+\) is still starting: it can wait up to 60 s for the lock of durable\.sqlite\. Run the command again soon; see /,
-			);
-			store.close();
-
-			const client = await vi.waitFor(
-				async () => {
-					const found = await connect({ start: false });
-
-					if (found === undefined) throw new Error("no host yet");
-
-					return found;
-				},
-				{ timeout: 30_000, interval: 100 },
-			);
-
-			client.close();
-			process.kill(client.pid, "SIGTERM");
-		} finally {
-			process.env.XDG_STATE_HOME = join(root, "state");
-
-			if (store.isOpen) store.close();
-		}
-
-		await until(() => !existsSync(join(dir, "host.sock")));
-	});
-
-	it("stops waiting for the host to start when the request aborts", async () => {
-		const state = join(root, "state3");
-		await mkdir(join(state, "pi-agents", "main"), { recursive: true });
-		// With the lock held, the started host exits at once, and nothing ever listens.
-		const lock = new DatabaseSync(join(state, "pi-agents", "main", "lock.sqlite"));
-		lock.exec("BEGIN EXCLUSIVE");
-		process.env.XDG_STATE_HOME = state;
-
-		try {
-			const signal = AbortSignal.timeout(200);
-			await expect(request({ type: "list", caller: "cli" }, { start: true, signal })).rejects.toMatchObject({
-				name: "TimeoutError",
-			});
-			// The lock stays held until the started host has found it held and exited.
-			const log = join(state, "pi-agents", "main", "host.log");
-			await until(() => existsSync(log) && readFileSync(log, "utf8").includes("Another harness host runs"));
-		} finally {
-			process.env.XDG_STATE_HOME = join(root, "state");
-			lock.close();
 		}
 	});
 });

@@ -1,6 +1,7 @@
 // The page of a run, which the person opens from Runs in the left bar.
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import type { PageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
@@ -945,17 +946,23 @@ for (const [name, change, sentence] of [
 		assert.deepEqual(errorsOf(on), []);
 	});
 
-it("shows what changed once the machine of the run is back, without a press, and then reads it no more", async () => {
-	let change: RunChange = { kind: "away", machine: "Studio" };
+it("shows what changed once the machine of the run is back, without a press, and then reads it no more", async (t) => {
+	const first = Promise.withResolvers<RunChange>();
+	let change: RunChange | Promise<RunChange> = first.promise;
 	const { page: on } = await opened(ENDED, { branch: "feat/x" }, undefined, { change: () => change });
 
+	// The page reads again after a pause, which the test ends itself. The page stand-ins need the real clock to open.
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	first.resolve({ kind: "away", machine: "Studio" });
 	await waitFor(() => assert.equal(shows(main(), /Studio/).length, 1));
 	change = CHANGED;
-	await waitFor(() => assert.ok(fileOf("units.ts")), { timeout: 15_000 });
+	t.mock.timers.tick(5_000);
+	await waitFor(() => assert.ok(fileOf("units.ts")));
 	assert.equal(shows(main(), /Studio/).length, 0);
 	const reads = called(on, /^change$/).length;
 
-	await new Promise((resolve) => setTimeout(resolve, 6_000));
+	t.mock.timers.tick(60_000);
+	await setImmediate();
 	assert.equal(called(on, /^change$/).length, reads);
 	assert.deepEqual(errorsOf(on), []);
 });

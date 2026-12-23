@@ -96,15 +96,40 @@ async function wrapGit(bin: string, calls: string): Promise<void> {
 	process.env.PATH = `${bin}:${process.env.PATH}`;
 }
 
-/** Ends the daemons whose processes `file` lists. */
+/**
+ * Ends the daemons whose processes `file` lists, with what they run. A daemon that gets a SIGTERM can still tell how its
+ * commands ended, which no lost link does, so each one stops before its commands end.
+ */
 async function endDaemons(file: string): Promise<void> {
 	const daemons = (await readFile(file, "utf8").catch(() => "")).split("\n");
 
 	for (const pid of daemons.filter((line) => line !== "").map(Number)) {
-		while (isDaemon(pid)) {
-			process.kill(pid, "SIGTERM");
-			await delay(20);
-		}
+		if (!isDaemon(pid)) continue;
+		process.kill(pid, "SIGSTOP");
+		const commands = childrenOf(pid);
+
+		process.kill(pid, "SIGKILL");
+		for (const command of commands) killGroup(command);
+		while (isDaemon(pid)) await delay(20);
+	}
+}
+
+function childrenOf(pid: number): number[] {
+	const all = execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" }).trim().split("\n");
+
+	return all.flatMap((line) => {
+		const [child, parent] = line.trim().split(/\s+/).map(Number);
+
+		return child !== undefined && parent === pid ? [child] : [];
+	});
+}
+
+/** Kills a command, which leads a process group of its own, unless it ended. */
+function killGroup(pid: number): void {
+	try {
+		process.kill(-pid, "SIGKILL");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
 	}
 }
 

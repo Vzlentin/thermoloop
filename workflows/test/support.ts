@@ -5,13 +5,13 @@ import { it } from "vite-plus/test";
 import type { RunDetail } from "../verbs.ts";
 import { type BareHost, openBareHost } from "./bare-host.ts";
 
-/** A test on a bare host of its own, with `env` in its environment. */
+/** A test on a bare host of its own, with `env` in its environment. It shares nothing, so it runs beside others. */
 export function onHost(
 	name: string,
 	run: (host: BareHost) => Promise<void>,
 	env?: Readonly<Record<string, string>>,
 ): void {
-	it(name, async () => {
+	it.concurrent(name, async () => {
 		const host = await openBareHost(env);
 
 		try {

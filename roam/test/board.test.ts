@@ -1,92 +1,26 @@
-// The board on the server: the cards, and how a card follows its run and the land of its branch, also when the server
-// stops at a bad moment.
+// The board on the server: the cards, and how a card starts a run and follows it.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT as context, uuidv7 } from "@earendil-works/pi-roam/v1";
+import { ITEM, addCard, answer, cardsOf, move, onlyCard, ships, start, toldOn, untilIn } from "./cards.ts";
 import { go, makeProject, makeSession, TOOLS } from "./chats.ts";
 import {
 	askedOf,
-	type Card,
-	type Column,
-	landRun,
 	onBoard,
 	onBoardAsAgent,
 	removeModels,
 	removeRun,
 	removeSession,
 	runRow,
-	runRows,
 	sessionsBelow,
 	startRun,
 } from "./doors.ts";
-import { holdGit, openRepository, type Repository, repositoryOf } from "./repository.ts";
-import { eventually, onRoam, type RoamHost } from "./roam-host.ts";
+import { openRepository, repositoryOf } from "./repository.ts";
+import { eventually, onRoam } from "./roam-host.ts";
 import { openStudio } from "./studio.ts";
-
-const cardsOf = (host: RoamHost) => onBoard(host, async ({ cards }) => cards.value);
-
-/** The only card. */
-async function onlyCard(host: RoamHost): Promise<Card> {
-	const cards = await cardsOf(host);
-
-	assert.equal(cards.length, 1);
-
-	return cards[0]!;
-}
-
-/** Resolves once the only card is in `column`. */
-const untilIn = (host: RoamHost, column: Column) =>
-	eventually(
-		() => onlyCard(host),
-		(card) => card.column === column,
-	);
-
-async function addCard(host: RoamHost, { project }: Pick<Repository, "project">, title = "Fix it"): Promise<Card> {
-	await onBoard(host, (board, ctx) => board.add({ title, text: "The parser reads 3 km.", project }, ctx));
-
-	return onlyCard(host);
-}
-
-const start = (host: RoamHost, { id }: Card, workflow = "ship") =>
-	onBoard(host, (board, ctx) => board.start({ id, workflow }, ctx));
-
-const land = (host: RoamHost, { id }: Card) => onBoard(host, (board, ctx) => board.land({ id }, ctx));
-
-const move = (host: RoamHost, { id }: Card, column: Column) =>
-	onBoard(host, (board, ctx) => board.move({ id, column }, ctx));
-
-/** Answers the question of the run of the card. */
-async function answer(host: RoamHost, { run: key }: Card, text: string): Promise<void> {
-	assert.ok(key, "the card has no run");
-	const { run } = await eventually(
-		() => host.show(key),
-		(detail) => detail.run.state === "waiting",
-	);
-
-	await host.answer(key, run.question?.id ?? 0, text);
-}
-
-/** The runs of `ship`, in every state. */
-const ships = async (host: RoamHost) => (await host.list()).filter(({ workflow }) => workflow === "ship");
-
-/** All that the page has to show on a card: the card, and the line of its run. */
-async function toldOn(host: RoamHost): Promise<string> {
-	const card = await onlyCard(host);
-
-	return JSON.stringify([card, (await runRows(host)).filter(({ key }) => key === card.run)]);
-}
-
-/** A card in To review, whose run is done. */
-async function reviewed(host: RoamHost, repository: Repository): Promise<Card> {
-	await start(host, await addCard(host, repository));
-	await answer(host, await untilIn(host, "doing"), "done");
-
-	return untilIn(host, "review");
-}
 
 it("adds, edits, moves and deletes a card", () =>
 	onRoam(async (host) => {
@@ -350,133 +284,6 @@ it("starts one run for two Starts at once", () =>
 		assert.equal((await ships(host)).length, 1, "a card in Doing starts no other run");
 	}));
 
-/** The first signs of a start, from the outside. */
-const MOMENTS: Readonly<Record<string, (host: RoamHost, project: Repository["project"]) => Promise<boolean>>> = {
-	"Start was accepted": async (host, project) =>
-		(await onlyCard(host)).column !== "todo" || (await sessionsBelow(host, project)).length > 0,
-	"the run exists": async (host) => (await ships(host)).length > 0,
-};
-
-for (const [moment, came] of Object.entries(MOMENTS)) {
-	it(`has one run at most when the server stops right after ${moment}`, () =>
-		onRoam(async (host) => {
-			const repository = await repositoryOf(host);
-			const card = await addCard(host, repository);
-
-			// The stop cuts the answer off.
-			const pressed = start(host, card).catch(() => undefined);
-
-			await eventually(
-				() => came(host, repository.project),
-				(now) => now,
-			);
-			await host.restartServer();
-			await pressed;
-
-			const settled = await eventually(
-				async () => ({ card: await onlyCard(host), runs: await ships(host) }),
-				({ card: { column, run }, runs }) => column !== "doing" || runs.some(({ key }) => key === run),
-			);
-
-			if (settled.card.column !== "doing") await start(host, settled.card);
-			await answer(host, await untilIn(host, "doing"), "done");
-			await untilIn(host, "review");
-			assert.equal((await ships(host)).length, 1);
-		}));
-}
-
-/** Stops this process, and so the server in it, for a time. The sessions go on. */
-const freeze = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-
-const WAITS = `await sh("touch " + BEGAN + "; while [ ! -e " + GO + " ]; do sleep 0.05; done");`;
-
-/** The script of a workflow that goes on until `endUnheard`. */
-const waiting = (cwd: string, meta: string, end: string) =>
-	`export const meta = { description: "Work.", ${meta} };
-const BEGAN = ${JSON.stringify(join(cwd, "began"))}, GO = ${JSON.stringify(join(cwd, "go"))};
-${WAITS}
-${end}`;
-
-/** Lets the run end while the server hears nothing, and starts the server again. The session dies before it can tell. */
-async function endUnheard(host: RoamHost): Promise<void> {
-	await eventually(
-		async () => existsSync(join(host.cwd, "began")),
-		(began) => began,
-	);
-	const workers = Object.values(await host.server.workers(context)).flatMap((worker) =>
-		"pid" in worker ? [worker.pid] : [],
-	);
-
-	await writeFile(join(host.cwd, "go"), "");
-	freeze(3_000);
-	for (const pid of workers) process.kill(pid, "SIGKILL");
-	assert.ok(
-		(await host.list()).some(({ state }) => state === "running"),
-		"the server has no report of the end",
-	);
-	await host.restartServer();
-}
-
-const ITEM = `args: { item: { type: "text", positional: true, required: true } }`;
-
-it("takes the card out of Doing when the server stops between the end of its run and the report of it", () =>
-	onRoam(async (host) => {
-		const repository = await repositoryOf(host, { ship: waiting(host.cwd, ITEM, `return "OVER";`) });
-
-		await start(host, await addCard(host, repository));
-		const { run = "" } = await untilIn(host, "doing");
-
-		await endUnheard(host);
-		await untilIn(host, "review");
-		assert.equal((await ships(host)).length, 1);
-		assert.equal((await host.show(run)).run.result, "OVER");
-	}));
-
-it("moves the card to Done when the server stops between the end of its land and the report of it", () =>
-	onRoam(async (host) => {
-		const exit = 'repo: true, exit: { merged: 0 }, args: { branch: { type: "string", positional: true } }';
-		const repository = await repositoryOf(host, {
-			ship: `export const meta = { description: "Build.", worktree: true, exit: { done: 0 }, ${ITEM} };
-await sh("echo done > work.txt && git add work.txt && git commit -q -m 'feat: do the work'");
-return { status: "done", report: [] };`,
-			land: waiting(host.cwd, exit, `return { status: "merged", report: ["Landed."] };`),
-		});
-
-		await start(host, await addCard(host, repository));
-		await land(host, await untilIn(host, "review"));
-		await endUnheard(host);
-		await untilIn(host, "done");
-	}));
-
-it("starts the run of a card after a stop of the server that came before the run had a session", () =>
-	onRoam(async (host) => {
-		const { hold, held, release } = await holdGit(join(host.cwd, "..", "bin"));
-		const repository = await repositoryOf(host);
-		const card = await addCard(host, repository);
-
-		await hold();
-		const pressed = start(host, card).catch(() => undefined);
-
-		await eventually(held, (now) => now);
-		const starting = await onlyCard(host);
-
-		assert.equal(starting.column, "doing");
-		assert.ok(starting.run, "the card has the key before the run starts");
-		assert.deepEqual(await sessionsBelow(host, repository.project), []);
-		await host.restartServer();
-		await release();
-		await pressed;
-		await eventually(
-			() => ships(host),
-			(runs) => runs.length > 0,
-		);
-		assert.deepEqual(
-			(await ships(host)).map(({ key }) => key),
-			[starting.run],
-		);
-		assert.equal((await onlyCard(host)).column, "doing");
-	}));
-
 it("leaves a card without a run when its run goes, and the card can start again", () =>
 	onRoam(async (host) => {
 		const repository = await repositoryOf(host);
@@ -541,115 +348,12 @@ it("puts a card back with the sentence of the machine that does not answer, and 
 		assert.doesNotMatch(await toldOn(host), /does not answer/);
 	}));
 
-it("moves a card to Done with the sentence of a red main, when the land starts on the page of the run", () =>
-	onRoam(async (host) => {
-		const repository = await repositoryOf(host);
-		const { run = "" } = await reviewed(host, repository);
-
-		await writeFile(join(host.cwd, "land-end"), "landed-red");
-		await landRun(host, run);
-		await untilIn(host, "done");
-		assert.equal((await runRow(host, run)).lands?.at(-1)?.short, "landed-red");
-		assert.ok((await toldOn(host)).includes("Landed."));
-	}));
-
 it("refuses a card for a place that is no project", () =>
 	onRoam(async (host) => {
 		const chat = await makeSession(host, await makeProject(host));
 
 		await assert.rejects(addCard(host, { project: chat }), /is no project/);
 		assert.deepEqual(await cardsOf(host), []);
-	}));
-
-it("keeps a card where a person moved it until its run changes state, also over a restart", () =>
-	onRoam(async (host) => {
-		const card = await addCard(host, await repositoryOf(host));
-
-		await start(host, card);
-		const doing = await untilIn(host, "doing");
-
-		await eventually(
-			() => host.show(doing.run ?? ""),
-			({ run }) => run.state === "waiting",
-		);
-		await move(host, card, "todo");
-		await host.restartServer();
-		await host.show(doing.run ?? "");
-		await eventually(host.idle, (idle) => idle);
-		assert.equal((await onlyCard(host)).column, "todo");
-
-		await answer(host, doing, "done");
-		await untilIn(host, "review");
-	}));
-
-it("moves a card to Done when its branch is on main, with the land of the kit on the first model on offer", () =>
-	onRoam(async (host) => {
-		const repository = await repositoryOf(host);
-
-		await rm(join(host.cwd, ".workflows", "scripts", "land.js"));
-		repository.git("commit", "-q", "-a", "-m", "chore: use the land of the kit");
-		host.turns(() => ({ result: { commands: [] } }));
-		const card = await reviewed(host, repository);
-
-		await rm(join(host.configDir, "config.json"));
-		await land(host, card);
-		await untilIn(host, "done");
-		assert.match(repository.git("log", "--format=%s", "main"), /^feat: do the work$/m);
-		assert.deepEqual(repository.branches(), []);
-		assert.equal((await runRows(host)).length, 1, "the land has no line of its own");
-	}));
-
-it("keeps a card in To review with the link when the land ends with a pull request", () =>
-	onRoam(async (host) => {
-		const repository = await repositoryOf(host);
-		const card = await reviewed(host, repository);
-
-		await repository.landEnds("ready");
-		await land(host, card);
-		await eventually(
-			() => toldOn(host),
-			(told) => told.includes("https://github.com/o/r/pull/7"),
-		);
-		assert.equal((await onlyCard(host)).column, "review");
-	}));
-
-it("keeps a card in To review with the sentence of a land that stopped, and lands it again", () =>
-	onRoam(async (host) => {
-		const repository = await repositoryOf(host);
-		const card = await reviewed(host, repository);
-
-		await repository.landEnds("stopped");
-		await land(host, card);
-		await eventually(
-			() => toldOn(host),
-			(told) => told.includes("The check fell over: fix the branch, then land again."),
-		);
-		assert.equal((await onlyCard(host)).column, "review");
-
-		await repository.landEnds("merged");
-		await land(host, card);
-		await untilIn(host, "done");
-		assert.equal((await repository.lands()).length, 2);
-	}));
-
-it("says what to set when Land finds no model, and lands once there is one", () =>
-	onRoam(async (host) => {
-		const repository = await repositoryOf(host);
-		const card = await reviewed(host, repository);
-		const config = join(host.configDir, "config.json");
-
-		await repository.landEnds("merged");
-		await rm(config);
-		await removeModels(host);
-		await assert.rejects(land(host, card), /No model is available: add a provider under Models in Home/);
-		assert.equal((await onlyCard(host)).column, "review");
-		assert.equal((await host.list()).length, 1, "no land started");
-		assert.equal((await sessionsBelow(host, repository.project)).length, 1);
-
-		// The model of the role `land` is enough.
-		await writeFile(config, JSON.stringify({ roles: { land: { model: host.defaultModel } } }));
-		await land(host, card);
-		await untilIn(host, "done");
 	}));
 
 it("starts on the first model on offer when neither the config nor the project has one, as a new chat does", () =>

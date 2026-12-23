@@ -1,7 +1,8 @@
 // Pi Roam's real server with the plugin, whose sessions run in real processes, so `restart` is a real kill. The verbs
 // go through the server, as for a person. The test answers the model.
 import { once } from "node:events";
-import { cp, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { cpSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -48,6 +49,14 @@ const INSTALLED = [
 /** The plugins of the tests. */
 const FAKES = ["fake-model", "fake-machine"];
 
+/** The compiled code of the server and the workers. V8 checks each file against its source before it takes it. */
+const COMPILED = join(ROOT, "node_modules", ".cache", "roam-tests");
+
+// Each server builds all plugins with esbuild. Its garbage collector and its threads took most of the CPU of a run, and
+// the test files run side by side.
+process.env.GOGC ??= "800";
+process.env.GOMAXPROCS ??= "4";
+
 /** A request to the model, with the system prompt. */
 type RoamTurn = FakeTurn & Pick<ModelRequest, "system">;
 
@@ -72,23 +81,40 @@ export interface RoamHost extends Omit<HostUnderTest, "turns"> {
 	close(): Promise<void>;
 }
 
+let installed: string | undefined;
+
+/** The folder of the plugins as they are installed: one copy for all servers of this process, which only read it. */
+function install(): string {
+	if (installed !== undefined) return installed;
+	const folder = realpathSync(mkdtempSync(join(tmpdir(), "thermoloop-installed-")));
+
+	process.once("exit", () => rmSync(folder, { recursive: true, force: true }));
+	// A plugin cannot import the contracts of the running Pi Roam when that is in the node_modules of the plugin.
+	for (const path of INSTALLED) cpSync(join(ROOT, path), join(folder, "thermoloop", path), { recursive: true });
+	// Pi Roam refuses a plugin inside another one.
+	for (const name of FAKES) {
+		cpSync(fileURLToPath(new URL(name, import.meta.url)), join(folder, name), { recursive: true });
+	}
+	installed = folder;
+
+	return folder;
+}
+
 export async function openRoamHost(): Promise<RoamHost> {
 	const folder = await realpath(await mkdtemp(join(tmpdir(), "thermoloop-roam-")));
 	const configDir = join(folder, "home", ".config", "workflows");
 	const cwd = join(folder, "work");
-	const repo = join(folder, "thermoloop");
+	const dataDir = join(folder, "data");
+	const plugins = install();
 	const machineDir = join(folder, "studio");
 	const environment = { HOME: process.env.HOME, PATH: process.env.PATH };
 	let answer: (turn: RoamTurn) => ModelAnswer | Promise<ModelAnswer> = () => ({ fail: "the test expects no turn" });
 
 	await mkdir(configDir, { recursive: true });
 	await mkdir(cwd);
-	// A plugin cannot import the contracts of the running Pi Roam when that is in the node_modules of the plugin.
-	for (const path of INSTALLED) await cp(join(ROOT, path), join(repo, path), { recursive: true });
-	// Pi Roam refuses a plugin inside another one.
-	for (const name of FAKES) {
-		await cp(fileURLToPath(new URL(name, import.meta.url)), join(folder, name), { recursive: true });
-	}
+	await mkdir(dataDir, { mode: 0o700 });
+	await mkdir(COMPILED, { recursive: true });
+	await symlink(COMPILED, join(dataDir, "cache"));
 
 	const model = createServer(async (request, response) => {
 		const chunks: Buffer[] = [];
@@ -114,7 +140,10 @@ export async function openRoamHost(): Promise<RoamHost> {
 	};
 
 	let server = await testServer(
-		{ plugins: [repo, TEST_MODEL_PROVIDER, ...FAKES.map((name) => join(folder, name))] },
+		{
+			dataDir,
+			plugins: [TEST_MODEL_PROVIDER, ...["thermoloop", ...FAKES].map((name) => join(plugins, name))],
+		},
 		context,
 	).catch(async (error: unknown) => {
 		await closeModel();

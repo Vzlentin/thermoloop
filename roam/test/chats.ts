@@ -81,3 +81,22 @@ export async function go({ asOwner }: RoamHost, session: SessionId): Promise<voi
 		await send?.submit({ parts: ["Go."], whenBusy: "steer", requestId: uuidv7() }, ctx);
 	});
 }
+
+/** The newest entries of the main conversation of a session, newest first. */
+export async function entriesIn({ asOwner }: RoamHost, session: SessionId): Promise<unknown[]> {
+	return asOwner(async (ctx) => {
+		const read = withTicks(await mainOf(session, ctx), "read");
+
+		return ((await read?.entries({ limit: 20, order: "descending" }, ctx)) ?? { items: [] }).items;
+	});
+}
+
+/** The kinds of the entries in the main conversation of a session. */
+export async function kindsIn(host: RoamHost, session: SessionId): Promise<string[]> {
+	return (await entriesIn(host, session)).map((entry) => (entry as { kind: string }).kind);
+}
+
+/** How many of the newest entries of the main conversation of a session contain `text`. */
+export async function countIn(host: RoamHost, session: SessionId, text: string): Promise<number> {
+	return (await entriesIn(host, session)).filter((entry) => JSON.stringify(entry).includes(text)).length;
+}

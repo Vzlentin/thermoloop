@@ -204,7 +204,7 @@ export interface AppOptions {
 	/** What each read of another run waits for. */
 	readonly othersRead?: Promise<void>;
 	/** What the run changed, and the diffs of its files by their paths. */
-	readonly change?: RunChange | (() => RunChange);
+	readonly change?: RunChange | (() => RunChange | Promise<RunChange>);
 	readonly patches?: Readonly<Record<string, FilePatch>>;
 	readonly cards?: readonly Card[];
 	/** The number of projects: "Home" alone when left out, and "Work" is the second. */
