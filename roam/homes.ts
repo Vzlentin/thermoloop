@@ -31,6 +31,7 @@ import { type Config, readConfig, roleOf } from "../workflows/config.ts";
 import { type Reach, valueOf } from "../workflows/machine.ts";
 import { messageOf } from "../workflows/text.ts";
 import type { StartRequest } from "../workflows/verbs.ts";
+import { again } from "./again.ts";
 import { changeOf, LOOK_MS, RunRoom, SessionRuns, StartInput, schemasOf } from "./contract.ts";
 import { refusals } from "./messages.ts";
 import { thermoloopPlugin } from "./plugin.ts";
@@ -196,7 +197,9 @@ export function serveRunHomes(host: ServerHost): void {
 			hear: async ({ key }, ctx) => {
 				const session = await store.sessionOf({ key }, ctx);
 
-				if (session !== null) await callSession(session, (runs, root) => runs.show({ key }, root), ctx);
+				if (session !== null) {
+					await again(() => callSession(session, (runs, root) => runs.show({ key }, root), ctx), ctx);
+				}
 
 				return null;
 			},

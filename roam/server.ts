@@ -28,6 +28,7 @@ import {
 import { machineAnswer, machineAvailable } from "@earendil-works/pi-roam/v1/server/environments";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
+import { again } from "./again.ts";
 import { BoardWork, serveBoardWork } from "./board.ts";
 import {
 	BoardKind,
@@ -165,6 +166,13 @@ export default defineFacet((host, self) => {
 				return runtime.value.host.root(async (root) => call(await root.get(SessionRuns, { session }), root), ctx);
 			};
 
+			/** Reads from that session. A read is safe to do twice. */
+			const readIn = <T>(
+				key: string,
+				read: (runs: Reference<typeof SessionRuns>, root: RootCtx) => Promise<T>,
+				ctx: RootCtx,
+			) => again(() => inSession(key, read, ctx), ctx);
+
 			/** A person alone decides these: an agent can ask him, or give his answer with the verb. */
 			const forPeople = () => {
 				if (principal.kind === "worker")
@@ -189,7 +197,7 @@ export default defineFacet((host, self) => {
 					return homes.start({ request, home }, ctx);
 				},
 				list: (input, ctx) => store.list(input, ctx),
-				show: (input, ctx) => inSession(input.key, (runs, root) => runs.show(input, root), ctx),
+				show: (input, ctx) => readIn(input.key, (runs, root) => runs.show(input, root), ctx),
 				answer: async (input, ctx) => {
 					if (
 						principal.kind === "worker" &&
@@ -215,7 +223,7 @@ export default defineFacet((host, self) => {
 				},
 				decline: async (input, ctx) => {
 					forPeople();
-					const request = await inSession(input.key, (runs, root) => runs.requestOf(input, root), ctx);
+					const request = await readIn(input.key, (runs, root) => runs.requestOf(input, root), ctx);
 
 					if (request === null) throw invalid("args", "this question is not open");
 					const { decline } = await ctx.get(Request, { request });
@@ -228,19 +236,19 @@ export default defineFacet((host, self) => {
 				asked: async (input, ctx) => {
 					forPeople();
 
-					return inSession(input.key, (runs, root) => runs.asked(input, root), ctx);
+					return readIn(input.key, (runs, root) => runs.asked(input, root), ctx);
 				},
 				change: async ({ key }, ctx) => {
 					forPeople();
 					const land = await store.landFacts({ run: key }, ctx);
 
-					return inSession(key, (runs, root) => runs.change({ key, land }, root), ctx);
+					return readIn(key, (runs, root) => runs.change({ key, land }, root), ctx);
 				},
 				patch: async ({ key, path }, ctx) => {
 					forPeople();
 					const land = await store.landFacts({ run: key }, ctx);
 
-					return inSession(key, (runs, root) => runs.patch({ key, path, land }, root), ctx);
+					return readIn(key, (runs, root) => runs.patch({ key, path, land }, root), ctx);
 				},
 			};
 		},

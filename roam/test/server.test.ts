@@ -397,6 +397,21 @@ it("lets an agent start a run only where it has a shell itself", () =>
 		await assert.rejects(onAnotherMachine, /you have no bash on that machine/);
 	}));
 
+it("still shows a run when the process of its session ends before the answer", () =>
+	onRoam(async (host) => {
+		const command = "while [ ! -e go ]; do sleep 0.05; done; echo over";
+
+		await host.start(inline(host, "cut", `return sh(${JSON.stringify(command)});`));
+		const shown = host.show("cut", 60_000);
+
+		shown.catch(() => undefined);
+		// Its answer comes once the first call is on its way too.
+		await host.show("cut");
+		await host.restart();
+		await writeFile(join(host.cwd, "go"), "");
+		assert.equal((await shown).run.result, "over");
+	}));
+
 it("keeps the verbs of a session for the server", () =>
 	onRoam(async (host) => {
 		await host.start(inline(host, "sleeps", "await sleep(3600000);"));
