@@ -5,7 +5,6 @@ import {
 	CheckRow,
 	pageHold,
 	requestForm,
-	StepsIcon,
 	thingPage,
 	ViewColumn2Icon,
 	workspacePage,
@@ -26,6 +25,7 @@ import {
 	VERB_SWITCHES,
 	WorkflowsKind,
 } from "./contract.ts";
+import { PathIcon } from "./icons.tsx";
 import { messages } from "./messages.ts";
 import { runRoute, runsRoute, ToRunPage } from "./pages.ts";
 import { QuestionForm, QuestionTitle } from "./question-form.tsx";
@@ -42,7 +42,7 @@ export default defineFacet((_host, self) => {
 	workspacePage(self, RunRoom, { title: messages.message("runs"), icon: HiddenIcon });
 	thingPage(self, RunsKind, {
 		title: messages.message("runs"),
-		icon: StepsIcon,
+		icon: PathIcon,
 		configuration: true,
 		views: [
 			{
@@ -77,7 +77,7 @@ export default defineFacet((_host, self) => {
 		sidePart({
 			token: RunPart,
 			title: messages.message("runs"),
-			icon: StepsIcon,
+			icon: PathIcon,
 			component: RunPane,
 			tabName: RunPaneName,
 			route: runRoute,
@@ -88,7 +88,7 @@ export default defineFacet((_host, self) => {
 	switchesPage(self, WorkflowsKind, {
 		makeRow: CheckRow,
 		title: messages.message("kindTitle"),
-		icon: StepsIcon,
+		icon: PathIcon,
 		switches: VERB_SWITCHES,
 		note: messages.message("toolsNote"),
 		hiddenLine: messages.message("toolsHidden"),

@@ -14,7 +14,6 @@ import {
 	MoreHorizIcon,
 	type PlainAccess,
 	SmartToyIcon,
-	StepsIcon,
 	TerminalIcon,
 	useAction,
 	useMessages,
@@ -23,6 +22,7 @@ import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
 import { createContext, Fragment, type ReactNode, useContext, useEffect, useEffectEvent, useState } from "react";
 import type { RunDetail, RunView, StepView } from "../workflows/verbs.ts";
 import { goesOn, reportOf, type RunLine, type Runs, whyOf } from "./contract.ts";
+import { PathIcon } from "./icons.tsx";
 import { messages } from "./messages.ts";
 import styles from "./run.module.css";
 
@@ -236,7 +236,7 @@ function Step({ runs, step }: { readonly runs: Plain; readonly step: StepView })
 		return state === "running" ? (
 			child
 		) : (
-			<Fold icon={<StepsIcon />} words={words} span={step} failed={failed}>
+			<Fold icon={<PathIcon />} words={words} span={step} failed={failed}>
 				{child}
 			</Fold>
 		);

@@ -1,16 +1,11 @@
 // What a chat shows of the runs: a line of each one that its agent started, which opens the run beside the chat, and
 // one line for each message about a run.
 import { Text } from "@earendil-works/elanor-react";
-import {
-	ChevronRightIcon,
-	StepsIcon,
-	useMessages,
-	useNarrowViewport,
-	usePageSlot,
-} from "@earendil-works/pi-roam/v1/web";
+import { ChevronRightIcon, useMessages, useNarrowViewport, usePageSlot } from "@earendil-works/pi-roam/v1/web";
 import { type EntryRendererProps, useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect } from "react";
 import { goesOn, type Headline } from "./contract.ts";
+import { PathIcon } from "./icons.tsx";
 import { messages } from "./messages.ts";
 import { nowOf, useRunHref, useRuns } from "./pages.ts";
 import { firstLine, State, Time } from "./run-view.tsx";
@@ -51,7 +46,7 @@ export function RunEntryView({ entry }: EntryRendererProps<{ key: string }>) {
 
 	const content = (
 		<>
-			<StepsIcon />
+			<PathIcon />
 			<span className={styles.rowText}>
 				<span className={styles.rowTitle}>{run.title}</span>
 				<span className={styles.rowLine}>

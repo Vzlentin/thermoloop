@@ -1,9 +1,10 @@
 // Runs and Board in the left bar of the coding app, below Search, and what the lists of the app leave out.
 import { ButtonLink } from "@earendil-works/elanor-react";
-import { StepsIcon, useLinks, useMessages, usePageView, ViewColumn2Icon } from "@earendil-works/pi-roam/v1/web";
+import { useLinks, useMessages, usePageView, ViewColumn2Icon } from "@earendil-works/pi-roam/v1/web";
 import type { CodingRailRow, CodingRailSection } from "@earendil-works/pi-roam/v1/web/coding";
 import type { ReactNode } from "react";
 import { BoardKind, RunsKind } from "./contract.ts";
+import { PathIcon } from "./icons.tsx";
 import { messages } from "./messages.ts";
 import { IN_CODING, nowOf, runAt, useBoardPage, useRuns, useRunsPage } from "./pages.ts";
 import { thermoloopPlugin } from "./plugin.ts";
@@ -39,7 +40,7 @@ function PageButtons() {
 
 	return (
 		<>
-			<BarLink href={links.href(page, runAt(undefined))} thing={page.thing} icon={<StepsIcon />}>
+			<BarLink href={links.href(page, runAt(undefined))} thing={page.thing} icon={<PathIcon />}>
 				{t("runs")}
 				{waiting === 0 ? null : (
 					<span aria-label={t("waiting", waiting)} className={styles.count} role="img">
