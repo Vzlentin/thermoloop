@@ -392,6 +392,9 @@ function Run({
 				</div>
 				<Bar run={run} />
 			</div>
+			{line !== row || row.branch === undefined ? null : (
+				<Change runs={runs} run={row} branch={row.branch} file={file} go={go} />
+			)}
 			{run.question === undefined ? null : (
 				<Question key={run.question.id} runs={runs} run={key} question={run.question} title={t("asks")} />
 			)}
@@ -399,9 +402,6 @@ function Run({
 				<Block title={t(run.error === undefined ? "result" : "why")}>
 					<Outcome run={run} />
 				</Block>
-			)}
-			{line !== row || row.branch === undefined ? null : (
-				<Change runs={runs} run={row} branch={row.branch} file={file} go={go} />
 			)}
 			<Fold icon={<DescriptionIcon />} title={t("asked")}>
 				<Asked runs={runs} run={key} />
@@ -423,6 +423,9 @@ function Block({ title, children }: { readonly title: string; readonly children:
 		</section>
 	);
 }
+
+/** What a conventional commit has before its subject, such as `feat(board): `. */
+const COMMIT_TYPE = /^(?:build|chore|ci|docs|feat|fix|perf|refactor|style|test)(?:\([^)]*\))?!?:\s*/;
 
 /** What the run changed, above how its branch landed or can land. */
 function Change({
@@ -450,13 +453,18 @@ function Change({
 	const isRead = change?.kind === "change";
 
 	return (
-		<Block title={(isRead && change.title) || t("change")}>
+		<Block title={t("change")}>
 			{answer === undefined ? <Text>{t("changeLoading")}</Text> : null}
 			{answer?.kind === "failed" ? <ErrorLine text={answer.error} /> : null}
 			{change?.kind === "away" ? <Text>{t("changeAway", change.machine)}</Text> : null}
 			{change?.kind === "gone" ? <Text>{t("changeGone")}</Text> : null}
 			{isRead ? (
 				<>
+					{change.title === "" ? null : (
+						<Text>
+							<strong>{change.title.replace(COMMIT_TYPE, "")}</strong>
+						</Text>
+					)}
 					{change.text === "" ? null : <Markdown text={change.text} />}
 					{change.files.length === 0 ? <Text>{t("noFiles")}</Text> : null}
 					<ul className={styles.rows}>

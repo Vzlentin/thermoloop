@@ -24,8 +24,8 @@ A plugin source that is a folder needs `npm install` in that folder first.
   fetch, those of `gh` and the helpers of the kit are left out, unless one failed and is why its phase failed.
 - **The count of the steps,** such as `Step 4 of 6`, on the page of a run, in Runs, on its card and in the chat, while
   the run goes on. A run whose script does not say which phases follow has no count.
-- **What changed.** The page of a run that left a branch shows the message of its commit, the files with their added and
-  removed lines, and the link of the pull request. A press on a file opens its diff beside the run, or in its place on a
+- **What changed.** The page of a run that left a branch shows first the message of its commit, without a type such as
+  `feat:`, the files with their added and removed lines, and the link of the pull request. A press on a file opens its diff beside the run, or in its place on a
   phone, at an address of its own. After a land the page shows what was landed. All of it is read on the machine of the
   run, and only for people. When the machine is away or the branch is gone, one sentence says so. The link comes from the
   land, else from `gh` on that machine when origin is on GitHub. Without a `gh` that answers in 3 seconds, there is no

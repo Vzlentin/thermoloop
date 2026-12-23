@@ -790,7 +790,7 @@ async function headingOf(name: string): Promise<HTMLElement> {
 
 const CHANGED = {
 	kind: "change",
-	title: "feat: read 3 km as one number",
+	title: "feat(parser)!: read 3 km as one number",
 	text: "The parser took two.\n\n- the units\n- the tests",
 	files: [
 		{ path: "src/units.ts", added: 12, removed: 3 },
@@ -824,13 +824,17 @@ function fileOf(name: string): HTMLElement {
 	return found[0]!;
 }
 
-it("says above the steps what the run changed, with its files and their counts", async () => {
+it("says above the result what the run changed, with its files and their counts", async () => {
 	const { page: on } = await opened(ENDED, { branch: "feat/x" }, undefined, { change: CHANGED });
-	const title = await headingOf(CHANGED.title);
-	const steps = await headingOf("Steps");
+	const heading = await headingOf("What changed");
+	const [result, steps] = [await headingOf("Result"), await headingOf("Steps")];
 
 	await waitFor(() => assert.equal(shows(main(), /^the units$/).length, 1, "the text is Markdown"));
 	const text = shows(main(), /^the units$/)[0]!;
+	const [subject] = shows(main(), /^read 3 km as one number$/);
+
+	assert.ok(subject !== undefined, "the subject without the type of the commit");
+	assert.equal(heading.tagName, result.tagName);
 
 	assert.equal(shows(main(), /The parser took two\./).length, 1);
 	const [units, guide] = [fileOf("units.ts"), fileOf("guide.md")];
@@ -838,10 +842,12 @@ it("says above the steps what the run changed, with its files and their counts",
 	assert.match(units.textContent ?? "", /\b12\b.*\b3\b/);
 	assert.match(guide.textContent ?? "", /\b45\b.*\b67\b/);
 	for (const [first, second] of [
-		[title, text],
+		[heading, subject],
+		[subject, text],
 		[text, units],
-		[units, steps],
-		[guide, steps],
+		[units, result],
+		[guide, result],
+		[result, steps],
 	] as const)
 		assert.ok(isBefore(first, second), `${first.textContent} before ${second.textContent}`);
 	assert.deepEqual(called(on, /^patch$/), [], "no diff before a press");
@@ -852,7 +858,7 @@ it("opens the changes of a file with a press, closes them with the way back, and
 	const { page: on } = await opened(ENDED, { branch: "feat/x" }, undefined, { change: CHANGED, patches: PATCHES });
 	const line = /const factor = 1000;/;
 
-	await headingOf(CHANGED.title);
+	await waitFor(() => fileOf("units.ts"));
 	await on.user.click(fileOf("units.ts"));
 	await waitFor(() => assert.match(text(), line));
 	assert.match(text(), /const factor = 1;/);
@@ -866,7 +872,7 @@ it("opens the changes of a file with a press, closes them with the way back, and
 
 	await on.user.click(within(main()).getAllByRole("button", { name: "Back to the run" })[0]!);
 	await waitFor(() => assert.doesNotMatch(text(), line));
-	await headingOf(CHANGED.title);
+	await waitFor(() => fileOf("units.ts"));
 	assert.notEqual(on.history.url, address);
 	assert.deepEqual(errorsOf(on), []);
 
@@ -896,7 +902,7 @@ it("marks the added and the removed lines of a file, and not the names of the fi
 	const marked = (change: string) =>
 		[...main().querySelectorAll(`pre [data-change="${change}"]`)].map((line) => line.textContent?.trimEnd());
 
-	await headingOf(CHANGED.title);
+	await waitFor(() => fileOf("units.ts"));
 	await on.user.click(fileOf("units.ts"));
 	await waitFor(() => assert.deepEqual(marked("add"), ["+++count;", "+const factor = 1000;"]));
 	assert.deepEqual(marked("remove"), ["--- an old note", "-const factor = 1;"]);
@@ -1065,7 +1071,7 @@ for (const [what, patch, sentence] of [
 		const patches = { "src/units.ts": patch };
 		const { page: on } = await opened(ENDED, { branch: "feat/x" }, undefined, { change: CHANGED, patches });
 
-		await headingOf(CHANGED.title);
+		await waitFor(() => fileOf("units.ts"));
 		await on.user.click(fileOf("units.ts"));
 		await waitFor(() => assert.equal(shows(main(), sentence).length, 1));
 		assert.deepEqual(errorsOf(on), []);
