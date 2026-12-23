@@ -48,11 +48,17 @@ type Page = (Target & { readonly kind: "thing" }) | undefined;
 export const useRunsPage = (): Page => usePage(RunsKind);
 export const useBoardPage = (): Page => usePage(BoardKind);
 
-function usePage(kind: typeof RunsKind | typeof BoardKind): Page {
+/** The id of Pi itself, which the dialogs of Pi Roam need: they do not take `PI_WORKSPACE`. Undefined while it loads. */
+export function usePi(): WorkspaceId | undefined {
 	const pi = useWorkspace(PI_WORKSPACE, INFO);
+
+	return pi.kind === "ready" ? pi.held.data.info.workspace : undefined;
+}
+
+function usePage(kind: typeof RunsKind | typeof BoardKind): Page {
+	const workspace = usePi();
 	const things = useThings(PI_WORKSPACE, { kind });
 	const thing = things.kind === "ready" ? things.rows[0]?.thing : undefined;
-	const workspace = pi.kind === "ready" ? pi.held.data.info.workspace : undefined;
 
 	return useMemo(
 		() => (thing === undefined || workspace === undefined ? undefined : { kind: "thing", workspace, thing }),

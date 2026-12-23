@@ -1,0 +1,18 @@
+.head {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-medium);
+}
+
+.act {
+	flex: none;
+	margin-inline-start: auto;
+}
+
+@media (width < 48rem) {
+	/* The bar of the window names the page. */
+	.title {
+		position: absolute;
+		clip-path: inset(50%);
+	}
+}

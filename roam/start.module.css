@@ -1,0 +1,32 @@
+.start {
+	display: flex;
+	align-items: center;
+}
+
+.offers {
+	max-inline-size: 24rem;
+}
+
+.offer {
+	display: flex;
+	flex-direction: column;
+	white-space: normal;
+}
+
+.offerText {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.form {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-medium);
+}
+
+.formEnd {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: var(--semantic-dimension-space-gap-small);
+}

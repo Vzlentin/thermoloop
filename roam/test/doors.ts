@@ -57,7 +57,7 @@ export interface Card {
 	readonly id: string;
 	readonly title: string;
 	readonly text: string;
-	readonly project: WorkspaceId;
+	readonly project?: WorkspaceId;
 	readonly column: Column;
 	readonly order: number;
 	/** The key of its run. */
@@ -137,6 +137,16 @@ export async function runRow(host: RoamHost, key: string): Promise<RunRow> {
 	assert.ok(row, `the list has no run ${key}`);
 
 	return row;
+}
+
+/** What a person does on the page of all runs. */
+interface RunList {
+	start(input: { id: string; text: string; project: WorkspaceId; workflow: string }, ctx: RootCtx): Promise<string>;
+}
+
+/** Presses Start in the form of a new run, whose `id` is the same for each press. It gives the key of the run. */
+export async function startRun({ asOwner, pi }: RoamHost, input: Parameters<RunList["start"]>[0]): Promise<string> {
+	return asOwner(async (ctx) => ((await thingOf(runsKind(), pi, ctx)) as RunList).start(input, ctx));
 }
 
 /** Calls the board as the owner. */

@@ -10,6 +10,9 @@ A plugin source that is a folder needs `npm install` in that folder first.
 - **Runs, in the left bar.** Below Search, with the count of the runs that wait for a person. The list has what waits,
   what works and what ended, of all runs that a person started, or an agent. A run that a run started shows in that run.
   Only an owner of the Pi sees the runs.
+- **New run.** The button in Runs starts a run without a card. It asks what to do, the project, the last used one first,
+  and the workflow, as on a card. Then the page of the run opens. When the start is refused, the form says why and keeps
+  the text.
 - **A page for each run.** It has the state, the project, the time and Stop, the question with its answer field, the
   result, what was asked, and the steps. The steps are a tree: a line for each phase, below it its agents and those of
   its child runs, and in grey the phases to come. A reviewer and a judge have what they said beside them. A phase that
@@ -20,14 +23,16 @@ A plugin source that is a folder needs `npm install` in that folder first.
   of the run, and the page shows how that goes: landed, ready with the link of its pull request, or stopped with what to
   do next and Land again. The agents of a land get their model as those of a start from the board.
 - **Board, below Runs.** One board for all projects, with a filter when there is more than one: To do, Doing, To review
-  and Done. It shows one column at a time where it has no room for four. A card has a title, a text and a project. Delete
-  asks first, because the text of the card is lost; a run that goes on does so without the card. Only an owner of the Pi
-  sees the board.
-- **Start on a card.** It runs `ship` with the text of the card, or another workflow of the project or of the kit that
-  has a description and takes a text by its place. The run works in the folder of the project, on its machine. The card
-  is in Doing while the run goes on, and in To review when it ends, with the reason when it did not do its work, and
-  Start again. A start that is refused puts the card back and says why. A press on the run opens it on the board, so its
-  way back goes to the board.
+  and Done. It shows one column at a time where it has no room for four. A card needs only a title: it also has a text,
+  and a project once the person knows it. Delete asks first, because the text of the card is lost; a run that goes on
+  does so without the card. Only an owner of the Pi sees the board.
+- **A new project.** Each list of projects to choose from ends with New project…. It opens the dialog of Pi Roam, and
+  the new project is then the chosen one.
+- **Start on a card.** On a card without a project it first asks for one, and then starts. It runs `ship` with the text
+  of the card, or another workflow of the project or of the kit that has a description and takes a text by its place.
+  The run works in the folder of the project, on its machine. The card is in Doing while the run goes on, and in To
+  review when it ends, with the reason when it did not do its work, and Start again. A start that is refused puts the
+  card back and says why. A press on the run opens it on the board, so its way back goes to the board.
 - **Land on a card.** The same as Land on the page of its run. A card whose branch is on main goes to Done. A card that a
   person moves stays there until its run changes state.
 - **Delete.** On a run that ended. It removes the session of the run and those of its lands, and its worktree when
@@ -72,8 +77,8 @@ The tools are in the namespace `vzlentin__thermoloop__workflows`:
   answers on the page of the run.
 - `stop({ key })` stops a run with its agents and commands.
 
-One more tool is in the namespace `vzlentin__thermoloop__board`: `add({ title, text, project })` adds a card to To do. An
-agent uses it only when the person asks for a card. No tool changes, moves, deletes, starts or lands a card.
+One more tool is in the namespace `vzlentin__thermoloop__board`: `add({ title, text, project? })` adds a card to To do.
+An agent uses it only when the person asks for a card. No tool changes, moves, deletes, starts or lands a card.
 
 An agent of any session can start a run when it has bash. The run works on the machine that this bash works on. Without
 bash the start is refused, so a run gives no agent a power that it does not have. The agents of the run use the model of
@@ -85,8 +90,8 @@ the agent that started it, unless a role in the config has another one.
   wins.
 - A model is `<provider>/<id>`. The provider is the type of a model provider that the session may use, for example
   `anthropic`.
-- A start from the board takes the model of `"*"` in the roles of the config, else the default model of the project, else
-  the first model on offer, as a new chat does. It is refused when no model is on offer.
+- A start from the board or from New run takes the model of `"*"` in the roles of the config, else the default model of
+  the project, else the first model on offer, as a new chat does. It is refused when no model is on offer.
 
 ## Rules
 

@@ -53,7 +53,7 @@ const titles = () =>
 async function opened(two: boolean, more: Pick<AppOptions, "boardWidth"> = {}): Promise<App> {
 	const cards = two ? CARDS : CARDS.filter(({ project }) => project === HOME);
 
-	app = await openApp({ detail: DETAIL, cards, two, ...more });
+	app = await openApp({ detail: DETAIL, cards, projects: two ? 2 : 1, ...more });
 	await pressInBar(app.page, "Board");
 	await app.page.screen.findByText("Read units");
 
@@ -122,6 +122,64 @@ it("filters by project when there is more than one", async () => {
 it("has no filter with one project", async () => {
 	await opened(false);
 	assert.equal(filters().length, 0);
+});
+
+/** The items of the list that is open. */
+const choices = ({ page }: App, role: "option" | "menuitem") =>
+	page.screen.queryAllByRole(role).map(({ textContent }) => textContent);
+
+it("adds a card with a title alone when there is no project", async () => {
+	const on = (app = await openApp({ detail: DETAIL, projects: 0 }));
+	const { user, screen } = on.page;
+
+	await pressInBar(on.page, "Board");
+	await screen.findByText("Press New card and say what to do. Then press Start on the card.");
+	await user.click(within(main()).getAllByRole("button", { name: "New card" })[0]!);
+	await user.type(await screen.findByRole("textbox", { name: "Title" }), "Print");
+	assert.equal(screen.getByRole("combobox", { name: "Project" }).textContent, "No project yet");
+	await user.click(screen.getByRole("combobox", { name: "Project" }));
+	await waitFor(() => assert.deepEqual(choices(on, "option"), ["No project yet", "New project…"]));
+	await user.keyboard("{Escape}");
+	await user.click(screen.getByRole("button", { name: "Add" }));
+	await waitFor(() => assert.deepEqual(asked(on, "add"), [{ title: "Print", text: "" }]));
+	assert.deepEqual(errorsOf(on.page), []);
+});
+
+it("asks for the project when a card without one starts, and starts it there", async () => {
+	const { project: _none, ...bare } = card("Read units", "todo", 1);
+	const on = (app = await openApp({ detail: DETAIL, cards: [bare, CARDS[1]!], projects: 2 }));
+	const { user, screen } = on.page;
+
+	await pressInBar(on.page, "Board");
+	await screen.findByText("Read units");
+	assert.doesNotMatch(cardText(), /project|Home|Work/i);
+	await user.click(filters()[0]!);
+	await user.click(await screen.findByRole("option", { name: "Work" }));
+	await waitFor(() => assert.deepEqual(titles(), ["Print a page"]));
+	await user.click(filters()[0]!);
+	await user.click(await screen.findByRole("option", { name: "All projects" }));
+
+	await user.click(await onCard().findByRole("button", { name: "Start" }));
+	await waitFor(() => assert.deepEqual(choices(on, "menuitem"), ["Home", "Work", "New project…"]));
+	assert.deepEqual(asked(on, "start"), []);
+	await user.click(screen.getByRole("menuitem", { name: "Work" }));
+	await waitFor(() => assert.deepEqual(asked(on, "start"), [{ id: "Read units", workflow: "ship" }]));
+	assert.deepEqual(asked(on, "edit"), [{ id: "Read units", title: "Read units", text: "", project: WORK }]);
+	assert.deepEqual(errorsOf(on.page), []);
+});
+
+it("opens the dialog of Pi Roam for a new project", async () => {
+	const { project: _none, ...bare } = card("Read units", "todo", 1);
+	const { page } = (app = await openApp({ detail: DETAIL, cards: [bare], projects: 0 }));
+
+	await pressInBar(page, "Board");
+	await page.screen.findByText("Read units");
+	await page.user.click(onCard().getByRole("button", { name: "Start" }));
+	await page.user.click(await page.screen.findByRole("menuitem", { name: "New project…" }));
+	const dialog = await page.screen.findByRole("dialog");
+
+	await within(dialog).findByText("Folder");
+	assert.ok(within(dialog).getByRole("button", { name: "Make" }));
 });
 
 /** Opens the board with one card, whose run is as `run` and `row` say. */

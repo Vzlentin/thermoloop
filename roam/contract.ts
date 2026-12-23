@@ -100,12 +100,47 @@ export const RunRow = obj({
 });
 export type RunRow = Static<typeof RunRow>;
 
+/** The workflow that a person starts when he chooses no other one. */
+export const FIRST_WORKFLOW = "ship";
+
+/** A workflow that a person can start with a text. */
+export const Offer = obj({ name: str(), description: str() });
+export type Offer = Static<typeof Offer>;
+
+/** The workflows that take a text in `project`, in the order of the choice. */
+const workflows = method(obj({ project: WorkspaceId }), arr(Offer));
+
+/** The most characters of a card. */
+export const CARD_CHARS = { title: 200, text: 20_000 } as const;
+
+/** A run that a person starts without a card. */
+export const NewRun = obj({
+	/** The same one for each press of one form, so two presses give one run. */
+	id: str({ pattern: "^[0-9a-f-]{36}$" }),
+	text: str({ min: 1, max: CARD_CHARS.text }),
+	project: WorkspaceId,
+	workflow: str(),
+});
+
 /** The page of all runs, and of each one. One thing in Pi, so it has an address that the coding app shows. */
 export const RunsKind = thermoloopPlugin.thing("run-list", {
 	version: 1,
 	/** The newest first. */
 	state: { runs: arr(RunRow) },
-	ticks: { read: { label: messages.message("tickRuns"), for: "people", gives: ["runs"], atLeast: admin } },
+	methods: {
+		workflows,
+		/** Starts a run and gives its key. */
+		start: method(NewRun, str()),
+	},
+	ticks: {
+		read: { label: messages.message("tickRuns"), for: "people", gives: ["runs"], atLeast: admin },
+		write: {
+			label: messages.message("tickRunsWrite"),
+			for: "people",
+			gives: ["read", "workflows", "start"],
+			atLeast: admin,
+		},
+	},
 	seed: { name: "Runs", input: {} },
 });
 
@@ -121,13 +156,11 @@ export const COLUMNS = ["todo", "doing", "review", "done"] as const;
 export const Column = oneOf(...COLUMNS);
 export type Column = Static<typeof Column>;
 
-/** The most characters of a card. */
-export const CARD_CHARS = { title: 200, text: 20_000 } as const;
-
 const CardText = {
 	title: str({ min: 1, max: CARD_CHARS.title }),
 	text: str({ max: CARD_CHARS.text }),
-	project: WorkspaceId,
+	/** Left out until the person knows it. A start needs one. */
+	project: opt(WorkspaceId),
 };
 const CardId = { id: str() };
 
@@ -158,21 +191,13 @@ export const CARD_CHANGES = {
 /** The arguments of the agent tool that adds a card. */
 export const NewCard = obj(CardText);
 
-/** The workflow that a card starts when the person chooses no other one. */
-export const FIRST_WORKFLOW = "ship";
-
-/** A workflow that a card can start. */
-export const Offer = obj({ name: str(), description: str() });
-export type Offer = Static<typeof Offer>;
-
 /** The board: one for all projects. An agent can only add a card. */
 export const BoardKind = thermoloopPlugin.thing("board", {
 	version: 1,
 	state: { cards: arr(Card) },
 	methods: {
 		...CARD_CHANGES,
-		/** The workflows that a card of `project` can start, in the order of the choice. */
-		workflows: method(obj({ project: WorkspaceId }), arr(Offer)),
+		workflows,
 		start: method(obj({ ...CardId, workflow: str() })),
 		/** Lands the branch of the run of the card. */
 		land: method(obj(CardId)),

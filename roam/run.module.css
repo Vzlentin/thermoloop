@@ -278,12 +278,6 @@
 }
 
 @media (width < 48rem) {
-	/* The bar of the window names the page. */
-	.pageTitle {
-		position: absolute;
-		clip-path: inset(50%);
-	}
-
 	.rowTime {
 		margin-inline-start: auto;
 	}

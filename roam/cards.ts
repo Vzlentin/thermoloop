@@ -2,6 +2,7 @@
 // transaction.
 import {
 	arr,
+	evolveTable,
 	int,
 	invalid,
 	json,
@@ -41,13 +42,14 @@ const Starting = obj({
 	id: str(),
 	title: str(),
 	text: str(),
-	project: WorkspaceId,
+	project: opt(WorkspaceId),
 	key: str(),
 	workflow: str(),
 });
 export type Starting = Static<typeof Starting>;
 
-const Cards = thermoloopPlugin.table("cards", {
+/** The first version of the table, whose rows a store can have. A card has a project in it. */
+export const CardsV1 = thermoloopPlugin.table("cards", {
 	version: 1,
 	columns: {
 		id: str(),
@@ -62,6 +64,15 @@ const Cards = thermoloopPlugin.table("cards", {
 	},
 	key: ["id"],
 });
+
+/** A column cannot become optional, so an optional one takes its place and its values. */
+const Cards = evolveTable(CardsV1, (table) =>
+	table
+		.rename("project", "given")
+		.add("project", opt(WorkspaceId))
+		.rows(({ given }) => ({ project: given }))
+		.drop("given"),
+);
 type CardRows = TableOf<typeof Cards>;
 type CardRow = Awaited<ReturnType<typeof allCards>>[number];
 
@@ -101,9 +112,9 @@ export function serveCards(
 
 					return null;
 				}, ctx),
-			edit: ({ id, ...input }: CardText & { id: string }, ctx: Ctx) =>
+			edit: ({ id, title, text, project }: CardText & { id: string }, ctx: Ctx) =>
 				self.tx(async (tx) => {
-					tx.update(cards, { id }, input);
+					tx.update(cards, { id }, { title, text, project });
 
 					return null;
 				}, ctx),
@@ -211,12 +222,12 @@ function startingOf(
 	{ id, title, text, project }: CardRow,
 	{ key, workflow }: Pick<Starting, "key" | "workflow">,
 ): Starting {
-	return { id, title, text, project, key, workflow };
+	return { id, title, text, ...(project === undefined ? {} : { project }), key, workflow };
 }
 
-/** A new key with the words of the title, because a run names its branch after its key. */
-function keyOf(title: string): string {
-	const words = title.toLowerCase().match(/[a-z0-9]+/g) ?? ["card"];
+/** A key with the words of `text`, because a run names its branch after its key. The same `id` gives the same key. */
+export function keyOf(text: string, id: string = uuidv7()): string {
+	const words = text.toLowerCase().match(/[a-z0-9]+/g) ?? ["card"];
 
-	return `${words.join("-").slice(0, 40).replace(/-$/, "")}-${uuidv7().slice(-8)}`;
+	return `${words.join("-").slice(0, 40).replace(/-$/, "")}-${id.slice(-8)}`;
 }

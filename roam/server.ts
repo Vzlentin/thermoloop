@@ -31,6 +31,7 @@ import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { BoardWork, serveBoardWork } from "./board.ts";
 import {
 	BoardKind,
+	type Card,
 	RunIndex,
 	RunQuestion,
 	RunRoom,
@@ -60,25 +61,31 @@ export default defineFacet((host, self) => {
 	serveBoardWork(host);
 	workspaceServer(host, RunRoom, {});
 	thingServer(host, RunsKind, {
-		implement: ({ self: thing }) => ({
-			runs: () => {
-				const { lines, homes, landings } = thing.get(RunStore, {});
+		implement: ({ self: thing }) => {
+			const work = thing.get(BoardWork, {});
 
-				return thing.derive(
-					[
-						thing.liveQuery(lines.newest, {}, ALL),
-						thing.liveQuery(homes.all, {}, ALL),
-						thing.liveQuery(landings.all, {}, ALL),
-					],
-					([runs, places, lands]) =>
-						listOf(
-							runs.rows.filter((line) => line !== null),
-							places.rows,
-							lands.rows,
-						),
-				);
-			},
-		}),
+			return {
+				runs: () => {
+					const { lines, homes, landings } = thing.get(RunStore, {});
+
+					return thing.derive(
+						[
+							thing.liveQuery(lines.newest, {}, ALL),
+							thing.liveQuery(homes.all, {}, ALL),
+							thing.liveQuery(landings.all, {}, ALL),
+						],
+						([runs, places, lands]) =>
+							listOf(
+								runs.rows.filter((line) => line !== null),
+								places.rows,
+								lands.rows,
+							),
+					);
+				},
+				workflows: (input, ctx) => work.workflows(input, ctx),
+				start: (input, ctx) => work.run(input, ctx),
+			};
+		},
 	});
 
 	thingServer(host, BoardKind, {
@@ -86,15 +93,19 @@ export default defineFacet((host, self) => {
 			const store = thing.get(RunStore, {});
 			const work = thing.get(BoardWork, {});
 
+			const checkProject = async ({ project }: Pick<Card, "project">, ctx: RootCtx) => {
+				if (project !== undefined) await work.checkProject({ project }, ctx);
+			};
+
 			return {
 				cards: () => thing.derive([thing.liveQuery(store.cards.all, {}, ALL)], ([{ rows }]) => rows),
 				add: async (input, ctx) => {
-					await work.checkProject({ project: input.project }, ctx);
+					await checkProject(input, ctx);
 
 					return store.add(input, ctx);
 				},
 				edit: async (input, ctx) => {
-					await work.checkProject({ project: input.project }, ctx);
+					await checkProject(input, ctx);
 
 					return store.edit(input, ctx);
 				},

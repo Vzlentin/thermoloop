@@ -66,7 +66,7 @@ Each host has its own store. pi-agents and pi-workflows never use the store of P
 
 | Step | In Pi | In Pi Roam |
 | --- | --- | --- |
-| **You start it** | `workflows ship plan.md`, or you ask the agent in chat | Start on a card of the board, or you ask the agent in chat, or use the CLI |
+| **You start it** | `workflows ship plan.md`, or you ask the agent in chat | Start on a card of the board, New run in Runs, or you ask the agent in chat, or use the CLI |
 | **It gets a home** | The harness host of the project | A new session in the project, which nobody sees |
 | **The engine runs the script** | The same | The same |
 | **A step needs an agent** | The host starts a conversation | The plugin starts a subagent |
@@ -234,8 +234,10 @@ A remote that is not on GitHub lands by a direct push of `main`, with no CI wait
 
 A board in Pi Roam, for Val and not for the agents. It is one board for all projects, with a filter by project.
 
-- A card has a title, a text, a project and a column: To do, Doing, To review or Done. Val writes, edits, moves and deletes it.
+- A card has a title, a text, a project and a column: To do, Doing, To review or Done. Only the title is needed. Val writes, edits, moves and deletes it.
+- Start needs a project. On a card without one it asks for it, and then starts. A new project comes from the dialog of Pi Roam, and the board has no form of its own for it.
 - Start runs a workflow in the folder of the project, on its machine. The choice comes from the `meta` of the scripts of the kit and of the project: those with a description whose positional argument is a `text`, `ship` first. The workflow gets `# title`, an empty line and the text of the card.
+- New run in Runs starts a workflow with a text and makes no card. It is the same start: one look at the project, one list of workflows, one check of the model (`roam/board.ts`), and one button (`roam/start.tsx`). The form gives each press the same id, and the key of the run comes from it, so two presses give one run. A refusal shows in the form.
 - The card follows its run. It is in Doing while the run goes on, and in To review when the run ends in any way, with the reason and Start again.
 - Land on a card is the land of its run, so Land on the page of the run moves the card too. When the branch is on `main`, the card goes to Done, also when the CI of `main` is red. Else it stays in To review, with the link of the pull request, or with what to do next.
 - A card that Val moves stays where he puts it until its run changes state.

@@ -179,8 +179,10 @@ export interface AppOptions {
 	/** Other runs. */
 	readonly others?: readonly RunDetail[];
 	readonly cards?: readonly Card[];
-	/** Whether there is a second project, "Work". */
-	readonly two?: boolean;
+	/** The number of projects: "Home" alone when left out, and "Work" is the second. */
+	readonly projects?: 0 | 1 | 2;
+	/** Answers a call of the page in the place of the usual answer, unless it gives undefined. */
+	readonly answer?: (method: string) => JsonValue | undefined;
 	readonly viewport?: Viewport;
 	/** The width of the board, which has no layout here. Left out, the one of the viewport. */
 	readonly boardWidth?: number;
@@ -194,7 +196,7 @@ function Page() {
 
 /** Opens the app at its start, or at `address`. */
 export async function openApp(options: AppOptions): Promise<App> {
-	const { detail, row, others = [], cards = [], two = false, viewport = DESKTOP } = options;
+	const { detail, row, others = [], cards = [], projects = 1, viewport = DESKTOP } = options;
 	const shown = new Shown(detail);
 	const rowsNow = (now: RunDetail, more = row) =>
 		[
@@ -220,6 +222,7 @@ export async function openApp(options: AppOptions): Promise<App> {
 				kind: ids.kind("pi.things.pi"),
 				name: "Pi",
 				role: "admin",
+				makes: [Project.name],
 				things: pages.map((kind) => ({
 					thing: ids.thing(kind === runs ? "runs" : "board", kind),
 					kind: kind.name,
@@ -241,8 +244,8 @@ export async function openApp(options: AppOptions): Promise<App> {
 							{ ...session, workspace: ids.workspace("chat"), name: "A chat" },
 						],
 					},
-					...(two ? [{ workspace: WORK, kind: Project.name, name: "Work" }] : []),
-				],
+					{ workspace: WORK, kind: Project.name, name: "Work" },
+				].slice(0, projects),
 			},
 			kinds: pages,
 			workspaceKinds: [Project, SessionWorkspace, roomKind()],
@@ -256,7 +259,13 @@ export async function openApp(options: AppOptions): Promise<App> {
 			address: options.address ?? targetPath([PI], { kind: "workspace", workspace: PI }, IN_APP),
 			viewport,
 			sizes: [{ selector: ".board", width: options.boardWidth ?? viewport.width }],
-			answers: ({ method }) => (method === "workflows" ? OFFERS : null),
+			answers: ({ method, contract }) =>
+				options.answer?.(method) ??
+				(method === "workflows"
+					? OFFERS
+					: contract === runs.contract.name && method === "start"
+						? detail.run.key
+						: null),
 		},
 		context,
 	);

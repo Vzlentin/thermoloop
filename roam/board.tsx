@@ -44,18 +44,25 @@ import {
 	type RunRow,
 } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { Empty, PageHead } from "./page-parts.tsx";
 import { landOf, nowOf, type Projects, type RunSpot, useProjects, useRunHref, useRuns } from "./pages.ts";
 import { RunScreen } from "./run-page.tsx";
 import { Count, firstLine, plain, State, Time } from "./run-view.tsx";
+import { Choice, Failure, itemsOf, ProjectChoice, StartButton } from "./start.tsx";
 import styles from "./board.module.css";
+import form from "./start.module.css";
 
 export const BOARD_READ = ["cards"] as const;
 
 type BoardProps = ThingViewProps<typeof BoardKind, typeof BOARD_READ, RunSpot | undefined>;
 type Write = NonNullable<BoardProps["held"]["can"]["write"]>;
-type Draft = Pick<Card, "title" | "text" | "project">;
+type Draft = {
+	readonly title: string;
+	readonly text: string;
+	/** Null when the card has none, and undefined until the person chooses. */
+	readonly project: WorkspaceId | null | undefined;
+};
 type Action = ReturnType<typeof useAction>;
-type Start = (workflow: string, ctx: Context) => Promise<unknown>;
 
 const WORDS = { todo: "toDo", doing: "doing", review: "toReview", done: "done" } as const;
 
@@ -94,7 +101,7 @@ export function BoardScreen({ held, route }: BoardProps) {
 	const sheet = useSheet();
 	const [opened, setOpened] = useState<string>();
 	const [column, setColumn] = useState<Column>("todo");
-	const [picked, setPicked] = useState<WorkspaceId>();
+	const [picked, setPicked] = useState<WorkspaceId | null>(null);
 	const { write } = held.can;
 	// The project of the filter can go.
 	const only = projects.length > 1 ? projects.find(({ project }) => project === picked)?.project : undefined;
@@ -109,6 +116,13 @@ export function BoardScreen({ held, route }: BoardProps) {
 		sheet.open("card");
 	};
 
+	const newCard =
+		write === undefined ? null : (
+			<Button iconStart={<AddIcon />} onClick={() => edit(undefined)}>
+				{t("newCard")}
+			</Button>
+		);
+
 	const lane = (each: Column) => (
 		<Lane key={each} column={each} titled={wide} cards={inColumn(each)} projects={projects} write={write} edit={edit} />
 	);
@@ -117,22 +131,22 @@ export function BoardScreen({ held, route }: BoardProps) {
 
 	return (
 		<div ref={measured} className={styles.board}>
-			<header className={styles.head}>
-				<Heading className={styles.pageTitle} level={1} size={3}>
-					{t("board")}
-				</Heading>
+			<PageHead title={t("board")} act={newCard}>
 				{projects.length > 1 ? (
 					<div className={styles.filter}>
-						<ProjectChoice all projects={projects} value={only} onChange={setPicked} />
+						<Choice<WorkspaceId | null>
+							bare
+							label={t("cardProject")}
+							items={[{ value: null, label: t("allProjects") }, ...itemsOf(projects)]}
+							value={only ?? null}
+							onChange={setPicked}
+						/>
 					</div>
 				) : null}
-				{write === undefined ? null : (
-					<Button className={styles.new} iconStart={<AddIcon />} onClick={() => edit(undefined)}>
-						{t("newCard")}
-					</Button>
-				)}
-			</header>
-			{wide ? (
+			</PageHead>
+			{held.data.cards.length === 0 ? (
+				<Empty title={t("noCards")} text={t("noCardsText")} act={newCard} />
+			) : wide ? (
 				<div className={styles.columns}>{COLUMNS.map(lane)}</div>
 			) : (
 				<Tabs.Root value={column} onValueChange={(next: Column) => setColumn(next)}>
@@ -225,10 +239,6 @@ function Lane({
 	);
 }
 
-function Failure({ action: { error } }: { readonly action: Action }) {
-	return error === undefined ? null : <ErrorLine text={error} />;
-}
-
 function CardView({
 	card,
 	project,
@@ -249,6 +259,12 @@ function CardView({
 	const run = runs?.find(({ key }) => key === card.run);
 	const acts = actsOf(card, runs);
 	const { id, column, title, text } = card;
+
+	const start = async (workflow: string, project: WorkspaceId, ctx: Context) => {
+		if (project !== card.project) await write?.edit({ id, title, text, project }, ctx);
+		await write?.start({ id, workflow }, ctx);
+	};
+
 	const [deleting, setDeleting] = useState(false);
 
 	return (
@@ -290,13 +306,9 @@ function CardView({
 				{write === undefined ? null : (
 					<span className={styles.acts}>
 						{acts.start ? (
-							<StartButton
-								again={run !== undefined}
-								action={action}
-								project={card.project}
-								start={(workflow, ctx) => write.start({ id, workflow }, ctx)}
-								write={write}
-							/>
+							<StartButton action={action} project={card.project} start={start} write={write}>
+								{t(run === undefined ? "start" : "startAgain")}
+							</StartButton>
 						) : null}
 						{acts.land ? (
 							<Button
@@ -399,85 +411,6 @@ function Linked({ text }: { readonly text: string }) {
 		);
 }
 
-/** Starts the first workflow, or one that the person chooses. */
-function StartButton({
-	again,
-	primary = false,
-	action,
-	project,
-	start,
-	write,
-}: {
-	readonly again: boolean;
-	readonly primary?: boolean;
-	readonly action: Action;
-	readonly project: WorkspaceId;
-	readonly start: Start;
-	readonly write: Write;
-}) {
-	const { t } = useMessages(messages);
-	const popup = usePopup();
-	const go = (workflow: string) => void action.run((ctx) => start(workflow, ctx));
-
-	return (
-		<span className={styles.start}>
-			<Button
-				density={primary ? "default" : "compact"}
-				hierarchy={primary ? "primary" : "secondary"}
-				pending={action.pending}
-				onClick={() => go(FIRST_WORKFLOW)}
-			>
-				{t(again ? "startAgain" : "start")}
-			</Button>
-			<Menu.Root popup={popup}>
-				<Menu.Trigger render={<IconButton aria-label={t("startWith")} />}>
-					<ExpandMoreIcon />
-				</Menu.Trigger>
-				<Menu.Portal>
-					<Menu.Positioner align="end" sideOffset={4}>
-						<Menu.Popup className={styles.offers}>
-							<Offers project={project} write={write} go={go} />
-						</Menu.Popup>
-					</Menu.Positioner>
-				</Menu.Portal>
-			</Menu.Root>
-		</span>
-	);
-}
-
-/** The workflows that a card of `project` can start, read once the menu opens. */
-function Offers({
-	project,
-	write,
-	go,
-}: {
-	readonly project: WorkspaceId;
-	readonly write: Write;
-	go(workflow: string): void;
-}) {
-	const { t } = useMessages(messages);
-	const { overlap } = useAction(write);
-	const read = useEffectEvent(() => overlap((ctx) => write.workflows({ project }, ctx)));
-	const [answer, setAnswer] = useState<Awaited<ReturnType<typeof read>>>();
-
-	useEffect(() => {
-		void read().then(setAnswer);
-	}, [project]);
-
-	if (answer === undefined) return <Text>{t("startLoading")}</Text>;
-
-	if (answer.kind === "failed") return <ErrorLine text={answer.error} />;
-
-	return answer.value.map(({ name, description }) => (
-		<Menu.Item key={name} onClick={() => go(name)}>
-			<span className={styles.offer}>
-				{name}
-				<span className={styles.offerText}>{description}</span>
-			</span>
-		</Menu.Item>
-	));
-}
-
 function CardMenu({
 	card: { id, title, column },
 	write,
@@ -545,30 +478,29 @@ function CardForm({
 	const { t } = useMessages(messages);
 	const action = useAction(write);
 	const runs = useRuns();
-	const [draft, setDraft] = useState<Omit<Draft, "project"> & Partial<Draft>>({
+	const [draft, setDraft] = useState<Draft>({
 		title: card?.title ?? "",
 		text: card?.text ?? "",
-		...(card === undefined ? {} : { project: card.project }),
+		project: card === undefined ? undefined : (card.project ?? null),
 	});
 	const title = draft.title.trim();
-	const project = draft.project ?? first ?? projects[0]?.project;
+	const project = draft.project === undefined ? (first ?? projects[0]?.project ?? null) : draft.project;
 	const run = runs?.find(({ key }) => key === card?.run);
 	const canStart = card !== undefined && actsOf(card, runs).start;
 
-	const save = async (ctx: Context) => {
-		if (project === undefined) return;
-		const next = { title, text: draft.text, project };
+	const save = async (project: WorkspaceId | null, ctx: Context) => {
+		const next = { title, text: draft.text, ...(project === null ? {} : { project }) };
 
 		await (card === undefined ? write.add(next, ctx) : write.edit({ id: card.id, ...next }, ctx));
 	};
 
 	const submit = async () => {
-		if (title !== "" && (await action.run(save)).kind === "done") close();
+		if (title !== "" && (await action.run((ctx) => save(project, ctx))).kind === "done") close();
 	};
 
 	return (
 		<Form onFormSubmit={() => void submit()}>
-			<div className={styles.form}>
+			<div className={form.form}>
 				{card === undefined ? null : <CardRun card={card} run={run} />}
 				<Field.Root>
 					<Field.Label>{t("cardTitle")}</Field.Label>
@@ -590,82 +522,42 @@ function CardForm({
 					<Field.Description>{t("cardTextHint")}</Field.Description>
 				</Field.Root>
 				<ProjectChoice
+					optional
 					projects={projects}
 					value={project}
-					onChange={(next) => setDraft({ ...draft, ...(next === undefined ? {} : { project: next }) })}
+					onChange={(next) => setDraft((now) => ({ ...now, project: next }))}
 				/>
 				<Failure action={action} />
-				<div className={styles.formEnd}>
+				<div className={form.formEnd}>
 					<Button hierarchy="tertiary" onClick={close}>
 						{t("cancel")}
 					</Button>
 					<Button
-						disabled={title === "" || project === undefined}
+						disabled={title === ""}
 						hierarchy={canStart ? "secondary" : "primary"}
 						pending={action.pending}
 						type="submit"
 					>
 						{t(card === undefined ? "add" : "save")}
 					</Button>
-					{canStart && title !== "" && project !== undefined ? (
+					{canStart ? (
 						<StartButton
 							primary
-							again={run !== undefined}
 							action={action}
-							project={project}
-							start={async (workflow, ctx) => {
-								await save(ctx);
+							disabled={title === ""}
+							project={project ?? undefined}
+							start={async (workflow, project, ctx) => {
+								await save(project, ctx);
 								await write.start({ id: card.id, workflow }, ctx);
 								close();
 							}}
 							write={write}
-						/>
+						>
+							{t(run === undefined ? "start" : "startAgain")}
+						</StartButton>
 					) : null}
 				</div>
 			</div>
 		</Form>
-	);
-}
-
-/** The project of a card, or with `all` the filter of the board. */
-function ProjectChoice({
-	all = false,
-	projects,
-	value,
-	onChange,
-}: {
-	readonly all?: boolean;
-	readonly projects: Projects;
-	readonly value: WorkspaceId | undefined;
-	onChange(next: WorkspaceId | undefined): void;
-}) {
-	const { t } = useMessages(messages);
-	const items = [
-		...(all ? [{ value: null, label: t("allProjects") }] : []),
-		...projects.map(({ project, name }) => ({ value: project, label: name })),
-	];
-
-	return (
-		<Dropdown.Root items={items} value={value ?? null} onValueChange={(next) => onChange(next ?? undefined)}>
-			{all ? null : <Dropdown.Label>{t("cardProject")}</Dropdown.Label>}
-			<Dropdown.Trigger {...(all ? { "aria-label": t("cardProject") } : {})}>
-				<Dropdown.Value />
-				<Dropdown.Icon />
-			</Dropdown.Trigger>
-			<Dropdown.Portal>
-				<Dropdown.Positioner>
-					<Dropdown.Popup>
-						<Dropdown.List>
-							{items.map((item) => (
-								<Dropdown.Item key={item.value} value={item.value}>
-									<Dropdown.ItemText>{item.label}</Dropdown.ItemText>
-									<Dropdown.ItemIndicator />
-								</Dropdown.Item>
-							))}
-						</Dropdown.List>
-					</Dropdown.Popup>
-				</Dropdown.Positioner>
-			</Dropdown.Portal>
-		</Dropdown.Root>
 	);
 }

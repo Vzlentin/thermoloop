@@ -6,9 +6,10 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, uuidv7 } from "@earendil-works/pi-roam/v1";
 import { go, makeProject, makeSession, TOOLS } from "./chats.ts";
 import {
+	askedOf,
 	type Card,
 	type Column,
 	landRun,
@@ -20,6 +21,7 @@ import {
 	runRow,
 	runRows,
 	sessionsBelow,
+	startRun,
 } from "./doors.ts";
 import { holdGit, openRepository, type Repository, repositoryOf } from "./repository.ts";
 import { eventually, onRoam, type RoamHost } from "./roam-host.ts";
@@ -121,6 +123,66 @@ it("adds, edits, moves and deletes a card", () =>
 		assert.equal((await onlyCard(host)).title, "Second");
 	}));
 
+it("keeps a card without a project, and starts it once it has one", () =>
+	onRoam(async (host) => {
+		await onBoard(host, (board, ctx) => board.add({ title: "Fix it", text: "" }, ctx));
+		const card = await onlyCard(host);
+
+		assert.deepEqual([card.project, card.column], [undefined, "todo"]);
+		await start(host, card);
+		assert.equal((await untilIn(host, "todo")).refused, "This card has no project: choose one.");
+		assert.deepEqual(await host.list(), []);
+
+		const { project } = await repositoryOf(host);
+		const edit = (text: { project?: typeof project }) =>
+			onBoard(host, (board, ctx) => board.edit({ id: card.id, title: "Fix it", text: "", ...text }, ctx));
+
+		await edit({ project });
+		await edit({});
+		assert.equal((await onlyCard(host)).project, undefined, "the project can go again");
+		await edit({ project });
+		await start(host, card);
+		assert.equal((await untilIn(host, "doing")).project, project);
+	}));
+
+it("starts a run without a card, once for two presses", () =>
+	onRoam(async (host) => {
+		const { project, cwd } = await repositoryOf(host);
+		const input = { id: uuidv7(), text: "Read 3 km as one number.\n\nAnd 3 m.", project, workflow: "ship" };
+		const keys = await Promise.all([startRun(host, input), startRun(host, input)]);
+		const [run, ...others] = await ships(host);
+
+		assert.ok(run);
+		assert.deepEqual(others, []);
+		assert.deepEqual(keys, [run.key, run.key]);
+		assert.match(run.key, /^read-3-km-as-one-number/);
+		assert.deepEqual([run.title, run.folder], ["Read 3 km as one number.", cwd]);
+		assert.equal(await askedOf(host, run.key), input.text);
+		assert.equal((await runRow(host, run.key)).place, project);
+		assert.deepEqual(await cardsOf(host), []);
+	}));
+
+it("says why a run without a card does not start, and starts it with the same press later", () =>
+	onRoam(async (host) => {
+		const studio = await openStudio(host);
+
+		await openRepository(studio.cwd, studio.project);
+		const input = { id: uuidv7(), text: "Fix it", project: studio.project, workflow: "ship" };
+
+		await studio.cut();
+		await assert.rejects(startRun(host, input), /the machine Studio does not answer/);
+		await studio.restore();
+		await assert.rejects(startRun(host, { ...input, workflow: "none" }), /has no workflow none/);
+		assert.deepEqual(await host.list(), []);
+		assert.deepEqual(await sessionsBelow(host, studio.project), []);
+
+		const key = await startRun(host, input);
+
+		assert.equal((await host.show(key)).run.folder, studio.cwd);
+		await removeModels(host);
+		await assert.rejects(startRun(host, { ...input, id: uuidv7() }), /No model is available/);
+	}));
+
 it("lets an agent add a card, and nothing else on the board", () =>
 	onRoam(async (host) => {
 		const home = await makeProject(host);
@@ -143,6 +205,7 @@ const others = own.filter((name) => !${JSON.stringify(known)}.includes(name));
 if (others.length !== 1) return "OTHERS " + JSON.stringify(others);
 const add = (project) => tools[others[0]]({ ...${JSON.stringify(text)}, project });
 await add("Work").catch(() => add(${JSON.stringify(work)}));
+await tools[others[0]]({ title: "Think", text: "" });
 return "ADDED";`,
 					}
 				: { text: "Done." };
@@ -153,12 +216,18 @@ return "ADDED";`,
 			(count) => count === 2,
 		);
 		assert.match(prompts[1] ?? "", /ADDED/, "one tool beside the verbs, which adds the card");
-		const card = await onlyCard(host);
+		const cards = (await cardsOf(host)).toSorted((a, b) => a.order - b.order);
+		const [card] = cards;
 
+		assert.ok(card);
 		assert.deepEqual(
-			{ title: card.title, text: card.text, project: card.project, column: card.column },
-			{ ...text, project: work, column: "todo" },
+			cards.map(({ title, project, column }) => ({ title, project, column })),
+			[
+				{ title: text.title, project: work, column: "todo" },
+				{ title: "Think", project: undefined, column: "todo" },
+			],
 		);
+		assert.equal(card.text, text.text);
 
 		const { id } = card;
 		const asAgent = (call: Parameters<typeof onBoardAsAgent>[2]) =>
@@ -169,7 +238,10 @@ return "ADDED";`,
 		await asAgent((board, ctx) => board.remove({ id }, ctx));
 		await asAgent((board, ctx) => board.start({ id, workflow: "ship" }, ctx));
 		await asAgent((board, ctx) => board.land({ id }, ctx));
-		assert.deepEqual(await onlyCard(host), card);
+		assert.deepEqual(
+			(await cardsOf(host)).find((each) => each.id === id),
+			card,
+		);
 	}));
 
 it("offers the workflows of the kit and of the project that take a text, ship first", () =>

@@ -1,19 +1,12 @@
 // The pages of the runs: the list of all of them, and one run with nothing else. The same view of a run opens beside a
 // chat. An agent of the run opens beside its steps, or in their place where there is no room.
 import { Markdown } from "@earendil-works/elanor-markdown/react";
-import {
-	Button,
-	EmptyState,
-	Heading,
-	IconButton,
-	ProgressiveDisclosure,
-	Text,
-	Ticker,
-} from "@earendil-works/elanor-react";
+import { Button, Heading, IconButton, ProgressiveDisclosure, Text, Ticker } from "@earendil-works/elanor-react";
 import { type EpochMs, PI_WORKSPACE, type SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { ConversationChoice } from "@earendil-works/pi-roam/v1/sessions";
 import {
+	AddIcon,
 	ArrowBackIcon,
 	DescriptionIcon,
 	CloseIcon,
@@ -22,6 +15,7 @@ import {
 	ExpandLessIcon,
 	ExpandMoreIcon,
 	OpenInFullIcon,
+	SheetFrame,
 	SmartToyIcon,
 	type ThingViewProps,
 	useAction,
@@ -29,6 +23,7 @@ import {
 	useMessages,
 	useMessageText,
 	useRegistry,
+	useSheet,
 } from "@earendil-works/pi-roam/v1/web";
 import { TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
 import {
@@ -44,10 +39,12 @@ import { type ReactNode, useEffect, useEffectEvent, useMemo, useState } from "re
 import type { RunView } from "../workflows/verbs.ts";
 import { goesOn, type RunLine, type RunRow, Runs, type RunsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { Empty, PageHead } from "./page-parts.tsx";
 import { landOf, nowOf, placeName, type Projects, type RunSpot, useProjects, useRunHref, useRuns } from "./pages.ts";
 import { QuestionForm } from "./question-form.tsx";
 import { Agents, type Folds, NO_FOLDS, Tree } from "./run-tree.tsx";
 import { Bar, Count, firstLine, Outcome, type Plain, State, Time, Unread, useShown } from "./run-view.tsx";
+import { RunForm } from "./start.tsx";
 import styles from "./run.module.css";
 
 const NO_READ = [] as const;
@@ -61,7 +58,7 @@ export function RunsScreen({ held, route }: RunsProps) {
 	const { runs } = held.data;
 
 	return route.value === undefined ? (
-		<RunList runs={runs} />
+		<RunList runs={runs} write={held.can.write} open={(key) => route.go({ key })} />
 	) : (
 		<RunScreen spot={route.value} route={route} from="runs" />
 	);
@@ -136,25 +133,30 @@ const GROUPS = [
 	{ word: "groupEnded", has: (run: RunRow) => !goesOn(nowOf(run)) },
 ] as const;
 
-function RunList({ runs }: { readonly runs: readonly RunRow[] }) {
+function RunList({
+	runs,
+	write,
+	open,
+}: {
+	readonly runs: readonly RunRow[];
+	readonly write: RunsProps["held"]["can"]["write"];
+	open(key: string): void;
+}) {
 	const { t } = useMessages(messages);
 	const projects = useProjects();
+	const sheet = useSheet();
+
+	const newRun =
+		write === undefined ? null : (
+			<Button iconStart={<AddIcon />} onClick={() => sheet.open("run")}>
+				{t("newRun")}
+			</Button>
+		);
 
 	return (
 		<div className={styles.column}>
-			<Heading className={styles.pageTitle} level={1} size={3}>
-				{t("runs")}
-			</Heading>
-			{runs.length === 0 ? (
-				<EmptyState.Root>
-					<EmptyState.Body>
-						<EmptyState.Copy>
-							<EmptyState.Title level={2}>{t("noRuns")}</EmptyState.Title>
-							<EmptyState.Description>{t("noRunsText")}</EmptyState.Description>
-						</EmptyState.Copy>
-					</EmptyState.Body>
-				</EmptyState.Root>
-			) : null}
+			<PageHead title={t("runs")} act={newRun} />
+			{runs.length === 0 ? <Empty title={t("noRuns")} text={t("noRunsText")} act={newRun} /> : null}
 			{GROUPS.map(({ word, has }) => {
 				const rows = runs.filter(has);
 
@@ -171,6 +173,11 @@ function RunList({ runs }: { readonly runs: readonly RunRow[] }) {
 					</section>
 				);
 			})}
+			{sheet.isOpen("run") && write !== undefined ? (
+				<SheetFrame title={t("newRun")} onClose={sheet.close}>
+					<RunForm write={write} open={open} close={sheet.close} />
+				</SheetFrame>
+			) : null}
 		</div>
 	);
 }

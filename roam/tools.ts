@@ -93,7 +93,8 @@ export function addsCard(board: HeldThing<typeof BoardKind> | undefined): Harnes
 				name: agentTool(BoardKind.name, "add"),
 				description:
 					"Adds a card to To do on the board. Use it only when the person asks for a card. A run can get `title` and " +
-					`\`text\` as its task, so \`text\` says what must be true when the work is done. \`project\` is the id of a project, the ${WORKSPACE_FROM}.`,
+					`\`text\` as its task, so \`text\` says what must be true when the work is done. \`project\` is the id of a project, the ${WORKSPACE_FROM}. ` +
+					"Leave it out when the person names none.",
 				parameters: NewCard,
 				structuredOutputSchema: obj({}),
 				execute: async (card, _api, context) => {

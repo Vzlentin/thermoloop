@@ -43,6 +43,7 @@ export const messages = thermoloopPlugin.messages({
 		saidFix: "asked for changes",
 		saidDecide: "needs a decision",
 		tickRuns: "See the runs",
+		tickRunsWrite: "Start runs",
 		tickBoard: "See the board",
 		tickBoardWrite: "Change the board, start runs and land them",
 		tickBoardAdd: "Add a card to the board",
@@ -53,6 +54,9 @@ export const messages = thermoloopPlugin.messages({
 		toReview: "To review",
 		done: "Done",
 		allProjects: "All projects",
+		noProject: "No project yet",
+		newProject: "New project…",
+		chooseProject: "Choose a project",
 		newCard: "New card",
 		editCard: "Edit card",
 		cardTitle: "Title",
@@ -74,7 +78,12 @@ export const messages = thermoloopPlugin.messages({
 		groupRunning: "Working",
 		groupEnded: "Ended",
 		noRuns: "No runs yet",
-		noRunsText: "Start one from a card of the board, or ask an agent in a chat.",
+		noRunsText: "Press New run and say what to do, or start a card of the board.",
+		noCards: "No cards yet",
+		noCardsText: "Press New card and say what to do. Then press Start on the card.",
+		newRun: "New run",
+		runText: "What to do",
+		runTextHint: "What must be true when it is done.",
 		backToRun: "Back to the run",
 		backToAgent: "Back to the agent",
 		openRun: "Open on its own page",
@@ -109,10 +118,11 @@ export const messages = thermoloopPlugin.messages({
 	},
 });
 
-/** Why a card starts or lands nothing. The server keeps the sentence on the card. */
+/** Why nothing starts or lands. The server keeps the sentence on the card. */
 export const refusals = {
 	noFolder: "The project has no folder: set one in its settings.",
 	noMachine: "The machine of the project is not there: set another one in its settings.",
+	noProject: "This card has no project: choose one.",
 	noModel: "No model is available: add a provider under Models in Home.",
 	noRun: "This card has no run to land.",
 	noWorkflow: (name: string) => `The project has no workflow ${name} that takes a text.`,

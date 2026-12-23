@@ -1,4 +1,4 @@
-// What a person does with a card that reaches its project or its run: start a workflow with its text, and land.
+// What a person starts with a text, from a card or without one, and the land of a card.
 import { dirname, join } from "node:path";
 import { pluginFile } from "@earendil-works/chord/plugins";
 import {
@@ -8,6 +8,7 @@ import {
 	method,
 	obj,
 	reportError,
+	type Static,
 	str,
 	Workspace,
 	WorkspaceId,
@@ -19,13 +20,15 @@ import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { loadBundle } from "../workflows/bundle.ts";
 import { readMeta } from "../workflows/meta.ts";
 import { messageOf } from "../workflows/text.ts";
-import type { Starting } from "./cards.ts";
-import { FIRST_WORKFLOW, Offer } from "./contract.ts";
+import { keyOf, type Starting } from "./cards.ts";
+import { FIRST_WORKFLOW, NewRun, Offer } from "./contract.ts";
 import { inTurn, modelFor, reachOf, RunHomes, type Turns } from "./homes.ts";
 import { refusals } from "./messages.ts";
 import { thermoloopPlugin } from "./plugin.ts";
 import type { RootCtx, ServerHost } from "./principal.ts";
 import { RunStore } from "./store.ts";
+
+type Begin = Omit<Static<typeof NewRun>, "id"> & { readonly key: string };
 
 export const BoardWork = thermoloopPlugin.local("board-work", {
 	version: 1,
@@ -34,6 +37,8 @@ export const BoardWork = thermoloopPlugin.local("board-work", {
 		/** Refuses a place that is no project. */
 		checkProject: method(obj({ project: WorkspaceId })),
 		workflows: method(obj({ project: WorkspaceId }), arr(Offer)),
+		/** Starts a run without a card, and gives its key. */
+		run: method(NewRun, str()),
 		/** Starts the run of a card. A start that is refused is on the card, with its reason. */
 		start: method(obj({ id: str(), workflow: str() })),
 		land: method(obj({ id: str() })),
@@ -56,7 +61,7 @@ export function serveBoardWork(host: ServerHost): void {
 		const asServer = <T>(call: (root: RootCtx) => Promise<T>, ctx: RootCtx | typeof BACKGROUND_CONTEXT) =>
 			runtime.value.host.root(call, ctx);
 
-		/** The folder of `project`, its machine, its config, and what a card can start there. */
+		/** The folder of `project`, its machine, its config, and what a person can start there. */
 		const look = async (project: WorkspaceId, root: RootCtx) => {
 			const { location } = await nearestDefaults(project, root);
 
@@ -71,19 +76,25 @@ export function serveBoardWork(host: ServerHost): void {
 			return { machine, folder, config, offers: await offersOf(scripts) };
 		};
 
-		const run = async ({ id, title, text, project, key, workflow }: Starting, root: RootCtx) => {
+		/** Starts `workflow` with `text` in the folder of `project`. */
+		const begin = async ({ key, project, workflow, text }: Begin, root: RootCtx) => {
+			const { machine, folder, config, offers } = await look(project, root);
+			const offer = offers.find(({ name }) => name === workflow);
+
+			if (offer === undefined) throw invalid("args", refusals.noWorkflow(workflow));
+			const model = await modelFor(config, "*", project, root);
+			const args = { [offer.argument]: text };
+
+			await homes.start(
+				{ request: { key, workflow, args, cwd: folder }, home: { from: project, by: PLUGIN, machine, ...model } },
+				root,
+			);
+		};
+
+		const runCard = async ({ id, title, text, project, key, workflow }: Starting, root: RootCtx) => {
 			try {
-				const { machine, folder, config, offers } = await look(project, root);
-				const offer = offers.find(({ name }) => name === workflow);
-
-				if (offer === undefined) throw invalid("args", refusals.noWorkflow(workflow));
-				const model = await modelFor(config, "*", project, root);
-				const args = { [offer.argument]: `# ${title}\n\n${text}` };
-
-				await homes.start(
-					{ request: { key, workflow, args, cwd: folder }, home: { from: project, by: PLUGIN, machine, ...model } },
-					root,
-				);
+				if (project === undefined) throw invalid("args", refusals.noProject);
+				await begin({ key, project, workflow, text: `# ${title}\n\n${text}` }, root);
 			} catch (error) {
 				await store.refuse({ id, key, why: messageOf(error) }, root);
 			}
@@ -107,12 +118,20 @@ export function serveBoardWork(host: ServerHost): void {
 					return offers.map(({ name, description }) => ({ name, description }));
 				}, ctx),
 			// The page can go away while a run starts.
+			run: ({ id, text, project, workflow }) =>
+				asServer(async (root) => {
+					const key = keyOf(text, id);
+
+					await begin({ key, project, workflow, text }, root);
+
+					return key;
+				}, BACKGROUND_CONTEXT),
 			start: ({ id, workflow }) =>
 				inTurn(starts, id, () =>
 					asServer(async (root) => {
 						const card = await store.begin({ id, workflow }, root);
 
-						return card === null ? null : run(card, root);
+						return card === null ? null : runCard(card, root);
 					}, BACKGROUND_CONTEXT),
 				),
 			land: async ({ id }, ctx) => {
@@ -126,7 +145,7 @@ export function serveBoardWork(host: ServerHost): void {
 				const { starts: cut, runs } = await store.unsettled({}, ctx);
 
 				await Promise.all([
-					...cut.map((card) => inTurn(starts, card.id, () => asServer((root) => run(card, root), ctx))),
+					...cut.map((card) => inTurn(starts, card.id, () => asServer((root) => runCard(card, root), ctx))),
 					...runs.map((key) =>
 						homes.hear({ key }, ctx).catch((error: unknown) => {
 							ctx.abortSignal?.throwIfAborted();
