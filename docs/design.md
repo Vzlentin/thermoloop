@@ -75,7 +75,7 @@ Each host has its own store. pi-agents and pi-workflows never use the store of P
 | **It waits** | No process | No process |
 | **It ends** | The result comes back to the chat that started it | A message with the result comes to the chat whose agent started it |
 
-In Pi, the extension of the chat that started a run follows it with the verbs `show` and `wait`. It posts the end of the run and each question as a message in the chat, once each. Those messages in the session mark what the chat has, so a reload of Pi gives nothing twice, and a run that ended while Pi was closed comes back when the session starts. A message waits while the person types, by the same rule as the answers of subagents (`pi-agents/typing.ts`). The person sees only the question, or the end in a few lines: the state, the branch, the score or the reason, and the findings. The agent also gets how to answer.
+In Pi, the extension of the chat that started a run follows it with the verbs `show` and `wait`. It posts the end of the run and each question as a message in the chat, once each. Those messages in the session mark what the chat has, so a reload of Pi gives nothing twice, and a run that ended while Pi was closed comes back when the session starts. A message waits while the person types, by the same rule as the answers of subagents (`pi-agents/typing.ts`). The person sees only the question, or the end: the state of the run and its report. The agent also gets how to answer.
 
 A view of a run gives `folder`, the folder that started it, beside `cwd`, the folder that it works in, which is its worktree when it has one. `/workflows` lists the runs whose `folder` is the folder of the chat. After the choice of a run, it shows its steps, state and question, then opens one of its agents, also those of its child runs, with the one that works first. `workflows attach <key>` opens the agent that works, else the last one. Both take the agents and their titles, as `implementer of ship slug-truncate`, from one function, `pi-workflows/cli/agents.ts`.
 
@@ -121,6 +121,7 @@ The functions that a script can call (`agent`, `session`, `sh`, `ok`, `input`, `
 | The verbs and their schemas | workflows | a door |
 | The config: its shape and its reading | workflows | a host |
 | What `ship` or `land` does | kit | anywhere else |
+| What a person reads of a result | the `report` of its script | a host, which only shows it |
 | What a workflow is for, and its arguments | the `meta` of its script. A start with an unknown workflow lists them, and one with a wrong argument gives those of its workflow. A script without a description is a part of others, and is not in the list | a door, a skill |
 | How an agent runs on a machine with Pi | harness, for `/subagent` and for the workflows | workflows |
 | How a conversation looks in a terminal | tui | pi-agents, pi-workflows |
@@ -186,6 +187,10 @@ flowchart LR
 - **ship** is a campaign of one part.
 - **thermoloop** and **judge** also run alone, on a branch or a pull request.
 - **land** is separate, runs when Val says so, and does not ask for a judge.
+
+A finished `ship` or `campaign` leaves one commit on its branch, with the tree that was reviewed and judged. Its message says what the whole change does: the implementer writes it, and for a campaign the subject is that of the plan.
+
+The `report` of a result is for a person who sees it below the title and the state of the run, on a phone: the verdict in words, what is wrong with the most important first, then what differs from what was asked. It has no word that only a prompt explains. A script reads the other fields of a result, never the report.
 
 **land**, step by step:
 

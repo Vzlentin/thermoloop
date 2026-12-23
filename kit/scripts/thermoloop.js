@@ -3,7 +3,7 @@
 // of the checkout first as `wip`, takes the intent from `--item`, the PR or the commit messages, and fixes the change
 // in rounds until the reviewer answers SHIP. ESCALATE ends the loop with the reason and the findings for a person, and a
 // loop that ends without SHIP keeps the findings of its last review. Each fix round commits with the Conventional Commit subject and the body
-// that the implementer writes for the work item. A change on another branch runs again as a child run in the worktree
+// that the implementer writes for the work item, and the result has the last one as `message`. A change on another branch runs again as a child run in the worktree
 // that has that branch, else in a worktree of its own on it; a dirty worktree of that branch fails the run. A caller
 // gives `start`, the commit that its change starts from, with `item`, and may give `plan` and `reply`, the plan and
 // the report of the implement before, `memory`, the `ref` of a run memory to go on with, and `patches`, the folder of
@@ -48,8 +48,6 @@ if (change.checkout !== undefined) return await inCheckout("thermoloop", change,
 const ownChange = await checkoutChange()
 
 const { start, intent: item } = change
-
-const subject = subjectOf(item)
 
 // In the script, and not in a template, so that a template edit cannot remove them.
 const VERDICTS = { enum: ["SHIP", "FIX", "ESCALATE"] }
@@ -97,11 +95,13 @@ const f0Of = ({ file, name, targets }) => {
 const EVERY_FINDING = "Give every finding of your review, each with its fix. The next round fixes all of them."
 
 // The findings that end the loop: no round fixes them, and a person reads them.
-const LAST_FINDINGS = "Give every finding of your review, each with its fix. No round fixes them: a person reads them."
+const LAST_FINDINGS =
+	"Give every finding of your review, each with its fix. No round fixes them: a person reads them. Write one line for " +
+	"each, the one that matters most first: a plain sentence with its file:line."
 
 const REASON =
 	"the decision or the change outside the work item that a person must give, or the contested rebuttal: the " +
-	"finding, the evidence of the reply and why you disagree, in one line."
+	"finding, the evidence of the reply and why you disagree, in one line, for a person who did not read the review."
 
 const NOTES =
 	"the findings, each with its fix, and notes are what your review checked and found sound, and the lessons that " +
@@ -115,12 +115,25 @@ const plan = args.plan ?? ""
 let findings = ""
 let reply = args.reply ?? ""
 
+// The commit message of the last fix, for the whole change.
+let message
+
 // What the last implement round followed: the plan, then the findings that it fixed.
 const handoff = () => [plan, findings === "" ? "" : `## findings\n${findings}`].filter((part) => part !== "").join("\n\n")
 
 // One exit of the loop: the results of the run, with the notes of its memory.
 const end = async (status, rounds, fields, report) =>
-	notes.finish(item, { status, change: ownChange, rounds, ...fields, memory: await noteLines(notes), report })
+	notes.finish(item, { status, change: ownChange, rounds, message, ...fields, memory: await noteLines(notes), report })
+
+// Each line of `text`, the findings of a review, as an item of a report without its number.
+const plain = (text) =>
+	text
+		.split("\n")
+		.map((line) => line.trim().replace(/^(?:[-*] )?(?:\**F\d+\b[*:.)]*\s*)?/, ""))
+		.filter((line) => line !== "")
+		.map((line) => `  ${line}`)
+
+const DECIDE = "Not ready to merge: this needs your decision."
 
 // Each round reviews the change, and on FIX the reviewer's findings are implemented, with the plan, as the next round.
 for (let round = 1; ; round++) {
@@ -130,14 +143,14 @@ for (let round = 1; ; round++) {
 
 	if (tripped.length > 0) {
 		log("ESCALATE")
-		const listed = tripped.map(({ path }) => path).join(", ")
-		const reason = `the change edits selector paths that the work item does not allow: ${listed}`
+		const listed = tripped.map(({ path }) => path)
+		const reason = `the change edits selector paths that the work item does not allow: ${listed.join(", ")}`
 
 		const found = tripped
 			.map(({ path, pattern }) => `${path} matches the selector ${pattern}, and the work item does not allow it.`)
 			.join("\n")
 
-		const report = [`escalated ${subject} after ${round} rounds`, reason, found]
+		const report = [`${DECIDE} The task does not allow a change of these protected files:`, ...listed.map((path) => `  ${path}`)]
 
 		return end("escalated", round, { handoff: handoff(), findings: found, reason }, report)
 	}
@@ -151,18 +164,19 @@ for (let round = 1; ; round++) {
 	log(verdict)
 
 	if (verdict === "SHIP") {
-		const head = await sh(["git", "rev-parse", "--short", "HEAD"])
+		const fixes = round === 2 ? "1 round" : `${round - 1} rounds`
 
-		const report = [`approved ${subject} in ${round} rounds, ${head}`]
-
-		return end("approved", round, {}, report)
+		return end("approved", round, {}, [
+			round === 1 ? "The review found nothing to fix." : `The review found nothing more to fix, after ${fixes} of fixes.`,
+		])
 	}
 
 	if (verdict === "ESCALATE" || round === rounds) {
 		const escalated = verdict === "ESCALATE"
 		const status = escalated ? "escalated" : "stopped"
 		const { text: last, reason } = await reviewer.noted(round, LAST_FINDINGS, NOTES, escalated ? { reason: REASON } : {})
-		const report = [`${status} ${subject} after ${round} rounds`, ...(escalated ? [reason] : []), last]
+		const said = escalated ? `${DECIDE} ${reason}` : "Not ready to merge: the last review still found something to fix."
+		const report = [said, ...plain(last)]
 
 		const fields = { handoff: handoff(), findings: last }
 
@@ -178,9 +192,14 @@ for (let round = 1; ; round++) {
 	phase(`round ${next}/${rounds}: implement`)
 	const fixed = await run("implement", { plan, findings, round: next, start: head, item, memory: notes.ref })
 	reply = fixed.reply
+	message = fixed.message ?? message
 
 	if (fixed.status !== "implemented") {
-		const report = [`${fixed.status} ${subject} after ${next} rounds`, reply]
+		const report = [
+			"Not ready to merge: the agent changed nothing for what the review found.",
+			...plain(findings),
+			`The agent says: ${reply}`,
+		]
 
 		return end(fixed.status, next, { reply, handoff: handoff() }, report)
 	}

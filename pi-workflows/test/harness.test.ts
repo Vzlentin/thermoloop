@@ -49,13 +49,13 @@ describe("the workflows command", () => {
 		git(host.cwd, "commit", "-q", "-am", "fix the typo");
 		const answers = ["FAIL", ...Array.from({ length: 6 }, () => "PASS")];
 
-		host.turns(() => ({ result: { answers, findings: ["1 FAIL README.md:3"], divergence: "none" } }));
+		host.turns(() => ({ result: { answers, findings: ["1 FAIL README.md:3 the title is gone"], divergence: "none" } }));
 		const { code, stdout, stderr } = await command(host.cwd, "judge", "--item", "Fix the typo");
 		const [first = "", ...report] = stdout.trimEnd().split("\n");
 
 		expect({ code, report, stderr }).toEqual({
 			code: 1,
-			report: ["judge 0.86: Fix the typo", "  1 FAIL README.md:3"],
+			report: ["Not ready to merge: 6 of the 7 checks passed.", "  the title is gone (README.md:3)."],
 			stderr: "judge\n  judge 0.86\n",
 		});
 		expect(existsSync(join(root, "state", "pi-agents", "main", "runs", first.slice("run ".length)))).toBe(true);

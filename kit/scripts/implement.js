@@ -98,7 +98,7 @@ await commitAll(message)
 const lines = await noteLines(notes)
 
 if (await ok(["git", "diff", "--quiet", start, "HEAD"])) {
-	return { status: "blocked", reply, memory: lines, report: [`blocked ${subject}`, reply] }
+	return { status: "blocked", reply, memory: lines, report: ["Nothing was changed. The agent says:", reply] }
 }
 
 log(await diffStat(before))

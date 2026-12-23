@@ -27,7 +27,7 @@ export function outcomeOf(run: RunView): Outcome {
 }
 
 /** The `report` of the result, else the result: a string as it is, any other value as JSON. */
-function reportOf(run: RunView): readonly string[] {
+export function reportOf(run: RunView): readonly string[] {
 	const result = checkResult(toJson(run.result));
 
 	if (result === null) return [];

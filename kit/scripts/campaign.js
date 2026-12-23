@@ -56,12 +56,15 @@ if (plan.questions.length > 0) {
 	const questions = plan.questions.map((question, i) => `${i + 1}. ${question}`).join("\n");
 	const answer = await input(`${questions}\n\nThe parts:\n${listed(plan)}\n\nAnswer the questions, or stop.`);
 
-	if (answer.trim().toLowerCase() === "stop") return { status: "stopped", report: ["stopped before any code"] };
+	if (answer.trim().toLowerCase() === "stop") return { status: "stopped", report: ["Stopped before any code was written."] };
 	intent = `${goal}\n\n## Decisions\n${questions}\n\nThe answer: ${answer}`;
 	plan = await planner.ask(`The answer: ${answer}\n\nGive the plan again with it, and no more questions.`, { schema: PLAN });
 }
 
 log(listed(plan));
+
+// The commit message of each piece that is built.
+const messages = [];
 
 // Builds one piece from `plan`, and asks a person when it is blocked.
 async function build(name, text) {
@@ -70,7 +73,12 @@ async function build(name, text) {
 	for (let guidance = ""; ; ) {
 		const built = await run("implement", { plan: `${text}${guidance}`, item: text, start, round: 1 });
 
-		if (built.status === "implemented") return start;
+		if (built.status === "implemented") {
+			messages.push(built.message);
+
+			return start;
+		}
+
 		const answer = await input(`${name} is blocked:\n${built.reply}\n\nAnswer how to go on, or stop.`);
 
 		if (answer.trim().toLowerCase() === "stop") return undefined;
@@ -84,22 +92,28 @@ if (plan.tests !== "") {
 	phase("tests of the goal");
 	const text = `Write only these tests. They fail until the goal is built: that is right, build nothing else.\n\n${plan.tests}${about}`;
 
-	if ((await build("The tests", text)) === undefined) return { status: "stopped", report: ["stopped at the tests"] };
+	if ((await build("The tests", text)) === undefined) return { status: "stopped", report: ["Stopped at the tests of the goal."] };
 }
 
 for (const [i, { title: name, text, shared }] of plan.parts.entries()) {
 	phase(`part ${i + 1}/${plan.parts.length}: ${name}`);
+	const stopped = { status: "stopped", subject: plan.subject, report: [`Stopped at part ${i + 1} of ${plan.parts.length}: ${name}.`] };
 	const start = await build(`Part ${i + 1}`, `${text}${about}`);
 
-	if (start === undefined) return { status: "stopped", report: [`stopped at part ${i + 1}: ${name}`] };
+	if (start === undefined) return stopped;
 
 	if (!shared) continue;
 	const loop = await run("thermoloop", { item: `${text}${about}`, start, rounds });
 
+	if (loop.message !== undefined) messages.splice(-1, 1, loop.message);
+
 	if (loop.status === "approved") continue;
 	const answer = await input(`The review of part ${i + 1} ended ${loop.status}:\n${loop.findings ?? ""}\n\nAnswer go on, or stop.`);
 
-	if (answer.trim().toLowerCase() === "stop") return { status: "stopped", report: loop.report };
+	if (answer.trim().toLowerCase() === "stop") return { ...stopped, report: [...stopped.report, ...loop.report] };
 }
 
-return { ...(await finishBranch(intent, first, rounds)), subject: plan.subject };
+// The subject of the plan, then what each piece did.
+const bodies = messages.map((message) => message.split("\n").slice(1).join("\n").trim());
+
+return finishBranch(intent, first, rounds, [plan.subject, ...bodies].filter((part) => part !== "").join("\n\n"));

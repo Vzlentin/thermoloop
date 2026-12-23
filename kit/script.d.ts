@@ -220,8 +220,8 @@ declare function commitAll(message: string): Promise<void>;
  * Squashes the commits since `start` into one commit with `message`, logs `commit <short> <subject>` and returns
  * `{ head, subject }`, the short head and the subject of `message`. When nothing changed since `start`, it makes no
  * commit, logs `nothing to commit since <short>` and returns the short head with that subject. Safe to repeat: it is
- * one command, so a repeat resets a squash commit that was made but not saved. The shell runs the commit in the
- * background and kills it on `TERM`, so a stop of the run also stops the commit.
+ * one command, so a repeat resets a squash commit that was made but not saved, and the branch has all the work at each
+ * moment. A stop of the run also stops the commit.
  */
 declare function squash(start: string, message: string): Promise<{ head: string; subject: string }>;
 
@@ -280,8 +280,7 @@ declare function changeOf(
 
 /**
  * Runs the script `name` again as a child run on the branch `change.checkout`, with `args` and the `item` and `start` of
- * the change: in the worktree that has the branch checked out, else in a worktree of its own on it. Returns its result
- * with the last report line `worktree <path>`.
+ * the change: in the worktree that has the branch checked out, else in a worktree of its own on it.
  */
 declare function inCheckout(
 	name: string,
@@ -363,10 +362,20 @@ declare function trippedOf(paths: readonly string[], text: string): { path: stri
 
 /**
  * Reviews the change from `start` in rounds, judges it, and when the judge rejects it, fixes its findings once, then
- * reviews and judges again. `status` is `done` when the judge passed it, else that of the loop or `rejected`.
+ * reviews and judges again. `status` is `done` when the judge passed it, else that of the loop or `rejected`. At each
+ * end, the branch is one commit since `start`, with `message`, or that of the last fix.
  */
 declare function finishBranch(
 	intent: string,
 	start: string,
 	rounds: number,
-): Promise<{ status: string; report: string[]; head?: string; score?: number; findings?: string; reason?: string }>;
+	message: string,
+): Promise<{
+	status: string;
+	report: string[];
+	head: string;
+	subject: string;
+	score?: number;
+	findings?: string;
+	reason?: string;
+}>;

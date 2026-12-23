@@ -14,17 +14,27 @@ async function commitAll(message) {
  * Squashes the commits since `start` into one commit with `message`, logs `commit <short> <subject>` and returns
  * `{ head, subject }`: the short head and the subject of `message`. When nothing changed since `start`, it makes no
  * commit, logs `nothing to commit since <short>` and returns the short head, which is `start`, with that subject. The
- * shell runs the commit in the background and kills it on `TERM`, so a stop of the run also stops the commit.
+ * branch has all the work at each moment: `commit-tree` makes the one commit before the branch moves to it, and the
+ * amend gives it the hooks and the signature of the repository. The shell runs the amend in the background and kills it
+ * on `TERM`, so a stop of the run also stops it.
  */
 async function squash(start, message) {
 	const subject = subjectOf(message);
 
 	// One command, so that a repeat resets a squash commit that was made but not saved.
-	// The commit runs in the background under a trap, so that a stop of the call also stops it.
 	const output = await sh([
 		"sh",
 		"-c",
-		'git reset -q --soft "$1" || exit; if git diff --cached --quiet; then echo "none $(git rev-parse --short HEAD)"; else trap \'kill "$c"\' TERM; git commit -q -m "$2" & c=$!; wait "$c" || exit; echo "commit $(git rev-parse --short HEAD)"; fi',
+		`if git diff --cached --quiet "$1"; then
+	git reset -q --soft "$1" || exit
+	echo "none $(git rev-parse --short HEAD)"
+else
+	git reset -q --soft "$(git commit-tree "$(git write-tree)" -p "$1" -m "$2")" || exit
+	trap 'kill "$c"' TERM
+	git commit -q --amend -m "$2" & c=$!
+	wait "$c" || exit
+	echo "commit $(git rev-parse --short HEAD)"
+fi`,
 		"squash",
 		start,
 		message,
@@ -236,13 +246,11 @@ async function intentOf(branch, range) {
 
 /**
  * Runs the script `name` again as a child run on the branch of `change`, with `args`: in the worktree that has the
- * branch checked out, else in a worktree of its own on it. Returns its result with the last report line
- * `worktree <path>`.
+ * branch checked out, else in a worktree of its own on it.
  */
 async function inCheckout(name, change, args) {
 	const path = await checkedOutAt(change.checkout);
 	const place = path === undefined ? { checkout: change.checkout } : { repo: path };
-	const result = await run(name, { ...args, item: change.intent, start: change.start, ...place });
 
-	return { ...result, report: [...result.report, `worktree ${path ?? (await checkedOutAt(change.checkout))}`] };
+	return run(name, { ...args, item: change.intent, start: change.start, ...place });
 }

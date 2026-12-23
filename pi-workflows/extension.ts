@@ -6,11 +6,9 @@ import { Box, Text } from "@earendil-works/pi-tui";
 import { inheritedModel } from "../pi-agents/index.ts";
 import { openConversation } from "../pi-agents/open.ts";
 import { Typing } from "../pi-agents/typing.ts";
-import { checkResult } from "../workflows/result.ts";
-import { isObject, toJson } from "../workflows/text.ts";
 import { type RunDetail, type RunView, type StartRequest, VERBS, type VerbName } from "../workflows/verbs.ts";
 import { agentsOf } from "./cli/agents.ts";
-import { runLine, stepLines } from "./cli/print.ts";
+import { reportOf, runLine, stepLines } from "./cli/print.ts";
 import { harnessDoor } from "./door.ts";
 
 /** One optional field for each verb, with the input schema of that verb. A call gives exactly one. */
@@ -309,10 +307,7 @@ function questionText(run: RunView, id: number, text: string): string {
 	return `Workflow run ${run.key} (${run.workflow}) asks question ${id}:\n${text}\n\nShow the question to the person. Answer it with his words: workflow ${answer}`;
 }
 
-/**
- * What came out of a run, in a few short lines: its state in words, then its question, or its result: the branch, the
- * score or the reason, and the findings.
- */
+/** What came out of a run: its state in words, then its question, its error or its report. */
 function outcomeLines(run: RunView): string[] {
 	const { key, workflow, state, question, error } = run;
 	const head = `${workflow} ${key} ${STATES[state]}`;
@@ -321,23 +316,7 @@ function outcomeLines(run: RunView): string[] {
 
 	if (state === "failed") return [`${head}: ${error ?? "no reason"}`];
 
-	if (state !== "completed") return [head];
-	const result = checkResult(toJson(run.result));
-
-	if (typeof result === "string") return [head, result];
-
-	if (!isObject(result)) return result === null ? [head] : [head, JSON.stringify(result)];
-	const { status, change, score, reason, findings } = result;
-	const listed = Array.isArray(findings) ? findings.filter((finding) => typeof finding === "string") : [];
-	const found = typeof findings === "string" ? findings.split("\n") : listed;
-
-	return [
-		status === undefined ? head : `${head}: ${status}`,
-		...(change === undefined ? [] : [`branch ${change.branch}`]),
-		...(score === undefined ? [] : [`score ${Math.round(score * 100)}%`]),
-		...(typeof reason === "string" ? [`reason: ${reason}`] : []),
-		...(found.length === 0 ? [] : ["findings:", ...found.map((finding) => `  ${finding}`)]),
-	];
+	return state === "completed" ? [head, ...reportOf(run)] : [head];
 }
 
 /** `<workflow> <phase>`, and how long the newest running step has run, when that is long. */

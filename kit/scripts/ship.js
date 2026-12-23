@@ -18,4 +18,4 @@ const built = await run("implement", { plan: item, item, start, round: 1 });
 
 if (built.status !== "implemented") return { status: built.status, report: built.report };
 
-return { ...(await finishBranch(item, start, rounds)), subject: subjectOf(built.message) };
+return finishBranch(item, start, rounds, built.message);

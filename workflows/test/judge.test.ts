@@ -31,7 +31,7 @@ describe("the judge of the kit", () => {
 				answers: PASS,
 				divergence: "skips the docs",
 				change: { repository: host.cwd, branch: "feature" },
-				report: ["judge 1.00: Fix the typo", "  divergence skips the docs"],
+				report: ["Ready to merge: all 7 checks passed.", "Differs from what was asked: skips the docs"],
 			},
 		});
 		expect(steps.filter(({ kind }) => kind === "agent").map(({ label }) => label)).toEqual(["judge"]);
@@ -50,8 +50,10 @@ describe("the judge of the kit", () => {
 		git(host.cwd, "add", "-A");
 		git(host.cwd, "commit", "-q", "-m", "add");
 		git(host.cwd, "checkout", "-q", "main");
+		const findings = ["2 FAIL new:1: 1 / 0 gives Infinity.", "1 FAIL the docs do not name it"];
+
 		host.turns(() => ({
-			result: { answers: ["FAIL", ...PASS.slice(1)], findings: ["1 FAIL new:1"], divergence: "none" },
+			result: { answers: ["FAIL", ...PASS.slice(1)], findings, divergence: "none" },
 		}));
 		await host.start({ key: "other", workflow: "judge", args: { change: "feature", item: "Add it" }, cwd: host.cwd });
 		const { run, steps } = await host.show("other", 30_000);
@@ -64,7 +66,12 @@ describe("the judge of the kit", () => {
 			status: "rejected",
 			score: 6 / 7,
 			change: { repository: host.cwd, branch: "feature" },
-			report: ["judge 0.86: Add it", "  1 FAIL new:1", `worktree ${cwd}`],
+			findings,
+			report: [
+				"Not ready to merge: 6 of the 7 checks passed.",
+				"  1 / 0 gives Infinity (new:1).",
+				"  the docs do not name it",
+			],
 		});
 	});
 

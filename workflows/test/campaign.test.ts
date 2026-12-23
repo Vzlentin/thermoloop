@@ -1,3 +1,4 @@
+import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect } from "vite-plus/test";
 import type { BareHost } from "./bare-host.ts";
@@ -21,7 +22,14 @@ function agents(host: BareHost, key: string, plans: object[], verdicts: ("PASS" 
 			seen.push(/Write only these tests|Judge says|Build the \w+/.exec(prompt)?.[0] ?? "implement");
 			await write(join((await host.show(key)).run.cwd, `file-${seen.length}`), "x\n");
 
-			return { result: { text: "done", subject: `feat: step ${seen.length}`, body: "", notes: [] } };
+			return {
+				result: {
+					text: "done",
+					subject: `feat: step ${seen.length}`,
+					body: `Adds file-${seen.length}.`,
+					notes: [],
+				},
+			};
 		}
 
 		if (prompt.startsWith("You are deciding whether to merge")) {
@@ -59,6 +67,16 @@ const plan = (fields: object) => ({
 	parts: [part("whole")],
 	...fields,
 });
+
+/** The one commit that `branch` has after `base`: its message and its files. */
+function commitOf(cwd: string, base: string, branch: string) {
+	expect(git(cwd, "rev-parse", `${branch}^`)).toBe(base);
+
+	return {
+		message: git(cwd, "log", "-1", "--format=%B", branch),
+		files: git(cwd, "diff", "--name-only", base, branch).split("\n"),
+	};
+}
 
 describe("the campaign of the kit", () => {
 	onHost(
@@ -98,11 +116,15 @@ describe("the campaign of the kit", () => {
 			expect(log.join("\n")).toContain("1. schema (reviewed on its own): it is needed");
 			expect(run.result).toMatchObject({ change: { branch: "feat/the-goal" } });
 			expect(git(host.cwd, "status", "--porcelain")).toBe("");
+			expect(commitOf(host.cwd, base, "feat/the-goal")).toEqual({
+				message: "feat: the goal\n\nAdds file-3.\n\nAdds file-4.\n\nAdds file-6.",
+				files: ["file-3", "file-4", "file-6"],
+			});
 		},
 	);
 
 	onHost("goes on with no question, and fixes once what the judge rejects", async (host) => {
-		await repository(host.cwd);
+		const base = await repository(host.cwd);
 		const seen = agents(host, "again", [plan({})], ["FAIL", "FAIL"]);
 
 		await host.start({ key: "again", workflow: "campaign", args: { goal: "Show it" }, cwd: host.cwd });
@@ -110,6 +132,14 @@ describe("the campaign of the kit", () => {
 
 		expect(run).toMatchObject({ exit: 1, result: { status: "rejected", findings: "1 FAIL Judge says no" } });
 		expect(seen).toEqual(["plan", "Build the whole", "review", "judge", "Judge says", "review", "judge"]);
+		expect(run.result).toMatchObject({
+			head: git(run.cwd, "rev-parse", "--short", "HEAD"),
+			report: ["Not ready to merge: 6 of the 7 checks passed.", "  Judge says no", "branch feat/step-5"],
+		});
+		expect(commitOf(host.cwd, base, "feat/step-5")).toEqual({
+			message: "feat: step 5\n\nAdds file-5.",
+			files: ["file-2", "file-5"],
+		});
 	});
 
 	onHost("stops before any code when the answer is stop", async (host) => {
@@ -124,6 +154,22 @@ describe("the campaign of the kit", () => {
 			status: "stopped",
 		});
 		expect(seen).toEqual(["plan"]);
+	});
+
+	onHost("keeps all the work on the branch when the one commit fails", async (host) => {
+		const base = await repository(host.cwd);
+		const hook = join(host.cwd, ".git/hooks/commit-msg");
+
+		await write(hook, '#!/bin/sh\n! grep -q refused "$1"\n');
+		await chmod(hook, 0o755);
+		const script = `for (const name of ["a", "b"]) { await sh("echo x > " + name); await commitAll(name); }
+await squash(args.base, "refused: both");`;
+
+		await host.start({ key: "half", workflow: "half", script, args: { base }, cwd: host.cwd });
+		const { run } = await until(host, "half", ({ run: { state } }) => state !== "running");
+
+		expect(run.state).toBe("failed");
+		expect(commitOf(host.cwd, base, "HEAD").files).toEqual(["a", "b"]);
 	});
 
 	onHost("ships one piece of work with no plan", async (host) => {

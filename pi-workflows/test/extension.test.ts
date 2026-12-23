@@ -19,7 +19,7 @@ const SCRIPTS = {
 	staffed: `await agent("review it", { as: "reviewer" }); return run("inner");`,
 	inner: `return agent("build it", { as: "implementer" });`,
 	judged: `title("Build the long goal text");
-return { status: "rejected", change: { repository: "/repo", branch: "feat/the-branch" }, score: 0.5, findings: ["F1: the test is missing"] };`,
+return { status: "rejected", score: 0.5, findings: ["2 FAIL a.js:1 the test is missing"], report: ["Not ready.", "  the test is missing"] };`,
 	failing: `title("Broken goal text"); throw new Error("broken badly");`,
 };
 
@@ -378,33 +378,27 @@ describe("the messages of a run", () => {
 		});
 	});
 
-	onHarness(
-		"say how a run ended: its state, its branch, its score or reason and its findings, not its title",
-		async (host) => {
-			await project(host);
+	onHarness("say how a run ended: its state, then its report or its error, not its title", async (host) => {
+		await project(host);
 
-			await inChat(host, async (chat) => {
-				starts(chat, host);
-				await chat.session.prompt("start k-judged judged");
-				await chat.session.prompt("start k-failing failing");
-				await vi.waitFor(() => {
-					expect(about(chat, "k-judged")).toHaveLength(1);
-					expect(about(chat, "k-failing")).toHaveLength(1);
-				}, WAIT);
-				const [judged = ""] = about(chat, "k-judged");
-				const [failing = ""] = about(chat, "k-failing");
+		await inChat(host, async (chat) => {
+			starts(chat, host);
+			await chat.session.prompt("start k-judged judged");
+			await chat.session.prompt("start k-failing failing");
+			await vi.waitFor(() => {
+				expect(about(chat, "k-judged")).toHaveLength(1);
+				expect(about(chat, "k-failing")).toHaveLength(1);
+			}, WAIT);
+			const [judged = ""] = about(chat, "k-judged");
+			const [failing = ""] = about(chat, "k-failing");
 
-				expect(judged).toContain("rejected");
-				expect(judged).toContain("feat/the-branch");
-				expect(judged).toMatch(/0\.5|50 ?%/);
-				expect(judged).toContain("F1: the test is missing");
-				expect(judged).not.toContain("Build the long goal text");
-				expect(failing).toMatch(/failed/i);
-				expect(failing).toContain("broken badly");
-				expect(failing).not.toContain("Broken goal text");
-			});
-		},
-	);
+			expect(judged.split("\n").slice(1)).toEqual(["Not ready.", "  the test is missing"]);
+			expect(judged).not.toContain("Build the long goal text");
+			expect(failing).toMatch(/failed/i);
+			expect(failing).toContain("broken badly");
+			expect(failing).not.toContain("Broken goal text");
+		});
+	});
 
 	onHarness(
 		"name no workflows command, and show one short line for the call and the result of the tool",
