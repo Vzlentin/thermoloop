@@ -21,7 +21,7 @@ import { readMeta } from "../workflows/meta.ts";
 import { messageOf } from "../workflows/text.ts";
 import type { Starting } from "./cards.ts";
 import { FIRST_WORKFLOW, Offer } from "./contract.ts";
-import { checkModel, inTurn, reachOf, RunHomes, type Turns } from "./homes.ts";
+import { inTurn, modelFor, reachOf, RunHomes, type Turns } from "./homes.ts";
 import { refusals } from "./messages.ts";
 import { thermoloopPlugin } from "./plugin.ts";
 import type { RootCtx, ServerHost } from "./principal.ts";
@@ -77,11 +77,11 @@ export function serveBoardWork(host: ServerHost): void {
 				const offer = offers.find(({ name }) => name === workflow);
 
 				if (offer === undefined) throw invalid("args", refusals.noWorkflow(workflow));
-				await checkModel(config, "*", project, root);
+				const model = await modelFor(config, "*", project, root);
 				const args = { [offer.argument]: `# ${title}\n\n${text}` };
 
 				await homes.start(
-					{ request: { key, workflow, args, cwd: folder }, home: { from: project, by: PLUGIN, machine } },
+					{ request: { key, workflow, args, cwd: folder }, home: { from: project, by: PLUGIN, machine, ...model } },
 					root,
 				);
 			} catch (error) {

@@ -15,14 +15,16 @@ A plugin source that is a folder needs `npm install` in that folder first.
   works now shows its agents. A press on an agent opens it beside the steps.
 - **Land.** A run that left a branch has Land on its page. It starts the workflow `land` for that branch, on the machine
   of the run, and the page shows how that goes: landed, ready with the link of its pull request, or stopped with what to
-  do next and Land again. The agents of a land use the models of the config, else the default of the project.
+  do next and Land again. The agents of a land get their model as those of a start from the board.
 - **Board, below Runs.** One board for all projects, with a filter when there is more than one: To do, Doing, To review
-  and Done. On a phone it shows one column at a time. A card has a title, a text and a project. Only an owner of the Pi
+  and Done. It shows one column at a time where it has no room for four. A card has a title, a text and a project. Delete
+  asks first, because the text of the card is lost; a run that goes on does so without the card. Only an owner of the Pi
   sees the board.
 - **Start on a card.** It runs `ship` with the text of the card, or another workflow of the project or of the kit that
   has a description and takes a text by its place. The run works in the folder of the project, on its machine. The card
   is in Doing while the run goes on, and in To review when it ends, with the reason when it did not do its work, and
-  Start again. A start that is refused puts the card back and says why. A press on the run opens its page.
+  Start again. A start that is refused puts the card back and says why. A press on the run opens it on the board, so its
+  way back goes to the board.
 - **Land on a card.** The same as Land on the page of its run. A card whose branch is on main goes to Done. A card that a
   person moves stays there until its run changes state.
 - **Delete.** On a run that ended. It removes the session of the run and those of its lands, and its worktree when
@@ -38,9 +40,10 @@ A plugin source that is a folder needs `npm install` in that folder first.
   search, opens the page of the run.
 - **Agents as subagents.** Each agent of a run is a subagent of the session of the run.
 - **Questions as requests.** A question of a run is on its page and in the Inbox, as Markdown. The first answer goes to
-  the run. A question that got its answer elsewhere leaves the Inbox. When a person declines it, or when it expires after
-  90 days, its step fails with "the question was declined" or "the question expired", and the script can catch that. It
-  also fails, with "the question was not shown", when Pi Roam takes no card for 5 minutes. When the session comes back from the archive, the question gets
+  the run. A question that got its answer elsewhere leaves the Inbox. Decline asks first, because it ends the run of a
+  script that needs the answer. When a person declines it, or when it expires after 90 days, its step fails with "the
+  question was declined" or "the question expired", and the script can catch that. It also fails, with "the question was
+  not shown", when Pi Roam takes no card for 5 minutes. When the session comes back from the archive, the question gets
   a new card as soon as the session opens.
 - **A wait for a machine that is away.** When the machine of a run sleeps or loses its link, the run waits and says so by
   name on its page, for example "Waiting for Studio". It goes on by itself, at most three minutes after the machine is
@@ -79,8 +82,8 @@ the agent that started it, unless a role in the config has another one.
   wins.
 - A model is `<provider>/<id>`. The provider is the type of a model provider that the session may use, for example
   `anthropic`.
-- A start from the board needs a model: the one of `"*"` in the roles of the config, else the default model of the
-  project.
+- A start from the board takes the model of `"*"` in the roles of the config, else the default model of the project, else
+  the first model on offer, as a new chat does. It is refused when no model is on offer.
 
 ## Rules
 

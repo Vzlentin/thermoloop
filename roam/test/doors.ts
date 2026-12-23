@@ -222,3 +222,13 @@ export async function removeSession({ asOwner }: RoamHost, { session, parent }: 
 		);
 	});
 }
+
+/** Removes the only model provider of the Pi, so that no model is on offer. */
+export async function removeModels({ asOwner, pi, model }: RoamHost): Promise<void> {
+	await asOwner(async (ctx) => {
+		const workspace = withTicks(await ctx.get(Workspace, { workspace: pi }), "move");
+
+		assert.ok(workspace);
+		await workspace.removeThing({ thing: model.provider }, ctx);
+	});
+}

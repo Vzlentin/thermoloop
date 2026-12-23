@@ -147,10 +147,12 @@ it("says how the run is, with its question, and the answer goes to the run", asy
 	assert.deepEqual(errorsOf(on), []);
 });
 
-it("declines the question, and shows none once the run goes on", async () => {
+it("declines the question once the person agrees to end the run, and shows none once the run goes on", async () => {
 	const { page: on, setRun } = await opened(DETAIL);
 
 	await on.user.click(within(main()).getByRole("button", { name: "Decline" }));
+	assert.deepEqual(called(on, /decline/), [], "Decline asks first");
+	assert.match(await confirm(on, "End the run"), /the run ends/i);
 	await waitFor(() => assert.equal(on.log.calls.filter(({ method }) => /decline/.test(method)).length, 1));
 	setRun(RUNNING);
 	await waitFor(() => assert.ok(!text().includes("May I merge?")));
@@ -318,7 +320,7 @@ it("asks before it deletes a run, and says what goes", async () => {
 
 	await on.user.click(within(main()).getByRole("button", { name: "Delete" }));
 	assert.deepEqual(called(on, /remove|delete/i), [], "Delete asks first");
-	assert.match(await confirm(on, "Delete"), /worktree/i);
+	assert.match(await confirm(on, "Delete"), /worktree with changes that are not committed stays/i);
 	await waitFor(() => assert.deepEqual(called(on, /remove|delete/i), [KEY]));
 	assert.deepEqual(errorsOf(on), []);
 });
@@ -419,19 +421,19 @@ it("says the report of a result, with its list", async () => {
 		[...main().querySelectorAll("li")].map(({ textContent }) => textContent?.trim()),
 		["the first finding", "the second one"],
 	);
-	assert.match(text(), /Done/);
+	assert.match(text(), /Passed/);
 	assert.match(text(), /branch feat\/x/);
 	assert.ok(!text().includes('"status"'), "the report, not the JSON of the result");
 	assert.deepEqual(errorsOf(on), []);
 });
 
-it("does not say Done when the exit code of the result says no", async () => {
+it("does not say Passed when the exit code of the result says no", async () => {
 	const result = { status: "rejected", report: ["judge 0.71"] };
 	const run = { ...RUNNING.run, state: "completed", endedAt: T0, result, exit: 1 } as const;
 	const { page: on } = await opened({ ...RUNNING, run });
 
 	await on.screen.findByText("Rejected");
-	assert.ok(!text().includes("Done"));
+	assert.ok(!text().includes("Passed"));
 	assert.deepEqual(errorsOf(on), []);
 });
 

@@ -33,7 +33,7 @@ export const runRoute: RouteShape<RunSpot> = {
 	format: ({ key, agent }) => (agent === undefined ? [key] : [key, agent]),
 };
 
-/** The list of the runs, or one run. */
+/** The list of the runs or the board, or one run that was opened there. */
 export const runsRoute: RouteShape<RunSpot | undefined> = {
 	parse: (piece) => (piece.length === 0 ? { value: undefined, inner: [] } : runRoute.parse(piece)),
 	format: (spot) => (spot === undefined ? [] : runRoute.format(spot)),
@@ -68,9 +68,9 @@ export function runAt(spot: RunSpot | undefined): Destination {
 	return { ...IN_CODING, piece: runsRoute.format(spot) };
 }
 
-/** The address of the page of a run. */
-export function useRunHref(): (spot: RunSpot | undefined) => string | undefined {
-	const page = useRunsPage();
+/** The address of a run on the page of the runs, or on the board, whose way back goes there. */
+export function useRunHref(on: "runs" | "board" = "runs"): (spot: RunSpot) => string | undefined {
+	const page = usePage(on === "runs" ? RunsKind : BoardKind);
 	const links = useLinks();
 
 	return (spot) => (page === undefined ? undefined : links.href(page, runAt(spot)));

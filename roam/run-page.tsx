@@ -1,7 +1,7 @@
 // The pages of the runs: the list of all of them, and one run with nothing else. The same view of a run opens beside a
 // chat. An agent of the run opens beside its steps, or in their place where there is no room.
 import { Markdown } from "@earendil-works/elanor-markdown/react";
-import { Button, ButtonLink, EmptyState, Heading, IconButton, Text } from "@earendil-works/elanor-react";
+import { Button, EmptyState, Heading, IconButton, Text } from "@earendil-works/elanor-react";
 import { type EpochMs, PI_WORKSPACE, type SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { ConversationChoice } from "@earendil-works/pi-roam/v1/sessions";
@@ -47,27 +47,42 @@ export const RUNS_READ = ["runs"] as const;
 type RunsProps = ThingViewProps<typeof RunsKind, typeof RUNS_READ, RunSpot | undefined>;
 
 export function RunsScreen({ held, route }: RunsProps) {
-	const { t } = useMessages(messages);
-	const href = useRunHref();
 	const { runs } = held.data;
 
-	if (route.value === undefined) return <RunList runs={runs} />;
+	return route.value === undefined ? (
+		<RunList runs={runs} />
+	) : (
+		<RunScreen spot={route.value} route={route} from="runs" />
+	);
+}
+
+/** A run on the page `from`, which has the list of the runs or the board, with the way back to it. */
+export function RunScreen({
+	spot,
+	route,
+	from,
+}: {
+	readonly spot: RunSpot;
+	readonly route: RunsProps["route"];
+	readonly from: "runs" | "board";
+}) {
+	const { t } = useMessages(messages);
 
 	return (
 		<RunPage
-			spot={route.value}
+			spot={spot}
 			go={route.go}
 			gone={() => route.replace(undefined)}
 			before={
-				<ButtonLink
+				<Button
 					className={styles.back}
 					density="compact"
 					hierarchy="tertiary"
-					href={href(undefined)}
 					iconStart={<ArrowBackIcon />}
+					onClick={() => route.go(undefined)}
 				>
-					{t("runs")}
-				</ButtonLink>
+					{t(from)}
+				</Button>
 			}
 		/>
 	);

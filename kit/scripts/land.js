@@ -40,7 +40,7 @@ let stopped;
 try {
 	return await land();
 } catch (error) {
-	return { status: "stopped", report: [stopped ?? `land failed at ${step}: ${oneLine(error.message)}. Fix the cause, then start land again.`] };
+	return { status: "stopped", report: [stopped ?? `land failed at ${step}: ${oneLine(error.message)}. Fix the cause, then land again.`] };
 }
 
 function begin(name) {
@@ -84,15 +84,15 @@ async function land() {
 	const main = (await worktrees())[0].path;
 	const name = args.branch ?? (await git("branch", "--show-current"));
 
-	if (name === "" || name === MAIN) stop("There is no branch to land here: name the branch, then start land again.");
+	if (name === "" || name === MAIN) stop("There is no branch to land here: name the branch, then land again.");
 	title(`land ${name}`);
 
-	if (!(await isBranch(name))) stop(`${name} is no branch of ${main}: name a local branch, then start land again.`);
+	if (!(await isBranch(name))) stop(`${name} is no branch of ${main}: name a local branch, then land again.`);
 	const url = await sh(["git", "config", "--get", "remote.origin.url"], { settle: true });
 	const remote = typeof url !== "string" ? "none" : /github\.com/.test(url) ? "github" : "plain";
 
 	if (remote === "github" && !(await ok(["gh", "auth", "status"])))
-		stop("gh has no login to GitHub: run `gh auth login`, then start land again.");
+		stop("gh has no login to GitHub: run `gh auth login`, then land again.");
 	const onto = remote === "none" ? `refs/heads/${MAIN}` : `refs/remotes/origin/${MAIN}`;
 	const repo = { main, name, remote, onto };
 	let landed;
@@ -129,7 +129,7 @@ async function land() {
 	await mainNow(repo);
 
 	if (!(await isAncestor(merged, onto)))
-		stop(`${MAIN} does not have ${short(merged)}, so land kept ${name}: look at ${MAIN}, then start land again.`);
+		stop(`${MAIN} does not have ${short(merged)}, so land kept ${name}: look at ${MAIN}, then land again.`);
 	await moveMain(merged);
 
 	begin(`CI of ${MAIN}`);
@@ -183,7 +183,7 @@ async function rebase(repo) {
 		!(await git("reflog", "show", "--format=%H", `refs/heads/${name}`)).split("\n").includes(seen)
 	)
 		stop(
-			`${name} on origin has commits that ${name} here never had: pull them, or delete ${name} on origin if nobody needs them, then start land again.`,
+			`${name} on origin has commits that ${name} here never had: pull them, or delete ${name} on origin if nobody needs them, then land again.`,
 		);
 
 	// Git lists a worktree in the middle of a rebase as detached, so its rebase state names the branch.
@@ -191,7 +191,7 @@ async function rebase(repo) {
 		const state = 'grep -qsx "refs/heads/$2" "$(git -C "$1" rev-parse --absolute-git-dir)"/rebase-*/head-name';
 
 		if (branch === undefined && (await ok(["sh", "-c", state, "rebasing", path, name])))
-			stop(`${path} has a rebase of ${name} in progress: finish or abort it, then start land again.`);
+			stop(`${path} has a rebase of ${name} in progress: finish or abort it, then land again.`);
 	}
 
 	let checkout = await worktreeOf(name);
@@ -211,7 +211,7 @@ async function rebase(repo) {
 			name,
 		]);
 	} else if ((await git("-C", checkout, "status", "--porcelain")) !== "") {
-		stop(`The worktree ${checkout} of ${name} has changes that are not committed: commit or remove them, then start land again.`);
+		stop(`The worktree ${checkout} of ${name} has changes that are not committed: commit or remove them, then land again.`);
 	}
 
 	const conflict = await sh([
@@ -229,7 +229,7 @@ echo "in $files"`,
 
 	if (conflict !== "") {
 		if (temp) await git("worktree", "remove", "--force", checkout);
-		stop(`${name} has a conflict with ${MAIN} ${conflict.trim()}: rebase it by hand, then start land again.`);
+		stop(`${name} has a conflict with ${MAIN} ${conflict.trim()}: rebase it by hand, then land again.`);
 	}
 
 	const head = await git("-C", checkout, "rev-parse", "HEAD");
@@ -252,10 +252,10 @@ Answer \`commands\`: the shell commands that check the code and edit no file, su
 
 	for (const command of commands)
 		if (!(await ok(["sh", "-c", 'cd "$1" || exit; exec sh -c "$2"', "check", checkout, command])))
-			stop(`The check \`${command}\` failed on ${name}: fix the branch, then start land again.`);
+			stop(`The check \`${command}\` failed on ${name}: fix the branch, then land again.`);
 
 	if ((await git("-C", checkout, "status", "--porcelain")) !== "")
-		stop(`The checks left changes in ${checkout}: remove them and make the checks edit nothing, then start land again.`);
+		stop(`The checks left changes in ${checkout}: remove them and make the checks edit nothing, then land again.`);
 
 	return commands.length > 0;
 }
@@ -293,7 +293,7 @@ async function deliver(repo, at, refused = false) {
 		const done = (await pulls(name)).find((one) => one.number === pull.number);
 
 		if (done?.state !== "MERGED")
-			stop(`GitHub did not merge ${pull.url} (${reason(said)}): merge it by hand or fix the cause, then start land again.`);
+			stop(`GitHub did not merge ${pull.url} (${reason(said)}): merge it by hand or fix the cause, then land again.`);
 
 		return { merged: done.mergeCommit.oid, head };
 	}
@@ -305,7 +305,7 @@ async function deliver(repo, at, refused = false) {
 	if ((await mainNow(repo)) !== base) return undefined;
 
 	if (remote === "github" && !refused) return deliver(repo, at, true);
-	stop(`origin refused the push of ${short(head)} to ${MAIN} (${reason(pushed)}): fix the cause or merge by hand, then start land again.`);
+	stop(`origin refused the push of ${short(head)} to ${MAIN} (${reason(pushed)}): fix the cause or merge by hand, then land again.`);
 }
 
 // Step 3: pushes the branch. The lease lets a rebased branch replace only the head that the fetch saw.
@@ -316,8 +316,8 @@ async function pushBranch(name, { head, seen }) {
 	if (typeof pushed === "string") return;
 
 	if (pushed.error.includes("stale info"))
-		stop(`${name} on origin moved after the fetch, so land did not push over it: look at that push, then start land again.`);
-	stop(`origin refused the push of ${name} (${reason(pushed)}): fix the cause, then start land again.`);
+		stop(`${name} on origin moved after the fetch, so land did not push over it: look at that push, then land again.`);
+	stop(`origin refused the push of ${name} (${reason(pushed)}): fix the cause, then land again.`);
 }
 
 // Step 4: waits until the CI of the pushed commit passed. Gives its pull request, or undefined for a direct push of
@@ -335,9 +335,9 @@ async function ciOfBranch(name, { head, tested }, refused) {
 
 	const at = `${name} at ${short(head)}`;
 
-	if (ci.state === "red") stop(`The CI of ${at} is red (${ci.urls}): fix the branch, then start land again.`);
+	if (ci.state === "red") stop(`The CI of ${at} is red (${ci.urls}): fix the branch, then land again.`);
 
-	if (ci.state === "slow") stop(`The CI of ${at} did not end in ${wait} s: start land again when it ends.`);
+	if (ci.state === "slow") stop(`The CI of ${at} did not end in ${wait} s: land again when it ends.`);
 
 	if (ci.state === "none" && (await workflowsHave(pull === undefined ? "push" : "pull_request", head))) {
 		const answer = await input(
@@ -347,7 +347,7 @@ async function ciOfBranch(name, { head, tested }, refused) {
 		);
 
 		if (oneLine(answer).toLowerCase() !== "yes")
-			stop(`No CI started for ${at}, and the answer was not yes: look at GitHub Actions, then start land again.`);
+			stop(`No CI started for ${at}, and the answer was not yes: look at GitHub Actions, then land again.`);
 	}
 
 	return pull;
@@ -384,7 +384,7 @@ async function pullOf(name, head) {
 	const said = await sh(["gh", "pr", "create", "--head", name, "--base", MAIN, "--title", subject, "--body", body], { settle: true });
 	const made = await open();
 
-	if (made === undefined) stop(`gh could not open a pull request for ${name} (${reason(said)}): fix the cause, then start land again.`);
+	if (made === undefined) stop(`gh could not open a pull request for ${name} (${reason(said)}): fix the cause, then land again.`);
 
 	return made;
 }
@@ -413,7 +413,7 @@ async function cleanMain() {
 	const tree = await worktreeOf(MAIN);
 
 	if (tree !== undefined && (await git("-C", tree, "status", "--porcelain", "--untracked-files=no")) !== "")
-		stop(`The checkout ${tree} of ${MAIN} has changes that are not committed: commit or remove them, then start land again.`);
+		stop(`The checkout ${tree} of ${MAIN} has changes that are not committed: commit or remove them, then land again.`);
 
 	return tree;
 }

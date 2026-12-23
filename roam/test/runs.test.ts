@@ -277,7 +277,7 @@ it("starts one land for two presses, lands again after a stop, and deletes the l
 		const [stopped] = (await landEnded(1)).lands ?? [];
 
 		assert.equal(stopped?.short, "stopped");
-		assert.equal(stopped?.says, "The check fell over: fix the branch, then start land again.");
+		assert.equal(stopped?.says, "The check fell over: fix the branch, then land again.");
 		assert.equal((await lands()).length, 1);
 
 		await landEnds("ready");

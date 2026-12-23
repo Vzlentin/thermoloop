@@ -14,6 +14,7 @@ import {
 	landRun,
 	onBoard,
 	onBoardAsAgent,
+	removeModels,
 	removeRun,
 	removeSession,
 	runRow,
@@ -486,15 +487,17 @@ it("keeps a card where a person moved it until its run changes state, also over 
 		await untilIn(host, "review");
 	}));
 
-it("moves a card to Done when its branch is on main, with the land of the kit", () =>
+it("moves a card to Done when its branch is on main, with the land of the kit on the first model on offer", () =>
 	onRoam(async (host) => {
 		const repository = await repositoryOf(host);
 
 		await rm(join(host.cwd, ".workflows", "scripts", "land.js"));
 		repository.git("commit", "-q", "-a", "-m", "chore: use the land of the kit");
 		host.turns(() => ({ result: { commands: [] } }));
+		const card = await reviewed(host, repository);
 
-		await land(host, await reviewed(host, repository));
+		await rm(join(host.configDir, "config.json"));
+		await land(host, card);
 		await untilIn(host, "done");
 		assert.match(repository.git("log", "--format=%s", "main"), /^feat: do the work$/m);
 		assert.deepEqual(repository.branches(), []);
@@ -524,7 +527,7 @@ it("keeps a card in To review with the sentence of a land that stopped, and land
 		await land(host, card);
 		await eventually(
 			() => toldOn(host),
-			(told) => told.includes("The check fell over: fix the branch, then start land again."),
+			(told) => told.includes("The check fell over: fix the branch, then land again."),
 		);
 		assert.equal((await onlyCard(host)).column, "review");
 
@@ -542,7 +545,8 @@ it("says what to set when Land finds no model, and lands once there is one", () 
 
 		await repository.landEnds("merged");
 		await rm(config);
-		await assert.rejects(land(host, card), /No model is set: choose a default model in the settings of the project/);
+		await removeModels(host);
+		await assert.rejects(land(host, card), /No model is available: add a provider under Models in Home/);
 		assert.equal((await onlyCard(host)).column, "review");
 		assert.equal((await host.list()).length, 1, "no land started");
 		assert.equal((await sessionsBelow(host, repository.project)).length, 1);
@@ -553,19 +557,39 @@ it("says what to set when Land finds no model, and lands once there is one", () 
 		await untilIn(host, "done");
 	}));
 
-it("says what to set when neither the config nor the project has a model, and starts nothing", () =>
+it("starts on the first model on offer when neither the config nor the project has one, as a new chat does", () =>
+	onRoam(async (host) => {
+		const repository = await repositoryOf(host, {
+			ship: `export const meta = { description: "Build.", ${ITEM} };
+return agent("Work.");`,
+		});
+		const models: (string | undefined)[] = [];
+
+		await rm(join(host.configDir, "config.json"));
+		host.turns(({ model }) => {
+			models.push(model);
+
+			return { text: "Done." };
+		});
+		await start(host, await addCard(host, repository));
+		await untilIn(host, "review");
+		assert.equal((await ships(host))[0]?.state, "completed");
+		assert.deepEqual(models, [host.defaultModel]);
+	}));
+
+it("says what to set when no model is on offer, and starts nothing", () =>
 	onRoam(async (host) => {
 		const repository = await repositoryOf(host);
 
 		await rm(join(host.configDir, "config.json"));
+		await removeModels(host);
 		const card = await addCard(host, repository);
 		const said = await start(host, card).then(
 			() => toldOn(host),
 			(error: unknown) => String(error),
 		);
 
-		assert.match(said, /model/i);
-		assert.match(said, /config\.json|settings|default/i);
+		assert.match(said, /No model is available: add a provider under Models in Home/);
 		assert.equal((await onlyCard(host)).column, "todo");
 		await delay(500);
 		assert.deepEqual(await host.list(), []);

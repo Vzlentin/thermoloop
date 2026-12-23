@@ -126,9 +126,9 @@ export function firstLine(markdown: string): string {
 	return plain(line).trim();
 }
 
-/** Markdown without its marks. */
+/** Markdown without the marks of titles, bold words and code. Each other character stays, as in `6 * 7` and `#12`. */
 export function plain(markdown: string): string {
-	return markdown.replaceAll(/[`*#]/g, "");
+	return markdown.replaceAll(/^#+ /gm, "").replaceAll(/(\*\*|`)(\S.*?)\1/g, "$2");
 }
 
 /** The report as Markdown. The scripts of the kit put two spaces before each item of a list. */

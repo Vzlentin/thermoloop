@@ -22,6 +22,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { makeWorkspace, OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections, type MachineHost, type MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
@@ -151,28 +152,26 @@ export function serveRunHomes(host: ServerHost): void {
 			throw invalid("args", started.why);
 		};
 
-		/** The machine of a run in `session`, whose land needs a model there: refuses when its agent gets none. */
+		/** The machine of a run in `session`, where its land works, and the model that this land needs beside the config. */
 		const landingOn = (
 			{ session, machine: known }: { readonly session: SessionId; readonly machine?: MachineId },
 			repository: string,
 			ctx: RootCtx,
-		): Promise<MachineId> =>
+		): Promise<Pick<Static<typeof Home>, "machine" | "model">> =>
 			asServer(async (root) => {
 				const { place } = await placeOf(session, root);
 				const machine = known ?? (await machineOf(place, root));
 				const at = await reachOf(connections.value, place, machine, root);
 
 				// A machine that is not there is for the session to refuse.
-				if (at === undefined) return machine;
+				if (at === undefined) return { machine };
 
 				const config = await readConfig(at, join(repository, ".workflows")).catch((error: unknown) => {
 					root.abortSignal?.throwIfAborted();
 					throw invalid("args", messageOf(error));
 				});
 
-				await checkModel(config, "land", place, root);
-
-				return machine;
+				return { machine, ...(await modelFor(config, "land", place, root)) };
 			}, ctx);
 
 		return {
@@ -185,10 +184,10 @@ export function serveRunHomes(host: ServerHost): void {
 
 					if (run === null || change === undefined) throw invalid("args", `the run ${key} left no branch`);
 					const { branch, repository } = change;
-					const machine = await landingOn(run, repository, ctx);
+					const landing = await landingOn(run, repository, ctx);
 					const land = await store.nextLand({ run: key }, ctx);
 					const request = { key: land, workflow: "land", args: { branch }, cwd: repository };
-					const home = { from: run.session, by, machine };
+					const home = { from: run.session, by, ...landing };
 
 					await inTurn(keys, land, () => start(request, home, ctx));
 
@@ -261,11 +260,31 @@ async function machineOf(place: WorkspaceId, root: RootCtx): Promise<MachineId> 
 	return (await root.get(OneThing, { kind: ThisDevice.name })).thing.value as MachineId;
 }
 
-/** Refuses when neither `config` nor the settings of `place` give the agents of `role` a model. */
-export async function checkModel(config: Config, role: string, place: WorkspaceId, root: RootCtx): Promise<void> {
-	if (roleOf(config.roles ?? {}, role).model !== undefined) return;
+/**
+ * The model for the session of a run in `place` when neither `config` nor the settings give the agents of `role` one. It
+ * is the one that a new chat there gets: the first on offer, by the rule of `firstOffered`, which Pi Roam has only for
+ * pages. Refuses when no model is on offer.
+ */
+export async function modelFor(
+	config: Config,
+	role: string,
+	place: WorkspaceId,
+	root: RootCtx,
+): Promise<{ readonly model?: ModelChoice }> {
+	if (roleOf(config.roles ?? {}, role).model !== undefined) return {};
 
-	if ((await nearestDefaults(place, root)).model === null) throw invalid("args", refusals.noModel);
+	if ((await nearestDefaults(place, root)).model !== null) return {};
+	const models = await root.get(SessionModels, { workspace: place, agents: "new" });
+
+	await until(models.complete, (complete) => complete, root);
+	const rows = (await withTicks(models, "worker")?.list({}, root)) ?? [];
+	// The nearest provider is the last one.
+	const row = rows.findLast((each) => each.models.length > 0);
+	const first = row?.models[0];
+
+	if (row === undefined || first === undefined) throw invalid("args", refusals.noModel);
+
+	return { model: { provider: row.provider, model: first.model, thinking: "medium" } };
 }
 
 /** What reads the files of the workflows on `machine`, or undefined when the machine is not there. */

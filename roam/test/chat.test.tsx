@@ -83,7 +83,7 @@ it("shows a run as one line, which is live", async () => {
 	setRun({ ...shown.detail, run: { ...run, state: "waiting", question: { id: 1, text: "Which one?" } } });
 	await waitFor(() => assert.match(text(), /needs your answer/i));
 	setRun({ ...shown.detail, run: { ...run, state: "completed", endedAt: Date.now(), exit: 0, result: "All good" } });
-	await waitFor(() => assert.match(text(), /Done/));
+	await waitFor(() => assert.match(text(), /Passed/));
 	assert.doesNotMatch(text(), /needs your answer/i);
 	assert.deepEqual(errorsOf(page), []);
 });

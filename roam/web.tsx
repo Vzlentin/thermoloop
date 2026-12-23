@@ -60,7 +60,14 @@ export default defineFacet((_host, self) => {
 		icon: ViewColumn2Icon,
 		configuration: true,
 		views: [
-			{ id: BoardView, title: messages.message("board"), area: "main", component: BoardScreen, read: BOARD_READ },
+			{
+				id: BoardView,
+				title: messages.message("board"),
+				area: "main",
+				component: BoardScreen,
+				read: BOARD_READ,
+				route: runsRoute,
+			},
 		],
 	});
 	pageHold(self, ToRunPage);

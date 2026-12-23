@@ -2,7 +2,7 @@
 import { Markdown } from "@earendil-works/elanor-markdown/react";
 import { Button, Field, Form, ProgressiveDisclosure, Stack, TextArea } from "@earendil-works/elanor-react";
 import type { Static } from "@earendil-works/pi-roam/v1";
-import { ErrorLine, type RequestFormProps, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { ConfirmPopover, ErrorLine, type RequestFormProps, useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { RunQuestion } from "./contract.ts";
 import { messages } from "./messages.ts";
 
@@ -86,9 +86,19 @@ export function QuestionForm({
 				{failed ? <ErrorLine text={t("answerFailed")} /> : null}
 				<Stack align="end">
 					<Stack align="center" direction="row" gap="small">
-						<Button disabled={!open} hierarchy="tertiary" onClick={() => void decline()} type="button">
-							{t("answerDecline")}
-						</Button>
+						<ConfirmPopover
+							trigger={
+								<Button disabled={!open} hierarchy="tertiary" type="button">
+									{t("answerDecline")}
+								</Button>
+							}
+							title={t("declineTitle")}
+							text={t("declineText")}
+							act={t("declineAct")}
+							onConfirm={async () => {
+								await decline();
+							}}
+						/>
 						<Button disabled={!ready} pending={pending} type="submit">
 							{t("answerSend")}
 						</Button>

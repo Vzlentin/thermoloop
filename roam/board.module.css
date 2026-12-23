@@ -42,8 +42,29 @@
 	outline: var(--semantic-dimension-border-width-medium) solid var(--semantic-color-focus-ring);
 }
 
+/* The names of the columns stay in sight while the page scrolls. */
+.laneTitle,
+.tabs {
+	position: sticky;
+	z-index: 1;
+	inset-block-start: 0;
+}
+
 .laneTitle {
-	padding-inline: var(--semantic-dimension-space-padding-x-small);
+	padding: var(--semantic-dimension-space-padding-x-small);
+	background: var(--semantic-color-background-surface);
+}
+
+/* The four names share the width. */
+.tabs {
+	inline-size: 100%;
+	background: var(--semantic-color-background-canvas);
+}
+
+.tab {
+	flex: 1 1 auto;
+	padding-inline: 0;
+	white-space: nowrap;
 }
 
 .count {
@@ -94,19 +115,26 @@
 	margin: 0;
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-secondary);
+	overflow-wrap: anywhere;
+	white-space: pre-line;
 	-webkit-box-orient: vertical;
 	-webkit-line-clamp: 3;
 }
 
+/* The buttons go to the next line when the name of the project needs the width. */
 .cardFoot {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	justify-content: space-between;
 	gap: var(--semantic-dimension-space-gap-small);
 	min-block-size: var(--semantic-dimension-size-small);
 }
 
 .project {
+	overflow: hidden;
+	min-inline-size: 0;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-secondary);
 }
@@ -121,6 +149,7 @@
 	flex-wrap: wrap;
 	justify-content: flex-end;
 	gap: var(--semantic-dimension-space-gap-small);
+	margin-inline-start: auto;
 }
 
 .offers {
@@ -197,6 +226,7 @@
 
 .landText {
 	margin: 0;
+	white-space: pre-line;
 }
 
 .landLine[data-warns] {
@@ -222,16 +252,5 @@
 	.pageTitle {
 		position: absolute;
 		clip-path: inset(50%);
-	}
-
-	/* The four names share the width of the phone. */
-	.tabs {
-		inline-size: 100%;
-	}
-
-	.tab {
-		flex: 1;
-		padding-inline: 0;
-		white-space: nowrap;
 	}
 }

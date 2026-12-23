@@ -16,6 +16,7 @@ import type { Context, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	AddIcon,
 	ChevronRightIcon,
+	ConfirmSheet,
 	DeleteIcon,
 	EditIcon,
 	ErrorLine,
@@ -31,7 +32,7 @@ import {
 	usePopup,
 	useSheet,
 } from "@earendil-works/pi-roam/v1/web";
-import { type DragEvent, useEffect, useEffectEvent, useState } from "react";
+import { type DragEvent, useCallback, useEffect, useEffectEvent, useState } from "react";
 import {
 	type BoardKind,
 	type Card,
@@ -43,13 +44,14 @@ import {
 	type RunRow,
 } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { landOf, nowOf, type Projects, useProjects, useRunHref, useRuns } from "./pages.ts";
+import { landOf, nowOf, type Projects, type RunSpot, useProjects, useRunHref, useRuns } from "./pages.ts";
+import { RunScreen } from "./run-page.tsx";
 import { firstLine, plain, State, Time } from "./run-view.tsx";
 import styles from "./board.module.css";
 
 export const BOARD_READ = ["cards"] as const;
 
-type BoardProps = ThingViewProps<typeof BoardKind, typeof BOARD_READ>;
+type BoardProps = ThingViewProps<typeof BoardKind, typeof BOARD_READ, RunSpot | undefined>;
 type Write = NonNullable<BoardProps["held"]["can"]["write"]>;
 type Draft = Pick<Card, "title" | "text" | "project">;
 type Action = ReturnType<typeof useAction>;
@@ -60,21 +62,35 @@ const WORDS = { todo: "toDo", doing: "doing", review: "toReview", done: "done" }
 /** The type of what a card carries while a person drags it. */
 const DRAGGED = "application/x-thermoloop-card";
 
-/** What a person can do now with a card and its run. */
+/** The least width of a board whose four columns a person can read. */
+const FOUR_COLUMNS_PX = 880;
+
+/** What a person can do now with a card and its run, and whether the run goes on. */
 function actsOf(card: Card, runs: readonly RunRow[] | undefined) {
 	const run = runs?.find(({ key }) => key === card.run);
 	const busy = card.starting === true || (run === undefined ? card.run !== undefined : goesOn(nowOf(run)));
 
-	if (busy || card.column === "done") return { land: false, start: false };
+	if (busy || card.column === "done") return { busy, land: false, start: false };
 	const land = card.column === "review" && run?.branch !== undefined && run.landed !== true;
 
-	return { land, start: !land || run.short !== undefined };
+	return { busy, land, start: !land || run.short !== undefined };
 }
 
-export function BoardScreen({ held }: BoardProps) {
+/** The board, or a run that was opened on it. */
+export function BoardScreen({ held, route }: BoardProps) {
 	const { t } = useMessages(messages);
 	const projects = useProjects();
-	const narrow = useNarrowViewport();
+	const [wide, setWide] = useState(false);
+	const measured = useCallback((board: HTMLElement | null) => {
+		if (board === null) return;
+		const measure = () => setWide(board.clientWidth >= FOUR_COLUMNS_PX);
+		const observer = new ResizeObserver(measure);
+
+		measure();
+		observer.observe(board);
+
+		return () => observer.disconnect();
+	}, []);
 	const sheet = useSheet();
 	const [opened, setOpened] = useState<string>();
 	const [column, setColumn] = useState<Column>("todo");
@@ -94,11 +110,13 @@ export function BoardScreen({ held }: BoardProps) {
 	};
 
 	const lane = (each: Column) => (
-		<Lane key={each} column={each} cards={inColumn(each)} projects={projects} write={write} edit={edit} />
+		<Lane key={each} column={each} titled={wide} cards={inColumn(each)} projects={projects} write={write} edit={edit} />
 	);
 
+	if (route.value !== undefined) return <RunScreen spot={route.value} route={route} from="board" />;
+
 	return (
-		<div className={styles.board}>
+		<div ref={measured} className={styles.board}>
 			<header className={styles.head}>
 				<Heading className={styles.pageTitle} level={1} size={3}>
 					{t("board")}
@@ -114,7 +132,9 @@ export function BoardScreen({ held }: BoardProps) {
 					</Button>
 				)}
 			</header>
-			{narrow ? (
+			{wide ? (
+				<div className={styles.columns}>{COLUMNS.map(lane)}</div>
+			) : (
 				<Tabs.Root value={column} onValueChange={(next: Column) => setColumn(next)}>
 					<Tabs.List aria-label={t("board")} className={styles.tabs}>
 						{COLUMNS.map((each) => (
@@ -126,8 +146,6 @@ export function BoardScreen({ held }: BoardProps) {
 					</Tabs.List>
 					<Tabs.Panel value={column}>{lane(column)}</Tabs.Panel>
 				</Tabs.Root>
-			) : (
-				<div className={styles.columns}>{COLUMNS.map(lane)}</div>
 			)}
 			{sheet.isOpen("card") && write !== undefined ? (
 				<SheetFrame title={t(editing === undefined ? "newCard" : "editCard")} onClose={sheet.close}>
@@ -140,19 +158,21 @@ export function BoardScreen({ held }: BoardProps) {
 
 function Lane({
 	column,
+	titled,
 	cards,
 	projects,
 	write,
 	edit,
 }: {
 	readonly column: Column;
+	/** Whether it shows its name, which a tab has when the board shows one column. */
+	readonly titled: boolean;
 	readonly cards: readonly Card[];
 	readonly projects: Projects;
 	readonly write: Write | undefined;
 	edit(card: Card): void;
 }) {
 	const { t } = useMessages(messages);
-	const narrow = useNarrowViewport();
 	const action = useAction(write);
 	const [over, setOver] = useState(false);
 
@@ -185,11 +205,11 @@ function Lane({
 			}}
 			onDrop={drop}
 		>
-			{narrow ? null : (
+			{titled ? (
 				<Heading className={styles.laneTitle} level={2} size={6}>
 					{t(WORDS[column])} <span className={styles.count}>{cards.length}</span>
 				</Heading>
-			)}
+			) : null}
 			<Failure action={action} />
 			{cards.map((card) => (
 				<CardView
@@ -229,6 +249,7 @@ function CardView({
 	const run = runs?.find(({ key }) => key === card.run);
 	const acts = actsOf(card, runs);
 	const { id, column, title, text } = card;
+	const [deleting, setDeleting] = useState(false);
 
 	return (
 		<article
@@ -245,9 +266,23 @@ function CardView({
 				<button className={styles.cardTitle} type="button" onClick={edit}>
 					{title}
 				</button>
-				{write === undefined ? null : <CardMenu card={card} write={write} action={action} edit={edit} />}
+				{write === undefined ? null : (
+					<CardMenu card={card} write={write} action={action} edit={edit} remove={() => setDeleting(true)} />
+				)}
 			</div>
-			{text === "" || column === "done" ? null : <p className={styles.cardText}>{plain(text)}</p>}
+			{deleting && write !== undefined ? (
+				<ConfirmSheet
+					title={t("removeCardTitle")}
+					text={t(acts.busy ? "removeCardBusy" : "removeCardText")}
+					act={t("remove")}
+					onConfirm={(ctx) => write.remove({ id }, ctx)}
+					onClose={() => setDeleting(false)}
+				/>
+			) : null}
+			{text === "" || column === "done" ? null : (
+				// The card shows few lines, and none of them blank.
+				<p className={styles.cardText}>{text.replaceAll(/\n\s*\n/g, "\n")}</p>
+			)}
 			<CardRun card={card} run={run} />
 			<Failure action={action} />
 			<div className={styles.cardFoot}>
@@ -297,7 +332,7 @@ function CardRun({ card, run }: { readonly card: Card; readonly run: RunRow | un
 
 /** The run of a card, live. A press opens its page. */
 function RunLine({ run }: { readonly run: RunRow }) {
-	const href = useRunHref();
+	const href = useRunHref("board");
 	const isGood = run.state === "completed" && run.short === undefined;
 	const says = isGood ? undefined : run.state === "running" ? run.phase : run.says;
 
@@ -321,7 +356,7 @@ function RunLine({ run }: { readonly run: RunRow }) {
 /** How the landing of a card goes. When it is not only on main, the sentence that says what to do next. */
 function LandLine({ land }: { readonly land: RunRow }) {
 	const { t } = useMessages(messages);
-	const href = useRunHref();
+	const href = useRunHref("board");
 	const on = goesOn(land);
 	const isReady = land.state === "completed" && land.short === undefined;
 	const word = on ? "landing" : land.landed ? "landed" : isReady ? "landReady" : "landStopped";
@@ -442,11 +477,13 @@ function CardMenu({
 	write,
 	action,
 	edit,
+	remove,
 }: {
 	readonly card: Card;
 	readonly write: Write;
 	readonly action: Action;
 	edit(): void;
+	remove(): void;
 }) {
 	const { t } = useMessages(messages);
 	const popup = usePopup();
@@ -462,17 +499,20 @@ function CardMenu({
 						<Menu.Item icon={<EditIcon />} onClick={edit}>
 							{t("editCard")}
 						</Menu.Item>
-						{COLUMNS.filter((each) => each !== column).map((each) => (
-							<Menu.Item
-								key={each}
-								icon={<SubdirectoryArrowRightIcon />}
-								onClick={() => void action.run((ctx) => write.move({ id, column: each }, ctx))}
-							>
-								{t("moveTo", t(WORDS[each]))}
-							</Menu.Item>
-						))}
+						<Menu.Group>
+							<Menu.GroupLabel>{t("moveTo")}</Menu.GroupLabel>
+							{COLUMNS.filter((each) => each !== column).map((each) => (
+								<Menu.Item
+									key={each}
+									icon={<SubdirectoryArrowRightIcon />}
+									onClick={() => void action.run((ctx) => write.move({ id, column: each }, ctx))}
+								>
+									{t(WORDS[each])}
+								</Menu.Item>
+							))}
+						</Menu.Group>
 						<Menu.Separator />
-						<Menu.Item icon={<DeleteIcon />} onClick={() => void action.run((ctx) => write.remove({ id }, ctx))}>
+						<Menu.Item icon={<DeleteIcon />} onClick={remove}>
 							{t("remove")}
 						</Menu.Item>
 					</Menu.Popup>

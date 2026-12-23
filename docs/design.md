@@ -238,7 +238,7 @@ A board in Pi Roam, for Val and not for the agents. It is one board for all proj
 - Land on a card is the land of its run, so Land on the page of the run moves the card too. When the branch is on `main`, the card goes to Done, also when the CI of `main` is red. Else it stays in To review, with the link of the pull request, or with what to do next.
 - A card that Val moves stays where he puts it until its run changes state.
 - A run that is deleted leaves its card without a run, and the card can start again.
-- A start that is refused puts the card back with the reason. One reason is that neither `"*"` in the roles of the config nor the project has a model. Land is refused in the same way, before a run starts, when its agent gets no model.
+- A start that is refused puts the card back with the reason. One reason is that no model is on offer. A run gets the model of `"*"` in the roles of the config, else the default of the project, else the first on offer, as a new chat of Pi Roam does. Land gets its model in the same way, with its own role, and is refused in the same way, before a run starts.
 - Nothing about the board goes into a prompt: no digest, no rules, no catch-up.
 - No contract, no parley, and no second copy of the work: the card's text is the text.
 - An agent has one tool of the board, which adds a card when Val asks for it. It cannot edit, move, delete, start or land one.

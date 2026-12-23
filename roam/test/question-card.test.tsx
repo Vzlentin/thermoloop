@@ -236,3 +236,17 @@ it("keeps the words and the focus of the field while the card reads the request 
 	assert.equal(field()?.value, "The blue one");
 	assert.deepEqual(errorsOf(on), []);
 });
+
+it("asks before Decline ends the run", async () => {
+	const { page: on } = await opened();
+	const declined = () => on.log.calls.filter(({ method }) => method === "decline").length;
+
+	await waitFor(() => assert.ok(field() !== null, "the card with its field"));
+	await on.user.click(on.screen.getByRole("button", { name: "Decline" }));
+	const act = await on.screen.findByRole("button", { name: "End the run" });
+
+	assert.equal(declined(), 0);
+	await on.user.click(act);
+	await waitFor(() => assert.equal(declined(), 1));
+	assert.deepEqual(errorsOf(on), []);
+});

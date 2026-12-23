@@ -179,6 +179,8 @@ export interface AppOptions {
 	/** Whether there is a second project, "Work". */
 	readonly two?: boolean;
 	readonly viewport?: Viewport;
+	/** The width of the board, which has no layout here. Left out, the one of the viewport. */
+	readonly boardWidth?: number;
 	readonly address?: string;
 }
 
@@ -250,6 +252,7 @@ export async function openApp(options: AppOptions): Promise<App> {
 			facets: [{ name: "vzlentin.thermoloop", facet: roamWeb }],
 			address: options.address ?? targetPath([PI], { kind: "workspace", workspace: PI }, IN_APP),
 			viewport,
+			sizes: [{ selector: ".board", width: options.boardWidth ?? viewport.width }],
 			answers: ({ method }) => (method === "workflows" ? OFFERS : null),
 		},
 		context,
