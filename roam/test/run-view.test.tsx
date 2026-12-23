@@ -68,6 +68,16 @@ const DETAIL: RunDetail = {
 	log: [],
 };
 
+/** A judge that a run started, while its agent works. */
+const CHILD: RunDetail = {
+	run: { ...RUN, key: "judge-child", phase: "judge" },
+	steps: [
+		{ ...DETAIL.steps[0]!, phase: "judge" },
+		{ id: 2, kind: "agent", label: "judge", phase: "judge", state: "running", conversation: "conv", startedAt: T0 },
+	],
+	log: [],
+};
+
 /** What `show` answers now. A `show` with `wait` of a running run waits for the next change, as the verb waits. */
 class Shown {
 	#detail: RunDetail;
@@ -121,7 +131,7 @@ function runsStandIn(shown: Shown): StandIn {
 
 							if (input.key === GONE) throw invalid("args", `no run ${input.key}`);
 
-							return shown.next(input.wait);
+							return input.key === CHILD.run.key ? CHILD : shown.next(input.wait);
 						},
 						stop: async (input) => {
 							calls.record(call("stop", input));
@@ -286,6 +296,20 @@ it("shows each phase that is done as one line, which opens on its steps", async 
 
 const { question: _asked, ...goingOn } = RUN;
 const RUNNING: RunDetail = { ...DETAIL, run: { ...goingOn, state: "running" }, steps: DETAIL.steps.slice(0, 3) };
+
+it("shows a phase, a child run and an agent of one name as one line, until there is more to show", async () => {
+	const judge = { id: 7, kind: "run", label: "judge", phase: "judge", run: "judge-child", startedAt: T0 } as const;
+	const steps = [{ ...DETAIL.steps[0]!, phase: "judge" }, { ...judge, state: "running" } as const];
+	const { page: on, shown: run } = await opened({ ...RUNNING, steps });
+	const lines = () => on.screen.getAllByText("judge", { exact: true });
+
+	await on.screen.findByRole("button", { name: /^judge/ });
+	assert.equal(lines().length, 1);
+	run.set({ ...RUNNING, steps: [...steps, { ...DETAIL.steps[1]!, phase: "judge" }] });
+	await on.screen.findByText("Review the diff");
+	await waitFor(() => assert.equal(lines().length, 2, "the phase and the agent"));
+	assert.deepEqual(on.errors, []);
+});
 
 it("follows the run live, and stops it while it goes on", async () => {
 	const { page: on, shown: run } = await opened(RUNNING);

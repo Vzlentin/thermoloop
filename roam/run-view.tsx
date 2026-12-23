@@ -228,7 +228,10 @@ function reportText(result: unknown): string {
 		.join("\n");
 }
 
-/** The phases in their order. The one that works shows its steps, and each other one is a line. */
+/**
+ * The phases in their order. The one that works shows its steps, and each other one is a line. A phase whose only
+ * content has its name is that content.
+ */
 function Phases({
 	runs,
 	run,
@@ -248,8 +251,10 @@ function Phases({
 				const failed = last && (run.state === "failed" || run.state === "stopped");
 				const ends = inPhase.map(({ endedAt = 0 }) => endedAt);
 				const content = <Steps runs={runs} steps={inPhase} now={now} />;
+				const lines = inPhase.filter((step) => step.kind !== "input" && !(now && isQuiet(step)));
+				const same = lines.length === 1 && lines[0]!.label === phase;
 
-				return phase === undefined ? (
+				return phase === undefined || same ? (
 					<Fragment key={index}>{content}</Fragment>
 				) : (
 					<Fold
@@ -268,6 +273,10 @@ function Phases({
 	);
 }
 
+function isQuiet({ kind, state }: StepView): boolean {
+	return kind === "sh" && state !== "running";
+}
+
 /**
  * The steps of one phase. The commands that ended are one line, and none while the phase works: a script can go on after
  * a command that failed, and the outcome of the run has the failure that ended it.
@@ -282,7 +291,7 @@ function Steps({
 	readonly now: boolean;
 }) {
 	const { t } = useMessages(messages);
-	const quiet = steps.filter(({ kind, state }) => kind === "sh" && state !== "running");
+	const quiet = steps.filter(isQuiet);
 
 	return (
 		<>
