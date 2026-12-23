@@ -115,15 +115,25 @@ export function landOf({ lands }: RunRow): RunLine | undefined {
 	return lands?.at(-1);
 }
 
+/** Whether a land has something left to do for a run: also one that stopped after the merge, before its cleanup. */
+export function canLand(run: RunRow): boolean {
+	const land = landOf(run);
+
+	if (land === undefined) return run.landed !== true;
+
+	return !goesOn(land) && (land.landed !== true || land.short === "stopped");
+}
+
 /**
  * How a land goes, or how it ended: the key of its word, whether it did not do all that it should, and the words that
- * say more, which a land that did all has not.
+ * say more, which a land that did all has not. A branch that an earlier land put on main stays landed.
  */
-export function landingOf(land: RunLine) {
+export function landingOf(land: RunLine, { landed }: Pick<RunRow, "landed">) {
 	const on = goesOn(land);
 	const isGood = land.state === "completed" && land.short === undefined;
-	const word = on ? "landing" : land.landed ? "landed" : isGood ? "landReady" : "landStopped";
-	const says = land.landed && isGood ? undefined : land.state === "running" ? land.phase : land.says;
+	const isLanded = land.landed === true || landed === true;
+	const word = on ? "landing" : isLanded ? "landed" : isGood ? "landReady" : "landStopped";
+	const says = isLanded && isGood ? undefined : land.state === "running" ? land.phase : land.says;
 
 	return { word, warns: !on && !isGood, says } as const;
 }

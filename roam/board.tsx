@@ -45,7 +45,17 @@ import {
 } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { Empty, PageHead } from "./page-parts.tsx";
-import { landingOf, landOf, nowOf, type Projects, type RunSpot, useProjects, useRunHref, useRuns } from "./pages.ts";
+import {
+	canLand,
+	landingOf,
+	landOf,
+	nowOf,
+	type Projects,
+	type RunSpot,
+	useProjects,
+	useRunHref,
+	useRuns,
+} from "./pages.ts";
 import { RunScreen } from "./run-page.tsx";
 import { Count, firstLine, plain, State, Time, useWords } from "./run-view.tsx";
 import { Choice, Failure, itemsOf, ProjectChoice, StartButton } from "./start.tsx";
@@ -78,7 +88,7 @@ function actsOf(card: Card, runs: readonly RunRow[] | undefined) {
 	const busy = card.starting === true || (run === undefined ? card.run !== undefined : goesOn(nowOf(run)));
 
 	if (busy || card.column === "done") return { busy, land: false, start: false };
-	const land = card.column === "review" && run?.branch !== undefined && run.landed !== true;
+	const land = card.column === "review" && run?.branch !== undefined && canLand(run);
 
 	return { busy, land, start: !land || run.short !== undefined };
 }
@@ -336,7 +346,7 @@ function CardRun({ card, run }: { readonly card: Card; readonly run: RunRow | un
 		<>
 			{card.starting ? <Text className={styles.project}>{t("starting")}</Text> : null}
 			{run === undefined || (card.column === "done" && land !== undefined) ? null : <RunLine run={run} />}
-			{land === undefined ? null : <LandLine land={land} />}
+			{run === undefined || land === undefined ? null : <LandLine land={land} run={run} />}
 			{card.refused === undefined || card.column === "done" ? null : <ErrorLine text={card.refused} />}
 		</>
 	);
@@ -373,11 +383,11 @@ function RunLine({ run }: { readonly run: RunRow }) {
 }
 
 /** How the landing of a card goes. When it is not only on main, the sentence that says what to do next. */
-function LandLine({ land }: { readonly land: RunRow }) {
+function LandLine({ land, run }: { readonly land: RunRow; readonly run: RunRow }) {
 	const { t } = useMessages(messages);
 	const words = useWords();
 	const href = useRunHref("board");
-	const { word, warns, says } = landingOf(land);
+	const { word, warns, says } = landingOf(land, run);
 
 	return (
 		<div className={styles.landLine} data-warns={warns ? "" : undefined}>

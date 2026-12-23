@@ -226,9 +226,12 @@ const FileOfRun = { key: str(), path: str() };
 
 const Commit = str({ pattern: "^[0-9a-f]{40,64}$" });
 
-/** What the lands of a run did, from their results: `landed` is the change of the branch as main has it. */
+/**
+ * What the lands of a run did, from their results: `landed` is the change of the branch as main has it. A land that found
+ * the branch on main does not know its `from`.
+ */
 export const LandFacts = obj({
-	landed: opt(obj({ from: Commit, to: Commit })),
+	landed: opt(obj({ from: opt(Commit), to: Commit })),
 	pull: opt(str({ pattern: "^https?://" })),
 });
 export type LandFacts = Static<typeof LandFacts>;
@@ -368,6 +371,13 @@ const Changed = obj({ change: obj({ repository: str(), branch: str() }) }, { ope
 /** The branch that a run left, and its repository, from the result. */
 export function changeOf(result: unknown): Static<typeof Changed>["change"] | undefined {
 	return checkValue(Changed, result) === undefined ? (result as Static<typeof Changed>).change : undefined;
+}
+
+const Failed = obj({ failed: obj({ phase: str(), why: str() }) }, { open: true });
+
+/** The phase that the result says did not pass, and why. The run can have gone on after it. */
+export function failedOf(result: unknown): Static<typeof Failed>["failed"] | undefined {
+	return checkValue(Failed, result) === undefined ? (result as Static<typeof Failed>).failed : undefined;
 }
 
 /** The status in the result of a run. */

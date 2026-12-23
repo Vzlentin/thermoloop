@@ -7,7 +7,9 @@
 // merge method of a pull request. Every stop is one sentence that says what to do next.
 // Beside `status` and `report`, the result has `pull`, the URL of the pull request of the branch when there is one, and
 // from the merge on `landed: { from, to }`: `from..to` is the change of the branch as main has it, in full commits that
-// stay in the history of main. It has no `landed` when main had the branch before and no pull request tells its commits.
+// stay in the history of main. It has no `from` when main had the branch before and no pull request tells its commits.
+// `onMain` says that main has the branch, also after a later stop, and `failed` which phase left main red. When the
+// cleanup then stops, the report has both reasons, that of the stop first.
 export const meta = {
 	description: "Land a finished branch on main: rebase it, run the checks of the repository, push, wait for its CI, merge that exact commit, wait for the CI of main, and remove the branch and its worktree. Start it only when the user says to land.",
 	args: {
@@ -40,13 +42,15 @@ const CHECKS = {
 let step = "start";
 let stopped;
 
-// The fields `landed` and `pull` of the result, as far as the land knows them.
+// The fields `pull`, `onMain`, `landed` and `failed` of the result, as far as the land knows them.
 const facts = {};
 
 try {
 	return { ...(await land()), ...facts };
 } catch (error) {
-	return { ...facts, status: "stopped", report: [stopped ?? `land failed at ${step}: ${oneLine(error.message)}. Fix the cause, then land again.`] };
+	const why = stopped ?? `land failed at ${step}: ${oneLine(error.message)}. Fix the cause, then land again.`;
+
+	return { ...facts, status: "stopped", report: facts.failed === undefined ? [why] : [why, facts.failed.why] };
 }
 
 function begin(name, next) {
@@ -146,6 +150,7 @@ async function land() {
 
 	if (!(await isAncestor(merged, onto)))
 		stop(`${MAIN} does not have ${short(merged)}, so land kept ${name}: look at ${MAIN}, then land again.`);
+	facts.onMain = true;
 	facts.landed = await changeOn(own, head, base);
 	await moveMain(merged);
 
@@ -153,8 +158,12 @@ async function land() {
 	const ci = remote === "github" ? await ciOf(MAIN, merged) : { state: "none" };
 	const report = [`Landed ${name} on ${MAIN} at ${short(merged)}.`];
 
-	if (ci.state === "red")
-		report.push(`The CI of ${MAIN} at ${short(merged)} is red (${ci.urls}): fix ${MAIN}, since land reverts nothing.`);
+	if (ci.state === "red") {
+		const why = `The CI of ${MAIN} at ${short(merged)} is red (${ci.urls}): fix ${MAIN}, since land reverts nothing.`;
+
+		facts.failed = { phase: step, why };
+		report.push(why);
+	}
 
 	if (ci.state === "slow")
 		report.push(`The CI of ${MAIN} at ${short(merged)} did not end in ${wait} s: look at it on GitHub.`);
@@ -162,13 +171,13 @@ async function land() {
 	return { status: ci.state === "red" ? "landed-red" : "merged", report: [...report, ...(await cleanup(repo, head))] };
 }
 
-// The commits of main that are the change of the branch, whose head was `head` on `base`. The last one is `to`. Undefined
-// when nothing tells where the change begins.
+// The commits of main that are the change of the branch, whose head was `head` on `base`. The last one is `to`. It has
+// no `from` when nothing tells where the change begins.
 async function changeOn(to, head, base) {
-	if (to === head) return base === undefined ? undefined : { from: base, to };
+	if (to === head) return base === undefined ? { to } : { from: base, to };
 	const [, first, second] = (await git("rev-list", "--parents", "-n", "1", to)).split(" ");
 
-	if (first === undefined) return undefined;
+	if (first === undefined) return { to };
 
 	if (second !== undefined) return { from: first, to };
 	// A squash is one commit. A merge by rebase copied each commit of the branch, and Git marks the copies with `=`.
@@ -291,9 +300,9 @@ Answer \`commands\`: the shell commands that check the code and edit no file, su
 
 	const enter = `cd '${checkout.replaceAll("'", "'\\''")}' || exit`;
 
-	// The first line is a comment, which names the step for a person.
+	// The first line is a comment, which names the step for a person. `ok` would record a check that failed as done.
 	for (const command of commands)
-		if (!(await ok(`# ${oneLine(command)}\n${enter}\n${command}`)))
+		if (typeof (await sh(`# ${oneLine(command)}\n${enter}\n${command}`, { settle: true })) !== "string")
 			stop(`The check \`${command}\` failed on ${name}: fix the branch, then land again.`);
 
 	if ((await git("-C", checkout, "status", "--porcelain")) !== "")

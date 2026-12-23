@@ -427,6 +427,14 @@ for (const [name, more, run, row, says, offers] of [
 		["Landed on main", "The CI of main is red."],
 		[],
 	],
+	[
+		"a land that stopped after the merge",
+		{ run: "one", column: "done" },
+		ENDED,
+		{ ...landing({ short: "stopped", landed: true, says: "Commit the changes, then land again." }), landed: true },
+		["Landed on main", "Commit the changes, then land again."],
+		[],
+	],
 ] as const) {
 	it(`shows ${name} on its card, with what a person can do`, async () => {
 		const { page } = await openedCard(more, run, row);

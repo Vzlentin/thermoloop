@@ -278,6 +278,27 @@ it("says that a branch is landed and what is wrong, when main is red after the l
 	assert.deepEqual(errorsOf(on), []);
 });
 
+it("says that a branch is landed when its land stopped after the merge, with what to do, and lands again", async () => {
+	const says = "The checkout of main has changes: commit or remove them, then land again.";
+	const land = { short: "stopped", says, landed: true };
+	const { page: on } = await opened(ENDED, withLand(land, { landed: true }));
+
+	assert.match(text(), /Landed on main/);
+	assert.doesNotMatch(text(), /Not landed/);
+	assert.equal(seen(main(), says), 1);
+	await on.user.click(within(main()).getByRole("button", { name: "Land again" }));
+	await waitFor(() => assert.deepEqual(called(on, /^land$/), [KEY]));
+	assert.deepEqual(errorsOf(on), []);
+});
+
+it("still says that a branch is landed when a later land stopped before it could tell", async () => {
+	const { page: on } = await opened(ENDED, withLand({ short: "stopped", says: "Log in to GitHub." }, { landed: true }));
+
+	assert.match(text(), /Landed on main/);
+	assert.equal(buttons("Land again").length, 1);
+	assert.deepEqual(errorsOf(on), []);
+});
+
 it("asks the question of a land on the page of its run, and the answer goes to the land", async () => {
 	const { endedAt: _ended, ...waits } = withLand({ state: "waiting", says: "Land without CI?" }).lands![0]!;
 	const land: RunDetail = {
@@ -983,6 +1004,11 @@ it("says in the last phase of a land that stopped that it did not pass, and why"
 	const says = "The check fell over: fix the branch.";
 	const row = withLand({ short: "stopped", says });
 	const sh = DETAIL.steps[0]!;
+	// The error that the engine records for a check of the land.
+	const failed = (check: string, ...stderr: string[]) => ({
+		state: "failed" as const,
+		error: ["sh exited with 1: # " + check, "cd '/work' || exit", check, ...stderr].join("\n"),
+	});
 	const land: RunDetail = {
 		run: {
 			...goingOn,
@@ -1000,7 +1026,9 @@ it("says in the last phase of a land that stopped that it did not pass, and why"
 		steps: [
 			{ ...sh, phase: "rebase" },
 			agentStep(2, "land", "checks", 1, 2),
-			{ ...sh, id: 3, label: "npm test", phase: "checks", state: "failed", error: "exited with 1" },
+			{ ...sh, id: 3, label: "npm run lint", phase: "checks" },
+			{ ...sh, id: 4, label: "npm test", phase: "checks", ...failed("npm test") },
+			{ ...sh, id: 5, label: "npm run e2e", phase: "checks", ...failed("npm run e2e", "one test is red") },
 		],
 		log: [],
 	};
@@ -1017,10 +1045,20 @@ it("says in the last phase of a land that stopped that it did not pass, and why"
 	assert.ok(checks!.includes(says), "with the reason");
 	assert.match(rebase!, /done/i);
 	assert.doesNotMatch(rebase!, notPassed);
+
+	await on.user.click(within(phases()[1]!).getByRole("button", { name: /3 commands/ }));
+	const lineOf = (name: string) => said(within(phases()[1]!).getByText(name).closest("li")!);
+
+	assert.match(lineOf("npm run lint"), /done/i);
+	assert.doesNotMatch(lineOf("npm run lint"), notPassed);
+	assert.match(lineOf("npm test"), /failed/i);
+	assert.ok(within(phases()[1]!).getByText("exited with 1"), "without the text of the script");
+	assert.match(lineOf("npm run e2e"), /failed.*exited with 1: one test is red/i);
+	for (const name of ["npm test", "npm run e2e"]) assert.doesNotMatch(lineOf(name), /done|cd '/i);
 	assert.deepEqual(errorsOf(on), []);
 });
 
-it("marks the CI of main, and not the cleanup, after a land that left main red", async () => {
+it("marks the phase that the result names as failed, and not the last one", async () => {
 	const red = "The CI of main at 1234567 is red (https://github.com/o/r/runs/1): fix main, since land reverts nothing.";
 	const land: RunDetail = {
 		run: {
@@ -1031,9 +1069,11 @@ it("marks the CI of main, and not the cleanup, after a land that left main red",
 			state: "completed",
 			endedAt: T0 + 9 * MINUTE,
 			exit: 1,
-			result: { status: "landed-red", report: ["Landed feat/x on main at 1234567.", red] },
+			result: { status: "landed-red", report: ["Landed feat/x."], failed: { phase: "after the merge", why: red } },
 		},
-		steps: ["merge", "CI of main", "cleanup"].map((phase, index) => agentStep(index + 1, `a${index}`, phase, 0, 1)),
+		steps: ["merge", "after the merge", "cleanup"].map((phase, index) =>
+			agentStep(index + 1, `a${index}`, phase, 0, 1),
+		),
 		log: [],
 	};
 	const { page: on } = await opened(land);
@@ -1042,6 +1082,39 @@ it("marks the CI of main, and not the cleanup, after a land that left main red",
 	assert.match(ci!, /Did not pass/);
 	assert.ok(ci!.includes(red), "with the reason");
 	for (const line of [merge!, cleanup!]) assert.doesNotMatch(line, /Did not pass/);
+	assert.deepEqual(errorsOf(on), []);
+});
+
+it("marks both the phase that the result names and the last one, when a land stopped in its cleanup", async () => {
+	const red = "The CI of main at 1234567 is red (https://github.com/o/r/runs/1): fix main, since land reverts nothing.";
+	const away = "land failed at cleanup: git ls-remote failed: no route to host. Fix the cause, then land again.";
+	const land: RunDetail = {
+		run: {
+			...goingOn,
+			key: "land-1",
+			workflow: "land",
+			title: "land feat/x",
+			state: "completed",
+			endedAt: T0 + 9 * MINUTE,
+			exit: 1,
+			result: { status: "stopped", report: [away, red], failed: { phase: "CI of main", why: red } },
+		},
+		steps: ["merge", "CI of main", "cleanup"].map((phase, index) => agentStep(index + 1, `a${index}`, phase, 0, 1)),
+		log: [],
+	};
+	const { page: on } = await opened(land);
+	const [merge, ci, cleanup] = phases().map(said);
+
+	for (const [line, own, other] of [
+		[ci!, red, away],
+		[cleanup!, away, red],
+	] as const) {
+		assert.match(line, /Did not pass/);
+		assert.ok(line.includes(own), "with its reason");
+		assert.ok(!line.includes(other), "with the reason of the other phase");
+	}
+	assert.match(merge!, /done/i);
+	assert.doesNotMatch(merge!, /Did not pass/);
 	assert.deepEqual(errorsOf(on), []);
 });
 
@@ -1121,38 +1194,75 @@ it("names the branch once, beside its change and not in the result", async () =>
 	assert.deepEqual(errorsOf(on), []);
 });
 
-for (const [provider, raw] of [
-	["Anthropic", '401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}'],
-	["OpenAI", "OpenAI API error (401): 401 Incorrect API key provided: sk-1234."],
+for (const [cause, words, raw] of [
+	[
+		"a refused key of Anthropic",
+		"The model refused the key",
+		'401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}',
+	],
+	[
+		"a refused key of OpenAI",
+		"The model refused the key",
+		"OpenAI API error (401): 401 Incorrect API key provided: sk-1234.",
+	],
+	[
+		"a rate limit",
+		"The model has no limit or credit left",
+		'429 {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your limit."}}',
+	],
+	[
+		"no credit",
+		"The model has no limit or credit left",
+		'400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low."}}',
+	],
+	[
+		"an overload of Anthropic",
+		"The model is overloaded",
+		'529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
+	],
+	["an overload of OpenAI", "The model is overloaded", "OpenAI API error (503): 503 Try again later."],
+	[
+		"an unknown model of Anthropic",
+		"The provider does not know the model",
+		'404 {"type":"error","error":{"type":"not_found_error","message":"model: claude-none"}}',
+	],
+	[
+		"an unknown model of OpenAI",
+		"The provider does not know the model",
+		"OpenAI API error (404): 404 The model gpt-none does not exist or you do not have access to it.",
+	],
 ] as const)
-	it(`says in words that ${provider} refused the key, with its own words in a fold`, async () => {
+	it(`says ${cause} in words, with the error in full in a fold`, async () => {
 		const error = `child run loop failed: ${raw}`;
 		const run = { ...RUNNING.run, state: "failed", endedAt: T0 + 300_000, error } as const;
 		const { page: on } = await opened({ ...RUNNING, run });
-		const refused = /The model refused the key/;
 
-		await waitFor(() => assert.equal(shows(main(), refused).length, 1));
-		const why = shows(main(), refused)[0]?.closest("section");
-		const own = () => shows(main(), /authentication_error|Incorrect API key/).length;
+		await waitFor(() => assert.equal(seen(main(), words), 1));
+		const why = within(main()).getByText(words).closest("section");
 
 		assert.ok(why);
-		assert.equal(own(), 0);
+		assert.equal(seen(main(), raw), 0);
 		const fold = why.querySelector<HTMLElement>("button[aria-expanded=false]");
 
 		assert.ok(fold, "a closed fold");
 		await on.user.click(fold);
-		await waitFor(() => assert.equal(own(), 1));
+		await waitFor(() => assert.equal(seen(main(), raw), 1));
 		assert.deepEqual(errorsOf(on), []);
 	});
 
-it("does not take another error with that number for a refused key", async () => {
-	const error = "1 of 401 tests failed";
-	const { page: on } = await opened({ ...RUNNING, run: { ...RUNNING.run, state: "failed", endedAt: T0, error } });
+for (const error of [
+	"1 of 401 tests failed",
+	"the disk quota is exceeded",
+	"the test server is overloaded",
+	"the data model was not found",
+])
+	it(`does not take "${error}" for an error of a model`, async () => {
+		const { page: on } = await opened({ ...RUNNING, run: { ...RUNNING.run, state: "failed", endedAt: T0, error } });
 
-	await waitFor(() => assert.match(besideSteps(), /1 of 401 tests failed/));
-	assert.doesNotMatch(text(), /refused the key/);
-	assert.deepEqual(errorsOf(on), []);
-});
+		await waitFor(() => assert.ok(besideSteps().includes(error)));
+		assert.doesNotMatch(text(), /The model (?:refused|has no|is overloaded)|does not know the model/);
+		assert.deepEqual(errorsOf(on), []);
+	});
 
 it("calls a child review by a word that a person knows, also while it loads", async () => {
 	const read = Promise.withResolvers<void>();

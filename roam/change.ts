@@ -15,7 +15,7 @@ export type Change = {
 };
 
 /** The commits after `from`, up to `to`. */
-type Range = NonNullable<LandFacts["landed"]>;
+type Range = { readonly from: string; readonly to: string };
 
 /** Where main can be: here, and on origin at the last fetch. */
 const MAINS = ["refs/heads/main", "refs/remotes/origin/main"];
@@ -79,24 +79,26 @@ export async function readPatch(
 async function rangeOf(
 	at: Env,
 	{ repository, branch, start }: Change,
-	landed: Range | undefined,
+	landed: LandFacts["landed"],
 ): Promise<Range | undefined> {
 	if (!(await isThere(at, repository))) return undefined;
 
-	if (landed !== undefined) {
-		const found = await Promise.all([landed.from, landed.to].map((commit) => commitOf(at, repository, commit)));
-
-		return found.includes(undefined) ? undefined : landed;
-	}
-
-	const to = await commitOf(at, repository, `refs/heads/${branch}`);
+	const to = await commitOf(at, repository, landed?.to ?? `refs/heads/${branch}`);
 
 	if (to === undefined) return undefined;
+
+	if (landed?.from !== undefined) {
+		const from = await commitOf(at, repository, landed.from);
+
+		return from === undefined ? undefined : { from, to };
+	}
 
 	// The branch has no commit of its own, and the last one is the work of others.
 	if (to === start) return { from: to, to };
 	const left = await leftMain(at, repository, to);
-	const from = left === to ? await leftBefore(at, repository, to) : left;
+	// Without a main, the start is the best that is known, else the last commit alone.
+	const from =
+		left === to ? await leftBefore(at, repository, to) : (left ?? start ?? (await commitOf(at, repository, `${to}^`)));
 
 	return from === undefined ? undefined : { from, to };
 }

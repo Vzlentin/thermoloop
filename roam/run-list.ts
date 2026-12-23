@@ -7,12 +7,19 @@ import { changeOf, LandFacts, type RunLine, type RunRow, shownReportOf, statusOf
 /** The most characters of a report or an error on a line. The page of the run has all of it. */
 const SAYS_CHARS = 1_000;
 
-/** The statuses of `land` after which the branch is on main. */
+/** The statuses of `land` after which nothing is left to land. */
 const LANDED: readonly unknown[] = ["merged", "landed-red"];
 
-/** Whether `view` is a land that put its branch on main. */
-export function hasLanded(view: RunView): boolean {
+/** Whether `view` is a land that came to its end with the branch on main. */
+export function isLandDone(view: RunView): boolean {
 	return view.workflow === "land" && LANDED.includes(statusOf(view.result));
+}
+
+/** Whether `view` is a land after which main has the branch. It can have stopped later, before its cleanup. */
+export function hasLanded(view: RunView): boolean {
+	const { onMain } = (view.result ?? {}) as { readonly onMain?: unknown };
+
+	return isLandDone(view) || landFactsOf(view).landed !== undefined || (view.workflow === "land" && onMain === true);
 }
 
 /** What `view` did when it is a land. A field of another shape, as from a script of a project, counts for nothing. */

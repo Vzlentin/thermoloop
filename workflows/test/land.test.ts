@@ -586,6 +586,23 @@ describe("land, its stops and a second start", () => {
 		{ ok: false },
 	);
 
+	landTest(
+		"records a check that failed as a failed step, and one that passed with much output as done",
+		"none",
+		async (t) => {
+			t.checks = ["head -c 8000000 /dev/zero | tr '\\0' x", "echo 'one test is red' >&2; exit 3"];
+			expectStopped(await t.land("checks"), /exit 3` failed on feature/);
+			const { steps } = await t.host.show("checks");
+			const [passed, failed] = steps.filter(({ kind, label }) => kind === "sh" && t.checks.includes(label));
+
+			expect(passed).toMatchObject({ state: "done" });
+			expect(failed).toMatchObject({
+				state: "failed",
+				error: expect.stringMatching(/^sh exited with 3: [^]*one test is red$/),
+			});
+		},
+	);
+
 	landTest("stops on checks that leave the checkout dirty, and lands once they do not", "github", async (t) => {
 		t.checks = ["test -f ok", "touch junk"];
 		expectStopped(await t.land("dirty"), /The checks left changes in .*: remove them/);
@@ -1012,18 +1029,18 @@ describe("land, what it says that it landed", () => {
 		expectChange(t, run);
 	});
 
-	landTest("gives no commits of a branch that main has already without a pull request", "bare", async (t) => {
+	landTest("gives only the last commit of a branch that main has already without a pull request", "bare", async (t) => {
 		t.commitOnBranch("more.txt", "more\n");
 		git(t.clone, "push", "-q", "origin", "feature:main");
 		t.commitOnBare("later.txt", "later\n");
 		const run = await t.land("already");
 
 		expect(run.result).toMatchObject({ status: "merged" });
-		expect(run.result).not.toHaveProperty("landed");
+		expect(run.result).toHaveProperty("landed", { to: t.head });
 	});
 
 	landTest(
-		"gives the commits of the change when it stops after the merge, and guesses none later",
+		"gives the commits of the change when it stops after the merge, and guesses no start later",
 		"github",
 		async (t) => {
 			t.commitOnBranch("more.txt", "more\n");
@@ -1038,12 +1055,18 @@ done
 			const run = await t.land("late-stop");
 
 			expectStopped(run, /commit or remove/);
-			expect(run.result).toMatchObject({ landed: { from: t.base, to: t.head } });
+			expect(run.result).toMatchObject({ onMain: true, landed: { from: t.base, to: t.head } });
+			// The next land finds the branch on main, and does not know where the change begins.
+			const stuck = await t.land("late-stop-stuck");
+
+			expectStopped(stuck, /commit or remove/);
+			expect(stuck.result).toMatchObject({ onMain: true });
+			expect(stuck.result).toHaveProperty("landed", { to: t.head });
 			git(t.clone, "checkout", "-q", "README.md");
 			const again = await t.land("late-stop-again");
 
 			expectLanded(t, again);
-			expect(again.result).not.toHaveProperty("landed");
+			expect(again.result).toHaveProperty("landed", { to: t.head });
 		},
 	);
 
@@ -1055,6 +1078,33 @@ done
 
 		expect(run).toMatchObject({ result: { status: "landed-red" } });
 		expectChange(t, run);
+		const { failed } = run.result as { failed?: { phase: string; why: string } };
+		const { steps } = await t.host.show("range-red");
+
+		expect(steps.filter(({ phase }) => phase === failed?.phase).map(({ label }) => label)).toContainEqual(
+			expect.stringMatching(/^gh run list .* --branch main /),
+		);
+		expect(reportOf(run)).toContain(failed?.why);
+	});
+
+	landTest("says that main is red and why the cleanup stopped, when both happen", "github", async (t) => {
+		t.gh((state) => {
+			state.ci[`${t.head} main`] = RED;
+		});
+		// Origin goes away with the read of the CI of main, so the cleanup cannot ask it for the branch.
+		writeFileSync(
+			join(t.root, "bin", "gh"),
+			`#!/bin/sh
+case "$*" in "run list "*" --branch main "*) mv "${t.bare}" "${t.bare}.away";; esac
+exec node "${FAKE_GH}" "$@"
+`,
+		);
+		const run = await t.land("red-and-stopped");
+		const failed = { phase: "CI of main", why: expect.stringMatching(/^The CI of main at \w+ is red/) };
+
+		expect(run).toMatchObject({ phase: "cleanup", exit: 1, result: { status: "stopped", onMain: true, failed } });
+		expect(reportOf(run)).toEqual([expect.stringMatching(/^land failed at cleanup: git ls-remote/), failed.why]);
+		expect(git(t.clone, "rev-parse", "main", "feature")).toBe(`${t.head}\n${t.head}`);
 	});
 
 	landTest("gives no commits when it stops before the merge, or in it", "github", async (t) => {
@@ -1063,6 +1113,7 @@ done
 
 		expectStopped(checked, /`false` failed/);
 		expect(checked.result).not.toHaveProperty("landed");
+		expect(checked.result).not.toHaveProperty("onMain");
 		t.checks = [];
 		t.gh((state) => {
 			state.rules = [{ type: "pull_request" }];

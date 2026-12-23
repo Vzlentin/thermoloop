@@ -20,8 +20,9 @@ A plugin source that is a folder needs `npm install` in that folder first.
   phases to come. A reviewer and a judge have what they said beside them. The phase that a run did not pass has a mark
   and the reason in one line, and a judge that rejected has a mark of its own with its first finding. A question that was
   answered is a line that opens to the question and the answer. A phase that ended can be folded. A press on an agent
-  opens it beside the steps. The commands of a phase that ended are one line, which opens. Commands of Git other than a
-  fetch, those of `gh` and the helpers of the kit are left out, unless one failed and is why its phase failed.
+  opens it beside the steps. The commands of a phase that ended are one line, which opens. A command that
+  failed has its exit code there. Commands of Git other than a fetch, those of `gh` and the helpers of the kit are left
+  out, unless one failed and is why its phase failed.
 - **The count of the steps,** such as `Step 4 of 6`, on the page of a run, in Runs, on its card and in the chat, while
   the run goes on. A run whose script does not say which phases follow has no count.
 - **What changed.** The page of a run that left a branch shows first the message of its commit, without a type such as
@@ -31,8 +32,9 @@ A plugin source that is a folder needs `npm install` in that folder first.
   land, else from `gh` on that machine when origin is on GitHub. Without a `gh` that answers in 3 seconds, there is no
   link.
 - **Land.** It is with the change. It starts the workflow `land` for that branch, on the machine of the run, and the page
-  shows how that goes: "Landed on main", "Ready to merge", or "Not landed" with what to do next and Land again. The card
-  and the row in Runs say the same word. The agents of a land get their model as those of a start from the board.
+  shows how that goes: "Landed on main", "Ready to merge", or "Not landed" with what to do next and Land again. A land
+  that stopped after the merge is "Landed on main" too, with what is left to do. The card and the row in Runs say the
+  same word. The agents of a land get their model as those of a start from the board.
 - **Board, below Runs.** One board for all projects, with a filter when there is more than one: To do, Doing, To review
   and Done. It shows one column at a time where it has no room for four. A card needs only a title: it also has a text,
   and a project once the person knows it. Delete asks first, because the text of the card is lost; a run that goes on

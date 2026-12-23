@@ -146,6 +146,8 @@ type Result = {
 	report?: string[];
 	/** The subject of the change, which names the branch of a run with `worktree`. */
 	subject?: string;
+	/** The phase that did not pass, by its title, and why in one line, when the script went on to another phase after it. */
+	failed?: { phase: string; why: string };
 	/** The judge score. */
 	score?: number;
 	/** The engine writes it: the key of a child run, in the result of `run()`. */

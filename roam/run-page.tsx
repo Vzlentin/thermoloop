@@ -39,6 +39,7 @@ import { goesOn, type RunLine, type RunRow, Runs, type RunsKind } from "./contra
 import { messages } from "./messages.ts";
 import { Empty, PageHead } from "./page-parts.tsx";
 import {
+	canLand,
 	landingOf,
 	landOf,
 	nowOf,
@@ -227,7 +228,7 @@ function Row({ run, projects }: { readonly run: RunRow; readonly projects: Proje
 					) : null}
 				</span>
 				<State run={now} />
-				{land === undefined || land === now ? null : <LandChip {...landingOf(land)} />}
+				{land === undefined || land === now ? null : <LandChip {...landingOf(land, run)} />}
 				<span className={styles.rowTime}>
 					{goesOn(now) ? (
 						<Time span={now} />
@@ -507,7 +508,7 @@ function Landing({
 	const action = useAction(runs);
 	const { key, landed = false } = run;
 	const land = landOf(run);
-	const landing = land && landingOf(land);
+	const landing = land && landingOf(land, run);
 	const isOn = land !== undefined && goesOn(land);
 	const link = land?.pull ?? pull;
 
@@ -531,7 +532,7 @@ function Landing({
 						{t("pull")}
 					</a>
 				)}
-				{landed || isOn ? null : (
+				{!canLand(run) ? null : (
 					<Button
 						density="compact"
 						hierarchy={run.short === undefined && land === undefined ? "primary" : "secondary"}

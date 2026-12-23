@@ -562,6 +562,17 @@ async function edited(host: RoamHost, repository: Repository, key: string): Prom
 	return run.cwd;
 }
 
+/** Lands the run `key` with the `land` that its repository has, and gives its lands once they all ended. */
+async function landsOf(host: RoamHost, key: string) {
+	await landRun(host, key);
+	const { lands = [] } = await eventually(
+		() => runRow(host, key),
+		({ lands: all = [] }) => all.length > 0 && all.every(({ endedAt }) => endedAt !== undefined),
+	);
+
+	return lands;
+}
+
 /** The lines that a diff adds and removes, without its head. */
 const changedLines = (patch: string) =>
 	patch
@@ -654,6 +665,17 @@ it("reads a change on the machine of its run, and says the name of that machine 
 		assert.deepEqual(sorted(await changeOf(host, "far")), EDITED);
 	}));
 
+it("gives the change of a branch in a repository that has no main", () =>
+	onRoam(async (host) => {
+		const repository = await repositoryOf(host, { ship: EDITS });
+
+		await edited(host, repository, "master");
+		repository.git("branch", "-m", "main", "master");
+		assert.deepEqual(sorted(await changeOf(host, "master")), EDITED);
+		assert.deepEqual(changedLines((await patchOf(host, "master", "units.txt")).text), ["-two", "+2", "+four"]);
+		await assert.rejects(patchOf(host, "master", "later.txt"));
+	}));
+
 it("says that a change is gone when its branch was deleted without a land", () =>
 	onRoam(async (host) => {
 		const repository = await repositoryOf(host, { ship: EDITS });
@@ -674,13 +696,9 @@ it("still says what was landed after the land of the kit deleted the branch and 
 		host.turns(() => ({ result: { commands: [] } }));
 		const worktree = await edited(host, repository, "lands");
 
-		await landRun(host, "lands");
-		const { lands } = await eventually(
-			() => runRow(host, "lands"),
-			({ lands: all = [] }) => all.some(({ endedAt }) => endedAt !== undefined),
-		);
+		const [land] = await landsOf(host, "lands");
 
-		assert.equal(lands?.[0]?.landed, true, lands?.[0]?.says ?? "it has no report");
+		assert.equal(land?.landed, true, land?.says ?? "it has no report");
 		assert.deepEqual(repository.branches(), []);
 		assert.ok(!existsSync(worktree), "the worktree is there");
 		await commitOnMain(repository, "last.txt", "last\n");
@@ -698,13 +716,7 @@ it("gives the pull request of a land in its line, and with the change", () =>
 		await landEnds("ready");
 		await host.start({ key: "asks", workflow: "ship", args: { item: "Work" }, cwd: host.cwd }, project);
 		await answer(host, "asks", "done");
-		await landRun(host, "asks");
-		const { lands } = await eventually(
-			() => runRow(host, "asks"),
-			({ lands: all = [] }) => all.some(({ endedAt }) => endedAt !== undefined),
-		);
-
-		assert.equal(lands?.[0]?.pull, pull);
+		assert.equal((await landsOf(host, "asks"))[0]?.pull, pull);
 		const change = await changeOf(host, "asks");
 
 		assert.equal(change.kind === "change" ? change.pull : change.kind, pull);
@@ -768,15 +780,25 @@ for (const [how, merge] of [
 	["a merge commit", "--no-ff"],
 	["a fast-forward", "--ff-only"],
 ] as const)
-	it(`leaves out the commits of others when ${how} brought a rebased branch to main`, () =>
+	it(`leaves out the commits of others when ${how} brought a rebased branch to main, also after a land`, () =>
 		onRoam(async (host) => {
 			const repository = await repositoryOf(host, { ship: EDITS });
+
+			host.turns(() => ({ result: { commands: [] } }));
 			const worktree = await edited(host, repository, "rebased");
 
 			execFileSync("git", ["rebase", "-q", "main"], { cwd: worktree });
 			repository.git("merge", "-q", "--no-edit", merge, "ship/rebased");
 			await commitOnMain(repository, "last.txt", "last\n");
 			assert.deepEqual(sorted(await changeOf(host, "rebased")), EDITED);
+			await assert.rejects(patchOf(host, "rebased", "later.txt"));
+
+			const [land] = await landsOf(host, "rebased");
+
+			assert.equal(land?.landed, true, land?.says ?? "it has no report");
+			assert.deepEqual(repository.branches(), []);
+			assert.deepEqual(sorted(await changeOf(host, "rebased")), EDITED);
+			assert.deepEqual(changedLines((await patchOf(host, "rebased", "units.txt")).text), ["-two", "+2", "+four"]);
 			await assert.rejects(patchOf(host, "rebased", "later.txt"));
 		}));
 
@@ -794,7 +816,7 @@ it("gives the last commit of a rebased branch that main has when nothing says wh
 		});
 	}));
 
-it("keeps all files of the change when a land stopped after the merge and a second one ended it", () =>
+it("says that a run is landed when its land stopped after the merge, lands again, and keeps all files of its change", () =>
 	onRoam(async (host) => {
 		const repository = await repositoryOf(host, { ship: EDITS });
 		const { cwd, git } = repository;
@@ -816,14 +838,20 @@ it("keeps all files of the change when a land stopped after the merge and a seco
 				({ lands: all = [] }) => all.length === count && all.every(({ endedAt }) => endedAt !== undefined),
 			);
 
-			return lands.filter((land) => land.landed === true).length;
+			return lands.map((land) => ({ landed: land.landed, short: land.short }));
 		};
 
-		assert.equal(await landed(1), 0);
+		const stopped = { landed: true, short: "stopped" };
+
+		assert.deepEqual(await landed(1), [stopped]);
+		assert.equal((await runRow(host, "twice")).landed, true);
 		assert.deepEqual(sorted(await changeOf(host, "twice")), EDITED);
 		git("checkout", "-q", "later.txt");
-		assert.equal(await landed(2), 1);
+		assert.deepEqual(await landed(2), [stopped, { landed: true, short: undefined }]);
+		await assert.rejects(landRun(host, "twice"), /on main already/);
 		assert.deepEqual(repository.branches(), []);
+		// Without the reflogs of main, only the first land knows where the change begins.
+		await rm(join(cwd, ".git", "logs"), { recursive: true });
 		assert.deepEqual(sorted(await changeOf(host, "twice")), EDITED);
 	}));
 

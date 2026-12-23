@@ -1,6 +1,6 @@
 // The tree of a run as data: its phases, and below each one its agents and what its child runs did.
 import type { RunDetail, RunView, StepView } from "../workflows/verbs.ts";
-import { goesOn, reportOf, statusOf, whyOf } from "./contract.ts";
+import { failedOf, goesOn, reportOf, statusOf, whyOf } from "./contract.ts";
 import { firstLine, plain, type Shown, type Span } from "./run-view.tsx";
 
 /** What a reviewer, a judge or a person said: the key of its words. */
@@ -18,9 +18,6 @@ const STATUSES: ReadonlyMap<unknown, Verdict> = new Map([
 	["judged", "saidYes"],
 	["rejected", "saidFix"],
 ]);
-
-/** A land whose branch is on main, and whose CI of main failed. The cleanup follows that phase. */
-const RED = { status: "landed-red", phase: "CI of main" } as const;
 
 /**
  * The commands that tell a person nothing: those of Git and GitHub, and the files that a script reads. A fetch stays,
@@ -87,12 +84,14 @@ export function linesIn(branches: readonly Branch[]): number {
 	);
 }
 
-/** How a run did not pass: the state of the phase that says so, and why. */
+/** How a run did not pass: the state of the phases that say so, and why. */
 type Miss = {
 	readonly state: "failed" | "short" | "rejected";
-	/** The name of that phase, when it is not the last one. */
-	readonly phase?: string;
-	/** The reason in one line. A run that failed has it on its page and in its steps. */
+	/** The phase that the result names, which need not be the last one, and its reason in one line. */
+	readonly named?: { readonly phase: string; readonly why: string } | undefined;
+	/** Whether the last phase did not pass either, because the run stopped there. */
+	readonly isStop?: boolean;
+	/** The reason of the last phase in one line. A run that failed has it on its page and in its steps. */
 	readonly why?: string | undefined;
 	/** All that the run says. */
 	readonly says: string;
@@ -106,13 +105,19 @@ function missOf({ state, exit = 0, result, error = "" }: RunView): Miss | undefi
 	// Without a report, there is no line for a person.
 	const lines = (result as { report?: unknown }).report === undefined ? [] : reportOf(result);
 	const says = lines.join("\n");
-	const isRed = status === RED.status;
 	const isRejected = status === "rejected";
 	// The findings of a judge are the items of its report.
-	const line = isRed ? lines.find((each) => each.includes(RED.phase)) : lines.find((each) => /^ {2}\S/.test(each));
-	const why = firstLine((isRed || isRejected ? line : undefined) ?? says);
+	const finding = isRejected ? lines.find((each) => /^ {2}\S/.test(each)) : undefined;
+	const failed = failedOf(result);
+	const isStop = status === "stopped";
 
-	return { state: isRejected ? "rejected" : "short", ...(isRed ? { phase: RED.phase } : {}), why, says };
+	return {
+		state: isRejected ? "rejected" : "short",
+		named: failed && { phase: failed.phase, why: firstLine(failed.why) },
+		isStop,
+		why: firstLine((isStop ? undefined : failed?.why) ?? finding ?? says),
+		says,
+	};
 }
 
 /** The phases of a run in their order, with those to come while it goes on. Steps without a phase stand beside them. */
@@ -126,8 +131,8 @@ export function treeOf({ run, steps }: RunDetail, reads: Reads): Level {
 	if (on && phases.length > 0 && phases.at(-1)!.phase !== run.phase) phases.push({ phase: run.phase, steps: [] });
 
 	const miss = missOf(run);
-	const named = phases.findLastIndex(({ phase }) => phase !== undefined && phase === miss?.phase);
-	const missed = named === -1 ? phases.length - 1 : named;
+	const named = phases.findLastIndex(({ phase }) => phase !== undefined && phase === miss?.named?.phase);
+	const last = named === -1 || miss?.isStop === true ? phases.length - 1 : named;
 
 	for (const [index, { phase, steps: inPhase }] of phases.entries()) {
 		const level = levelOf(run.key, inPhase, reads, miss?.says ?? "");
@@ -137,7 +142,8 @@ export function treeOf({ run, steps }: RunDetail, reads: Reads): Level {
 			commands.push(...level.commands);
 			continue;
 		}
-		const here = index === missed ? miss : undefined;
+		const here = index === named || index === last ? miss : undefined;
+		const why = index === named ? here?.named?.why : here?.why;
 		const now = on && (index === phases.length - 1 || inPhase.some(({ state }) => state === "running"));
 		const [first] = inPhase;
 		const endedAt = now ? undefined : Math.max(...inPhase.map((step) => step.endedAt ?? 0));
@@ -150,11 +156,11 @@ export function treeOf({ run, steps }: RunDetail, reads: Reads): Level {
 				agent: false,
 				state: now ? "now" : (here?.state ?? "done"),
 				span: first && { startedAt: first.startedAt, endedAt },
-				error: here?.why,
+				error: why,
 				commands: level.commands,
 				// The phase says the reason of a child run that ended it.
 				branches: level.branches.map((each) =>
-					each.error !== undefined && each.error === here?.why ? { ...each, error: undefined } : each,
+					each.error !== undefined && each.error === why ? { ...each, error: undefined } : each,
 				),
 			}),
 		);
@@ -228,6 +234,17 @@ function tells(why: string, error = ""): boolean {
 	return lines.map((line) => line.trim().replaceAll(/\s+/g, " ")).some((line) => line !== "" && words.includes(line));
 }
 
+/** Why a step failed. A command that ended by itself has its exit code, and the last line that it wrote to stderr. */
+function reasonOf(error: string, label: string): string {
+	const [start, exited] = /^sh (exited with \d+): /.exec(error) ?? [];
+
+	if (start === undefined) return whyOf(error);
+	const last = error.slice(start.length).trimEnd().split("\n").at(-1)!.trim();
+
+	// Without stderr, the command itself is the last line.
+	return last === label ? exited! : `${exited}: ${last}`;
+}
+
 function lineOf(key: string, step: StepView): Branch {
 	const { id, kind, label, state, startedAt, endedAt, error, question, answer, conversation } = step;
 	const isAnswer = kind === "input" && state === "done";
@@ -239,7 +256,7 @@ function lineOf(key: string, step: StepView): Branch {
 		agent: kind === "agent",
 		state: state === "running" ? "now" : state,
 		span: { startedAt, endedAt },
-		error: error === undefined ? undefined : whyOf(error),
+		error: error === undefined ? undefined : reasonOf(error, label),
 		// A person can answer a question with the same word.
 		says: kind === "agent" ? ANSWERS.get(answer) : isAnswer ? "saidAnswer" : undefined,
 		conversation,

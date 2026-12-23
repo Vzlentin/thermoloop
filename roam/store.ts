@@ -39,7 +39,7 @@ import { goesOn, LandFacts, RunLine, schemasOf } from "./contract.ts";
 import { type News, newsOf, tell } from "./news.ts";
 import { thermoloopPlugin } from "./plugin.ts";
 import type { ServerHost } from "./principal.ts";
-import { hasLanded, landFactsOf, runLineOf } from "./run-list.ts";
+import { isLandDone, landFactsOf, runLineOf } from "./run-list.ts";
 
 const View = RunView as unknown as Schema<RunView>;
 const Views = schemasOf("list").output;
@@ -75,7 +75,7 @@ export const RunStore = thermoloopPlugin.local("run-store", {
 		nextLand: method(obj({ run: str() }), str()),
 		/** The lands of `run` that have a session. */
 		landsOf: method(obj({ run: str() }), arr(obj({ key: str(), session: SessionId }))),
-		/** What the lands of `run` did: each fact is that of the last land that has it. */
+		/** What the lands of `run` did: each fact is that of the last land that has it, a `landed` with `from` first. */
 		landFacts: method(obj({ run: str() }), LandFacts),
 		/**
 		 * Keeps the runs with the moves of their cards, names the session after the title of its run, and tells the chat
@@ -264,7 +264,7 @@ export function serveRunStore(host: ServerHost): void {
 
 						if (view === undefined || goesOn(view)) return last;
 
-						if (hasLanded(view)) throw invalid("args", "the branch of this run is on main already");
+						if (isLandDone(view)) throw invalid("args", "the branch of this run is on main already");
 					}
 
 					const land = `land-${uuidv7()}`;
@@ -292,7 +292,11 @@ export function serveRunStore(host: ServerHost): void {
 					for (const key of await landKeys(tx, run)) {
 						const view = readView((await tx.get(rows, { key }))?.view);
 
-						if (view !== undefined) facts = { ...facts, ...landFactsOf(view) };
+						if (view === undefined) continue;
+						const { landed, ...rest } = landFactsOf(view);
+						const isBetter = landed?.from !== undefined || facts.landed?.from === undefined;
+
+						facts = { ...facts, ...rest, ...(landed !== undefined && isBetter ? { landed } : {}) };
 					}
 
 					return facts;
