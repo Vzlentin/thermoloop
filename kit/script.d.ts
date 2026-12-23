@@ -190,8 +190,13 @@ declare const pipeline: {
 	<T, A, B, C, D, E, F>(items: readonly T[], a: (value: T) => A, b: (value: Awaited<A>) => B, c: (value: Awaited<B>) => C, d: (value: Awaited<C>) => D, e: (value: Awaited<D>) => E, f: (value: Awaited<E>) => F): Promise<Awaited<F>[]>;
 };
 
-/** Starts the phase `title`: the steps after it belong to it. */
-declare function phase(title: string): void;
+/**
+ * Starts the phase `title`: the steps after it belong to it. The title of the current phase starts no new one, unless
+ * the list of the phases to come has it. `next` replaces that list, and `[]` says that nothing follows. Without `next`,
+ * a title in the list takes its first match and those before it away, and another title leaves the list as it is. A run
+ * whose script never gave `next` has no count of its phases.
+ */
+declare function phase(title: string, next?: readonly string[]): void;
 
 /** Writes the line `text` to the log of the run. */
 declare function log(text: string): void;

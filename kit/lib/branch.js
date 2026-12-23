@@ -28,7 +28,7 @@ async function finishBranch(intent, start, rounds, message) {
 
 		if (pass === 2)
 			return end({ status: "rejected", score: judge.score, findings: judge.findings.join("\n"), report: judge.report });
-		phase("fix what the judge found");
+		phase("fix what the judge found", ["review the fix", "judge"]);
 		const findings = [...judge.findings, ...(diverged(judge.divergence) ? [`Divergence: ${judge.divergence}`] : [])];
 		const head = await sh(["git", "rev-parse", "HEAD"]);
 		const fixed = await run("implement", { plan: intent, item: intent, findings: findings.join("\n"), start: head, round: 1 });

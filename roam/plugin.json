@@ -4,6 +4,6 @@
 	"version": "0.1.0",
 	"title": "Thermoloop",
 	"description": "Workflows whose steps are agents, commands and questions. Runs in the left bar has them all, Board starts them from cards, and each one goes on after a restart.",
-	"icon": "steps",
+	"icon": "call_split",
 	"requires": ["pi.coding", "pi.harness", "pi.sessions", "pi.subagents", "pi.transcript"]
 }

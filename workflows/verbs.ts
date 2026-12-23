@@ -31,6 +31,8 @@ export const StepView = obj({
 	state: oneOf(["running", "done", "failed"]),
 	/** The conversation of an agent step, to open it. */
 	conversation: opt(str()),
+	/** What an agent that answered by a schema said, when that is a short string on one line, such as `SHIP`. */
+	answer: opt(str()),
 	/** The key of a child run. */
 	run: opt(str()),
 	startedAt: int(),
@@ -50,6 +52,10 @@ export const RunView = obj({
 	/** `waiting`: a question is open. `failed`: the script threw. A script that returned is `completed`, whatever its status. */
 	state: oneOf(["running", "waiting", "completed", "failed", "stopped"]),
 	phase: opt(str()),
+	/** How many phases began, with the current one. */
+	phaseNumber: opt(int({ minimum: 1 })),
+	/** The phases to come, as the script said them. Empty: nothing follows. Absent: nobody knows what follows. */
+	next: opt(arr(str())),
 	startedAt: int(),
 	endedAt: opt(int()),
 	question: opt(obj({ id: int({ minimum: 1 }), text: str() })),

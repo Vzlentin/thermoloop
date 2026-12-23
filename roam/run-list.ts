@@ -22,7 +22,8 @@ export function hasLanded(view: RunView): boolean {
 
 /** How the list shows a run. */
 export function runLineOf(session: SessionId, view: RunView): RunLine {
-	const { key, workflow, title, state, phase, waitsFor, startedAt, endedAt, folder, question, error, exit = 0 } = view;
+	const { key, workflow, title, state, phase, phaseNumber, next, waitsFor, startedAt, endedAt, folder } = view;
+	const { question, error, exit = 0 } = view;
 	const status = statusOf(view);
 	const says = question?.text ?? (error === undefined ? reportOf(view.result).join("\n") : whyOf(error));
 	const branch = changeOf(view.result)?.branch;
@@ -37,6 +38,8 @@ export function runLineOf(session: SessionId, view: RunView): RunLine {
 		folder,
 		...(exit !== 0 && typeof status === "string" ? { short: status } : {}),
 		...(phase === undefined ? {} : { phase }),
+		...(phaseNumber === undefined ? {} : { phaseNumber }),
+		...(next === undefined ? {} : { next }),
 		...(waitsFor === undefined ? {} : { waitsFor }),
 		...(says === "" ? {} : { says: says.slice(0, SAYS_CHARS) }),
 		...(endedAt === undefined ? {} : { endedAt }),

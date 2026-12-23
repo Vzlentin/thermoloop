@@ -28,10 +28,19 @@ describe("the thermoloop of the kit", () => {
 			return { result: reviews.length === 1 ? "FIX" : "SHIP" };
 		});
 		await host.start({ key: "loop", workflow: "thermoloop", args: { item: "Add a file" }, cwd: host.cwd });
-		const { run } = await until(host, "loop", ({ run: { state } }) => state !== "running");
+		const { run, steps } = await until(host, "loop", ({ run: { state } }) => state !== "running");
 
 		expect(run).toMatchObject({ state: "completed", exit: 0, result: { status: "approved", rounds: 2 } });
 		expect(run.result).toMatchObject({ report: ["The review found nothing more to fix, after 1 round of fixes."] });
+		// The first round has the review and its findings, and the second one the fix and its review.
+		expect(
+			steps.filter(({ kind }) => kind === "agent" || kind === "run").map(({ kind, phase }) => [kind, phase]),
+		).toEqual([
+			["agent", "review, round 1"],
+			["agent", "review, round 1"],
+			["run", "review, round 2"],
+			["agent", "review, round 2"],
+		]);
 		expect(reviews).toHaveLength(2);
 		expect(reviews[1]).toContain("fixed F1");
 		expect(git(host.cwd, "log", "-1", "--format=%s")).toBe("fix: mend the file");

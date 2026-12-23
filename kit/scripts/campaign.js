@@ -86,17 +86,19 @@ async function build(name, text) {
 	}
 }
 
+// The phases after the tests: the title of each part, then those of `finishBranch`.
+const phases = [...plan.parts.map((part) => part.title), "review the branch", "judge"];
 const about = `\n\n## The whole goal, for reference\n${intent}`;
 
 if (plan.tests !== "") {
-	phase("tests of the goal");
+	phase("tests of the goal", phases);
 	const text = `Write only these tests. They fail until the goal is built: that is right, build nothing else.\n\n${plan.tests}${about}`;
 
 	if ((await build("The tests", text)) === undefined) return { status: "stopped", report: ["Stopped at the tests of the goal."] };
 }
 
 for (const [i, { title: name, text, shared }] of plan.parts.entries()) {
-	phase(`part ${i + 1}/${plan.parts.length}: ${name}`);
+	phase(name, phases.slice(i + 1));
 	const stopped = { status: "stopped", subject: plan.subject, report: [`Stopped at part ${i + 1} of ${plan.parts.length}: ${name}.`] };
 	const start = await build(`Part ${i + 1}`, `${text}${about}`);
 

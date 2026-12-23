@@ -82,7 +82,8 @@ class Shown {
 
 /** The line of a run in the list of runs, as the server makes it. */
 function rowOf(run: RunView, more: Partial<RunRow> = {}): RunRow {
-	const { key, workflow, title, state, phase, waitsFor, startedAt, endedAt, folder, question, error, exit = 0 } = run;
+	const { key, workflow, title, state, phase, phaseNumber, next, waitsFor, startedAt, endedAt, folder } = run;
+	const { question, error, exit = 0 } = run;
 	const says = question?.text ?? error;
 	const { status } = (run.result ?? {}) as { status?: string };
 
@@ -97,6 +98,8 @@ function rowOf(run: RunView, more: Partial<RunRow> = {}): RunRow {
 		place: HOME,
 		...(exit === 0 || status === undefined ? {} : { short: status }),
 		...(phase === undefined ? {} : { phase }),
+		...(phaseNumber === undefined ? {} : { phaseNumber }),
+		...(next === undefined ? {} : { next }),
 		...(waitsFor === undefined ? {} : { waitsFor }),
 		...(says === undefined ? {} : { says }),
 		...(endedAt === undefined ? {} : { endedAt }),

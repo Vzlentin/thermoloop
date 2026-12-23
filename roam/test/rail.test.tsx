@@ -61,6 +61,26 @@ it("has Runs, with the count of the runs that wait, and Board, below Search", as
 	await page.screen.findByRole("heading", { name: "Board" });
 });
 
+it("says in the row of a run which step of how many it is at, when the rest is known", async () => {
+	const [counted, open] = [run("one", "running"), run("two", "running")];
+	const at = { phase: "the board", phaseNumber: 4 };
+
+	app = await openApp({
+		detail: { ...counted, run: { ...counted.run, ...at, next: ["review the branch", "judge"] } },
+		others: [{ ...open, run: { ...open.run, ...at } }],
+	});
+	const { page } = app;
+	const row = async (key: string) => {
+		await pressInBar(page, "Runs");
+
+		return (await page.screen.findByRole("link", { name: new RegExp(`^The title of ${key}`) })).textContent ?? "";
+	};
+
+	assert.match(await row("one"), /Step 4 of 6/);
+	assert.match(await row("two"), /the board/);
+	assert.doesNotMatch(await row("two"), /Step \d/);
+});
+
 it("shows neither the place of the sessions of runs in a project, nor its sessions", async () => {
 	app = await openApp({ detail: run("one", "running") });
 	const { page } = app;

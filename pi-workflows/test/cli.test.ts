@@ -36,6 +36,7 @@ return { status: args.status, report: ["one", "two"] };`,
 	fails: `title("My run"); await sh("echo why >&2; exit 4");`,
 	asks: `phase("first"); log("before"); const a = await input("Which?"); phase("second"); log("after"); return "took " + a;`,
 	slow: `phase("sleeping"); await sleep(3600000);`,
+	staged: `phase("plan", ["build", "review", "judge"]); phase("build"); await sleep(3600000);`,
 	outer: `phase("work"); log("hello"); await sh("true"); await run("inner"); return { status: "shipped" };`,
 	inner: `await sh("echo no >&2; false", { settle: true }); return 1;`,
 	clash: `export const meta = { args: { json: { type: "boolean" } } };`,
@@ -382,6 +383,22 @@ describe("list, show and log", () => {
 			"          [outer] hello",
 			"TIME  [outer] shipped  0s",
 		]);
+	});
+
+	it("says the step of a run that goes on and the phases to come, and no count when the rest is unknown", async () => {
+		const [staged, slow] = [await detached("staged"), await detached("slow")];
+
+		for (const key of [staged, slow]) await until(host, key, ({ steps }) => steps.length > 0);
+		const lines = (await cli(["show", staged])).out;
+		const at = (word: string) => lines.findIndex((line) => new RegExp(`\\b${word}\\b`).test(line));
+
+		expect(lines.join("\n")).toContain("Step 2 of 4");
+		expect(at("build")).toBeGreaterThan(-1);
+		expect(at("review")).toBeGreaterThan(at("build"));
+		expect(at("judge")).toBeGreaterThanOrEqual(at("review"));
+		expect((await cli(["show", slow])).out.join("\n")).not.toMatch(/Step \d/);
+
+		for (const key of [staged, slow]) await host.stop(key);
 	});
 
 	it("prints the folder of a run that started outside the cwd, and no folder for a run of the cwd", async () => {

@@ -37,8 +37,11 @@ export type Step = {
 	settle: boolean;
 };
 
-/** What a script gets from a step, and the conversation of an agent step. */
-export type Outcome = ({ readonly value: JsonValue } | { readonly error: string }) & { readonly conversation?: string };
+/** What a script gets from a step, and the conversation and the short answer of an agent step. */
+export type Outcome = ({ readonly value: JsonValue } | { readonly error: string }) & {
+	readonly conversation?: string;
+	readonly answer?: string;
+};
 
 /** A function of a script that makes a step. `id` is the number of the step in the record of the run. */
 export type Call = {

@@ -28,6 +28,9 @@ const agentArgs = compile(
 const agentAnswer = compile(AgentAnswer);
 const agentDetails = compile(AgentDetails);
 
+/** An answer that the record keeps: a string on one line of at most 40 characters. */
+const SHORT = /^.{1,40}$/u;
+
 /** The input of the task of the engine, which owns the call of an agent step. */
 const EngineInput = compile(
 	obj({ call: obj({ name: lit(TOOLS.run), arguments: obj({ run: str() }) }, { open: true }) }, { open: true }),
@@ -167,7 +170,11 @@ export function agentCall({ host: { agentTool }, run: { cwd }, bundle: { config,
 			if (value === undefined) return { error: "the agent gave no answer" };
 			const { conversation } = answer;
 
-			return { value: { value: toJson(value), conversation }, conversation };
+			return {
+				value: { value: toJson(value), conversation },
+				conversation,
+				...(args.schema !== undefined && typeof value === "string" && SHORT.test(value) ? { answer: value } : {}),
+			};
 		},
 	};
 }

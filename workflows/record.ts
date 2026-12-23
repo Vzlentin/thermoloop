@@ -18,6 +18,7 @@ export type StepRecord = {
 	phase?: string;
 	state: StepView["state"];
 	conversation?: string;
+	answer?: string;
 	run?: string;
 	startedAt: number;
 	endedAt?: number;
@@ -61,6 +62,8 @@ export type RunRecord = {
 	prompts: { [name: string]: string };
 	worktree?: Worktree;
 	phase?: string;
+	phaseNumber?: number;
+	next?: string[];
 	question?: { id: number; text: string; task: TaskId };
 	/** The calls of the run and of its agents that wait for the machine, by the task of the call. */
 	waits?: { [task: string]: MachineWait };
@@ -175,7 +178,7 @@ export async function viewOf(
 	record: Readonly<RunRecord>,
 	context: Context,
 ): Promise<RunView> {
-	const { workflow, title, folder, cwd, startedAt, parent, phase, question, end } = record;
+	const { workflow, title, folder, cwd, startedAt, parent, phase, phaseNumber, next, question, end } = record;
 	const base = {
 		key,
 		workflow,
@@ -184,6 +187,8 @@ export async function viewOf(
 		cwd,
 		startedAt,
 		...(phase === undefined ? {} : { phase }),
+		...(phaseNumber === undefined ? {} : { phaseNumber }),
+		...(next === undefined ? {} : { next: [...next] }),
 		...(parent === undefined ? {} : { parent }),
 	};
 

@@ -1,0 +1,194 @@
+/* A dot stands on the axis of its level, in the middle of the first line of its words. */
+.tree {
+	--indent: calc(var(--semantic-dimension-size-small) + var(--semantic-dimension-space-gap-xx-small));
+	--axis: var(--semantic-dimension-size-xx-small);
+	--middle: calc(var(--semantic-dimension-space-padding-small) + 0.5lh);
+	font: var(--semantic-typography-ui-primary);
+}
+
+.tree,
+.tree ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.tree li {
+	position: relative;
+	padding-inline-start: var(--indent);
+}
+
+/* The lines that join the dots: along the phases, then from the dot above to each branch. */
+.tree > li:not(:last-child)::before,
+.tree li li::before,
+.tree li li::after {
+	content: "";
+	position: absolute;
+	background: var(--semantic-color-border-secondary);
+}
+
+.tree > li:not(:last-child)::before,
+.tree li li::before {
+	inline-size: var(--semantic-dimension-border-width-small);
+}
+
+.tree > li:not(:last-child)::before {
+	inset-inline-start: var(--axis);
+	inset-block: var(--middle) calc(-1 * var(--middle));
+}
+
+.tree li li::before {
+	inset-inline-start: calc(var(--axis) - var(--indent));
+	inset-block: 0;
+}
+
+.tree li li:last-child::before {
+	inset-block-end: auto;
+	block-size: var(--middle);
+}
+
+.tree li li::after {
+	inset-inline-start: calc(var(--axis) - var(--indent));
+	inset-block-start: var(--middle);
+	inline-size: calc(var(--indent) - var(--semantic-dimension-space-gap-x-small));
+	block-size: var(--semantic-dimension-border-width-small);
+}
+
+/* The line of the commands has no dot. */
+.tree li.commands::after {
+	inline-size: var(--indent);
+}
+
+.line {
+	display: flex;
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-gap-small);
+	box-sizing: border-box;
+	inline-size: 100%;
+	margin: 0;
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-x-small);
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: none;
+	color: var(--semantic-color-text-primary);
+	font: inherit;
+	text-align: start;
+}
+
+button.line {
+	cursor: pointer;
+}
+
+button.line:hover {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.line[aria-current] {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+.line:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+}
+
+.dot {
+	position: absolute;
+	z-index: 1;
+	inset-block-start: var(--middle);
+	inset-inline-start: var(--axis);
+	box-sizing: border-box;
+	inline-size: var(--semantic-dimension-size-xx-small);
+	block-size: var(--semantic-dimension-size-xx-small);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--dot);
+	translate: -50% -50%;
+}
+
+.tree > li > .line > .dot {
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
+}
+
+.dot[data-state="done"] {
+	--dot: var(--semantic-color-icon-positive);
+}
+
+.dot[data-state="now"] {
+	--dot: var(--semantic-color-icon-information);
+	box-shadow: 0 0 0 var(--semantic-dimension-border-width-focus-halo) color-mix(in srgb, var(--dot) 25%, transparent);
+}
+
+.dot[data-state="failed"] {
+	--dot: var(--semantic-color-icon-negative);
+}
+
+.dot[data-state="next"] {
+	border: var(--semantic-dimension-border-width-medium) solid var(--semantic-color-border-secondary);
+	background: var(--semantic-color-background-canvas);
+}
+
+/* For a screen reader. */
+.state {
+	position: absolute;
+	inline-size: 1px;
+	block-size: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+}
+
+.label {
+	flex: 1;
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+
+.label[data-phase]::first-letter {
+	text-transform: uppercase;
+}
+
+.tree > li > .line > .label[data-phase] {
+	font-weight: 500;
+}
+
+.tree .line > .dot[data-state="next"] ~ .label {
+	color: var(--semantic-color-text-secondary);
+	font-weight: normal;
+}
+
+.label > svg,
+.quiet > svg {
+	inline-size: var(--semantic-dimension-size-x-small);
+	block-size: var(--semantic-dimension-size-x-small);
+	margin-inline-start: var(--semantic-dimension-space-gap-x-small);
+	color: var(--semantic-color-icon-secondary);
+	vertical-align: middle;
+}
+
+.says,
+.time,
+.quiet,
+.error {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.quiet {
+	line-height: 1lh;
+}
+
+.says {
+	margin-inline-start: var(--semantic-dimension-space-gap-small);
+}
+
+.error {
+	display: -webkit-box;
+	overflow: hidden;
+	color: var(--semantic-color-text-negative);
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+}
+
+.time {
+	flex: none;
+	font-variant-numeric: tabular-nums;
+}

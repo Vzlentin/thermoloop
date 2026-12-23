@@ -8,7 +8,7 @@ import { openConversation } from "../pi-agents/open.ts";
 import { Typing } from "../pi-agents/typing.ts";
 import { type RunDetail, type RunView, type StartRequest, VERBS, type VerbName } from "../workflows/verbs.ts";
 import { agentsOf } from "./cli/agents.ts";
-import { reportOf, runLine, stepLines } from "./cli/print.ts";
+import { countText, reportOf, runLine, stepLines } from "./cli/print.ts";
 import { harnessDoor } from "./door.ts";
 
 /** One optional field for each verb, with the input schema of that verb. A call gives exactly one. */
@@ -319,9 +319,17 @@ function outcomeLines(run: RunView): string[] {
 	return state === "completed" ? [head, ...reportOf(run)] : [head];
 }
 
-/** `<workflow> <phase>`, and how long the newest running step has run, when that is long. */
+/**
+ * `<workflow> <phase>`, with `Step 4 of 6:` before the phase when the rest is known, and how long the newest running step
+ * has run, when that is long.
+ */
 function statusOf({ run, steps }: RunDetail): string {
-	const words = [run.workflow, ...(run.phase === undefined ? [] : [run.phase])];
+	const count = countText(run);
+	const words = [
+		run.workflow,
+		...(count === undefined ? [] : [`${count}:`]),
+		...(run.phase === undefined ? [] : [run.phase]),
+	];
 
 	if (run.state === "waiting") return [...words, "asks a question"].join(" ");
 	const newest = steps.filter(({ state }) => state === "running").at(-1);

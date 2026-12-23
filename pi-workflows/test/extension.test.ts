@@ -12,6 +12,7 @@ import { type HarnessHost, onHarness, type Turn } from "./harness-host.ts";
 
 const SCRIPTS = {
 	built: `phase("building"); return agent("build it");`,
+	staged: `phase("plan", ["build", "review", "judge"]); phase("build"); return agent("build it");`,
 	broken: `throw new Error("broken badly");`,
 	quick: `return "quick result";`,
 	asks: `await sh("echo ready"); const color = await input("Which color?"); return "took " + color;`,
@@ -472,6 +473,7 @@ describe("the status line", () => {
 					expect(status()).toContain("building");
 				}, WAIT);
 				expect(status()).not.toContain("running for");
+				expect(status(), "the rest is unknown").not.toMatch(/Step \d/);
 				vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
 				vi.setSystemTime(Date.now() + 11 * 60_000 + 10_000);
 				await vi.waitFor(() => expect(status()).toContain("running for 11m"), WAIT);
@@ -482,6 +484,20 @@ describe("the status line", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	onHarness("says which step of how many a run is at, when the rest is known", async (host) => {
+		await project(host);
+		const turn = heldTurn(host);
+
+		await inChat(host, async (chat) => {
+			starts(chat, host);
+			await chat.session.prompt("start k-staged staged");
+			await turn.asked;
+			await vi.waitFor(() => expect([...chat.statuses.values()].join("\n")).toContain("Step 2 of 4"), WAIT);
+			turn.answer({ text: "BUILT" });
+			await vi.waitFor(() => expect(chat.statuses.size).toBe(0), WAIT);
+		});
 	});
 });
 
@@ -504,7 +520,26 @@ describe("/workflows", () => {
 
 			for (const { label } of steps) expect(shown).toContain(label);
 			expect(shown).toContain("Which color?");
+			expect(shown, "the rest is unknown").not.toMatch(/Step \d/);
 		});
+	});
+
+	onHarness("says the step of a run that goes on, and lists the phases to come", async (host) => {
+		await project(host);
+		const turn = heldTurn(host);
+
+		await host.start({ key: "k-staged", workflow: "staged", cwd: host.cwd });
+		await turn.asked;
+
+		await inChat(host, async (chat) => {
+			chat.choose(({ options }) => options.find((option) => option.includes("k-staged")));
+			await chat.session.prompt("/workflows");
+			const shown = chat.shown.find((text) => text.startsWith("run k-staged")) ?? "";
+
+			expect(shown).toContain("Step 2 of 4");
+			expect(shown).toMatch(/\bbuild\b[^]*\breview\b[^]*\bjudge\b/);
+		});
+		turn.answer({ text: "BUILT" });
 	});
 
 	onHarness("lists only the runs that started in the folder of the chat", async (host) => {

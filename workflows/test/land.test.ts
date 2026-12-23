@@ -363,6 +363,8 @@ describe("land, the direct route", () => {
 		t.hook("pre-receive", REFUSE_MAIN);
 		const run = await t.land("refused-main");
 
+		// Rebase, checks, push, CI, the refused merge, then push, CI, merge, CI of main and cleanup.
+		expect(run).toMatchObject({ phase: "cleanup", phaseNumber: 10, next: [] });
 		expectLanded(t, run, git(t.bare, "rev-parse", "main"));
 		expect(git(t.bare, "rev-parse", "main^{tree}")).toBe(git(t.clone, "rev-parse", `${t.head}^{tree}`));
 		expect(t.gh().merges).toEqual([{ number: 1, method: expect.any(String), head: t.head }]);
@@ -383,6 +385,8 @@ done
 		);
 		const run = await t.land("moved");
 
+		// Rebase to merge, again from the rebase, then CI of main and cleanup.
+		expect(run).toMatchObject({ phase: "cleanup", phaseNumber: 12, next: [] });
 		expectLanded(t, run, expectRebasedOnto(t, next));
 		expect(t.gh().pulls).toEqual([]);
 	});
@@ -390,6 +394,30 @@ done
 	landTest("lands on the local main with no remote", "none", async (t) => {
 		expectLanded(t, await t.land("local"));
 		expect(t.gh().calls).toEqual([]);
+	});
+
+	landTest("says its phases to come from the rebase on, with no push and no CI of a branch", "none", async (t) => {
+		// It stops in the rebase, where the run keeps its phase and those to come.
+		writeFileSync(join(t.tree, "wip.txt"), "wip\n");
+		const stopped = await t.land("phases-rebase");
+
+		expect(stopped).toMatchObject({ phase: "rebase", phaseNumber: 1 });
+		// Whether a land with no remote names the CI of main is open: it has that phase, which waits for nothing.
+		expect(stopped.next?.filter((title) => title !== "CI of main")).toEqual(["checks", "merge", "cleanup"]);
+
+		rmSync(join(t.tree, "wip.txt"));
+		const checking = Promise.withResolvers<RunView>();
+
+		t.host.turns(async () => {
+			checking.resolve((await t.host.show("phases-end")).run);
+
+			return { result: { commands: t.checks } };
+		});
+		const run = await t.land("phases-end");
+
+		expect(await checking.promise).toMatchObject({ phase: "checks", phaseNumber: 2, next: stopped.next?.slice(1) });
+		expectLanded(t, run);
+		expect(run).toMatchObject({ phase: "cleanup", next: [] });
 	});
 
 	landTest(
@@ -423,6 +451,7 @@ describe("land, the pull request route", () => {
 			const run = await t.land("ready");
 
 			expect(run).toMatchObject({ state: "completed", exit: 0 });
+			expect(run).toMatchObject({ phase: "CI of feature", phaseNumber: 4, next: [] });
 			expect(reportOf(run).join("\n")).toContain(`${GITHUB}/pull/1`);
 			expect(t.gh().pulls).toMatchObject([{ number: 1, headRefName: "feature", state: "OPEN" }]);
 			expect(t.gh().merges).toEqual([]);
@@ -781,6 +810,7 @@ describe("land, after main", () => {
 
 			expect(run).toMatchObject({ state: "completed", exit: 0, result: { status: "merged" } });
 			expect(git(t.clone, "rev-parse", "main")).toBe(squashed);
+			expect(run).toMatchObject({ phase: "cleanup", phaseNumber: 3, next: [] });
 			expect(git(t.bare, "rev-parse", "main")).toBe(squashed);
 			expect(git(t.bare, "rev-parse", "feature")).toBe(late);
 			expect(reportOf(run)).toContainEqual(expect.stringMatching(/feature on origin moved past .*, so land kept it/));

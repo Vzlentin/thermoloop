@@ -60,6 +60,11 @@ function promptOf(messages: readonly { readonly role: string; readonly content?:
 	return JSON.stringify(messages.findLast(({ role }) => role !== "system")?.content ?? "");
 }
 
+/** The arguments of the reply tool, which holds a value that is no object in `answer`. */
+function argumentsOf(result: unknown): unknown {
+	return typeof result === "object" && result !== null && !Array.isArray(result) ? result : { answer: result };
+}
+
 function messageOf(answer: ModelAnswer) {
 	if ("fail" in answer) return fauxAssistantMessage([fauxText("")], { stopReason: "error", errorMessage: answer.fail });
 
@@ -70,7 +75,7 @@ function messageOf(answer: ModelAnswer) {
 			? fauxToolCall("codemode", { code: answer.script })
 			: "bash" in answer
 				? fauxToolCall("bash", { command: answer.bash })
-				: fauxToolCall("reply", answer.result as never);
+				: fauxToolCall("reply", argumentsOf(answer.result) as never);
 
 	return fauxAssistantMessage([call], { stopReason: "toolUse" });
 }

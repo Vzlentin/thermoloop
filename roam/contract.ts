@@ -71,6 +71,9 @@ const Line = {
 	/** The status of a completed run that did not do what it was asked for. */
 	short: opt(str()),
 	phase: opt(str()),
+	/** How many phases began, and those to come when the script said them. */
+	phaseNumber: opt(int()),
+	next: opt(arr(str())),
 	/** The machine that the run waits for. */
 	waitsFor: opt(str()),
 	/** The question, the error or the report. */

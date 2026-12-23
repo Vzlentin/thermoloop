@@ -1,17 +1,29 @@
 import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect } from "vite-plus/test";
+import type { RunView } from "../verbs.ts";
 import type { BareHost } from "./bare-host.ts";
 import type { FakeAnswer, FakeTurn } from "./conformance.ts";
 import { git, onHost, repository, until, write } from "./support.ts";
 
 const PASS = Array.from({ length: 7 }, () => "PASS");
 
-/** Agents that plan with `plans`, write one file for each piece of work, ship each review, and judge with `verdicts`. */
+/** A phase of a run: its title, its number and the phases to come. */
+type Stage = readonly [phase: string | undefined, number: number | undefined, next: readonly string[] | undefined];
+
+const stageOf = ({ phase, phaseNumber, next }: RunView): Stage => [phase, phaseNumber, next];
+
+/** Agents that plan with `plans`, write one file for each piece of work, ship each review, and judge with `verdicts`.
+ * Gives what they did, and the phases of the run in which they did it. */
 function agents(host: BareHost, key: string, plans: object[], verdicts: ("PASS" | "FAIL")[]) {
 	const seen: string[] = [];
+	const stages: Stage[] = [];
 
 	host.turns(async ({ prompt }: FakeTurn): Promise<FakeAnswer> => {
+		const stage = stageOf((await host.show(key)).run);
+
+		if (stage[0] !== stages.at(-1)?.[0]) stages.push(stage);
+
 		if (prompt.startsWith("Plan this goal") || prompt.startsWith("The answer:")) {
 			seen.push("plan");
 
@@ -50,7 +62,7 @@ function agents(host: BareHost, key: string, plans: object[], verdicts: ("PASS" 
 		return { result: "SHIP" };
 	});
 
-	return seen;
+	return { seen, stages };
 }
 
 const part = (name: string, shared = false) => ({
@@ -85,7 +97,7 @@ describe("the campaign of the kit", () => {
 			const base = await repository(host.cwd);
 			const parts = [part("schema", true), part("page")];
 
-			const seen = agents(
+			const { seen, stages } = agents(
 				host,
 				"goal",
 				[plan({ questions: ["May it edit CI?"] }), plan({ tests: "the page shows", parts })],
@@ -98,6 +110,7 @@ describe("the campaign of the kit", () => {
 			expect(asked.question?.text).toContain("1. May it edit CI?");
 			expect(asked.question?.text).toContain("1. whole: it is needed");
 			expect(seen).toEqual(["plan"]);
+			expect(stageOf(asked)).toEqual(["check the goal", 1, undefined]);
 			expect(git(asked.cwd, "rev-parse", "HEAD")).toBe(base);
 			await host.answer("goal", asked.question?.id ?? 0, "yes");
 			const { run, log } = await until(host, "goal", ({ run: { state } }) => state !== "running");
@@ -113,6 +126,14 @@ describe("the campaign of the kit", () => {
 				"review",
 				"judge",
 			]);
+			expect(stages).toEqual([
+				["check the goal", 1, undefined],
+				["tests of the goal", 2, ["schema", "page", "review the branch", "judge"]],
+				["schema", 3, ["page", "review the branch", "judge"]],
+				["page", 4, ["review the branch", "judge"]],
+				["review the branch", 5, ["judge"]],
+				["judge", 6, []],
+			]);
 			expect(log.join("\n")).toContain("1. schema (reviewed on its own): it is needed");
 			expect(run.result).toMatchObject({ change: { branch: "feat/the-goal" } });
 			expect(git(host.cwd, "status", "--porcelain")).toBe("");
@@ -125,13 +146,14 @@ describe("the campaign of the kit", () => {
 
 	onHost("goes on with no question, and fixes once what the judge rejects", async (host) => {
 		const base = await repository(host.cwd);
-		const seen = agents(host, "again", [plan({})], ["FAIL", "FAIL"]);
+		const { seen, stages } = agents(host, "again", [plan({})], ["FAIL", "FAIL"]);
 
 		await host.start({ key: "again", workflow: "campaign", args: { goal: "Show it" }, cwd: host.cwd });
 		const { run } = await until(host, "again", ({ run: { state } }) => state !== "running");
 
 		expect(run).toMatchObject({ exit: 1, result: { status: "rejected", findings: "1 FAIL Judge says no" } });
 		expect(seen).toEqual(["plan", "Build the whole", "review", "judge", "Judge says", "review", "judge"]);
+		expect(stages[1]).toEqual(["whole", 2, ["review the branch", "judge"]]);
 		expect(run.result).toMatchObject({
 			head: git(run.cwd, "rev-parse", "--short", "HEAD"),
 			report: ["Not ready to merge: 6 of the 7 checks passed.", "  Judge says no", "branch feat/step-5"],
@@ -144,7 +166,7 @@ describe("the campaign of the kit", () => {
 
 	onHost("stops before any code when the answer is stop", async (host) => {
 		await repository(host.cwd);
-		const seen = agents(host, "no", [plan({ questions: ["Sure?"] })], []);
+		const { seen } = agents(host, "no", [plan({ questions: ["Sure?"] })], []);
 
 		await host.start({ key: "no", workflow: "campaign", args: { goal: "Show it" }, cwd: host.cwd });
 		const { run } = await until(host, "no", ({ run: { state } }) => state === "waiting");
@@ -174,12 +196,30 @@ await squash(args.base, "refused: both");`;
 
 	onHost("ships one piece of work with no plan", async (host) => {
 		await repository(host.cwd);
-		const seen = agents(host, "one", [], ["PASS"]);
+		const { seen } = agents(host, "one", [], ["PASS"]);
 
 		await host.start({ key: "one", workflow: "ship", args: { item: "Build the thing" }, cwd: host.cwd });
 		const { run } = await until(host, "one", ({ run: { state } }) => state !== "running");
 
 		expect(run).toMatchObject({ exit: 0, result: { status: "done", change: { branch: "feat/step-1" } } });
 		expect(seen).toEqual(["Build the thing", "review", "judge"]);
+	});
+
+	onHost("says the phases of a ship to come from its start, and those that a rejected judge adds", async (host) => {
+		await repository(host.cwd);
+		const { stages } = agents(host, "phases", [], ["FAIL", "PASS"]);
+
+		await host.start({ key: "phases", workflow: "ship", args: { item: "Build the thing" }, cwd: host.cwd });
+		const { run } = await until(host, "phases", ({ run: { state } }) => state !== "running");
+
+		expect(run).toMatchObject({ exit: 0, result: { status: "done" } });
+		expect(stages).toEqual([
+			["implement", 1, ["review the branch", "judge"]],
+			["review the branch", 2, ["judge"]],
+			["judge", 3, []],
+			["fix what the judge found", 4, ["review the fix", "judge"]],
+			["review the fix", 5, ["judge"]],
+			["judge", 6, []],
+		]);
 	});
 });

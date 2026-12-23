@@ -29,6 +29,10 @@ export interface RunRow {
 	/** The status of a completed run that did not do what was asked, for example `rejected`. */
 	readonly short?: string;
 	readonly phase?: string;
+	/** How many phases began, the current one included. */
+	readonly phaseNumber?: number;
+	/** The phases to come, when the script said them. */
+	readonly next?: readonly string[];
 	/** The machine that the run waits for. */
 	readonly waitsFor?: string;
 	/** The question, the error or the first line of the report. */

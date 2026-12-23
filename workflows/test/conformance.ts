@@ -66,6 +66,18 @@ async function resultOf(host: HostUnderTest, key: string): Promise<unknown> {
 	return run.result;
 }
 
+/** Where the open question of the run finds it: its phase, its number and the phases to come, the same in `list`. */
+async function phaseAtQuestion(host: HostUnderTest, key: string, text: string) {
+	const { run } = await until(host, key, ({ run: { question } }) => question?.text === text);
+	const listed = (await host.list()).find((each) => each.key === key);
+	const facts = ({ phase, phaseNumber, next }: RunView) => ({ phase, phaseNumber, next });
+
+	assert.ok(listed);
+	assert.deepEqual(facts(listed), facts(run), "list and show");
+
+	return { ...facts(run), answer: () => host.answer(key, run.question?.id ?? 0, "go on") };
+}
+
 const script = (host: HostUnderTest, key: string, program: string, args?: Record<string, unknown>): StartRequest => ({
 	key,
 	workflow: "test",
@@ -422,7 +434,109 @@ return { out, failed: failed.error, yes: await ok("true"), no: await ok(["false"
 				steps.map(({ phase }) => phase),
 				["One", "Two"],
 			);
+			assert.deepEqual([run.phaseNumber, run.next], [2, undefined], "no script said what follows");
 			assert.deepEqual(log, ["a line"]);
+		},
+	},
+	{
+		name: "counts the phases, and gives those to come in show and in list",
+		async run(host) {
+			const phases = [
+				{ call: `phase("a", ["b", "c", "d"])`, phase: "a", next: ["b", "c", "d"] },
+				{ call: `phase("c")`, phase: "c", next: ["d"] },
+				{ call: `phase("other")`, phase: "other", next: ["d"] },
+				{ call: `phase("e", ["f"])`, phase: "e", next: ["f"] },
+				{ call: `phase("f")`, phase: "f", next: [] },
+			];
+
+			await host.start(
+				script(host, "phases", phases.map(({ call, phase }) => `${call}; await input("at ${phase}");`).join("\n")),
+			);
+
+			for (const [index, { phase, next }] of phases.entries()) {
+				const { answer, ...at } = await phaseAtQuestion(host, "phases", `at ${phase}`);
+
+				assert.deepEqual(at, { phase, phaseNumber: index + 1, next });
+				await answer();
+			}
+
+			await resultOf(host, "phases");
+		},
+	},
+	{
+		name: "begins no new phase for the title of the current one, unless the list has it, and refuses a bad list",
+		async run(host) {
+			await host.start(
+				script(
+					host,
+					"phases-same",
+					`const refused = [];
+phase("a", ["a", "b"]);
+for (const next of ["b", [1], null]) try { phase("bad", next); } catch (error) { refused.push(error.message); }
+phase("a"); phase("a"); await input("at a"); return refused;`,
+				),
+			);
+			const { answer, ...at } = await phaseAtQuestion(host, "phases-same", "at a");
+
+			assert.deepEqual(at, { phase: "a", phaseNumber: 2, next: ["b"] });
+			await answer();
+			const refused = await resultOf(host, "phases-same");
+
+			assert.ok(Array.isArray(refused) && refused.length === 3);
+			for (const message of refused) assert.match(message, /phase got bad arguments/);
+		},
+	},
+	{
+		name: "keeps the phases to come and their count over a restart, and goes on from them",
+		async run(host) {
+			await host.start(
+				script(
+					host,
+					"phases-kept",
+					`phase("a", ["b", "c", "d"]); await sh("true"); phase("b"); await input("at b"); phase("c"); await input("at c");`,
+				),
+			);
+			const { answer: _before, ...before } = await phaseAtQuestion(host, "phases-kept", "at b");
+
+			assert.deepEqual(before, { phase: "b", phaseNumber: 2, next: ["c", "d"] });
+			await host.restart();
+			const { answer, ...kept } = await phaseAtQuestion(host, "phases-kept", "at b");
+
+			assert.deepEqual(kept, before);
+			await answer();
+			const { answer: end, ...after } = await phaseAtQuestion(host, "phases-kept", "at c");
+
+			assert.deepEqual(after, { phase: "c", phaseNumber: 3, next: ["d"] });
+			await end();
+			await resultOf(host, "phases-kept");
+		},
+	},
+	{
+		name: "gives the answer of an agent whose schema gives a short string, and none of another one",
+		async run(host) {
+			host.turns(({ prompt }) => {
+				if (prompt.includes("review it")) return { result: "SHIP" };
+
+				if (prompt.includes("explain it")) return { result: "x".repeat(41) };
+
+				if (prompt.includes("list it")) return { result: "a\nb" };
+
+				return prompt.includes("judge it") ? { result: { verdict: "PASS" } } : { text: "a long story" };
+			});
+			await host.start(
+				script(
+					host,
+					"answers",
+					`const object = { type: "object", required: ["verdict"], properties: { verdict: { type: "string" } } };
+return [await agent("review it", { schema: { enum: ["SHIP", "FIX"] } }), (await agent("judge it", { schema: object })).verdict, await agent("tell it"),
+(await agent("explain it", { schema: { type: "string" } })).length, await agent("list it", { schema: { type: "string" } })];`,
+				),
+			);
+			assert.deepEqual(await resultOf(host, "answers"), ["SHIP", "PASS", "a long story", 41, "a\nb"]);
+			assert.deepEqual(
+				(await host.show("answers")).steps.map(({ answer }) => answer),
+				["SHIP", undefined, undefined, undefined, undefined],
+			);
 		},
 	},
 ];

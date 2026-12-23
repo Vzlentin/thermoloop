@@ -12,7 +12,7 @@ export const meta = {
 const { item, rounds, start } = args;
 
 title(subjectOf(item));
-phase("implement");
+phase("implement", ["review the branch", "judge"]);
 
 const built = await run("implement", { plan: item, item, start, round: 1 });
 

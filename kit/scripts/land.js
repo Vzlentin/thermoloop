@@ -43,9 +43,19 @@ try {
 	return { status: "stopped", report: [stopped ?? `land failed at ${step}: ${oneLine(error.message)}. Fix the cause, then land again.`] };
 }
 
-function begin(name) {
+function begin(name, next) {
 	step = name;
-	phase(name);
+	phase(name, next);
+}
+
+// The phases after the checks: those of the branch on GitHub, then those of main, which a land that ends `ready` leaves out.
+function route({ name, remote }) {
+	const ofMain = ["merge", `CI of ${MAIN}`, "cleanup"];
+
+	if (remote !== "github") return ofMain;
+	const ofBranch = ["push", `CI of ${name}`];
+
+	return end === "ready" ? ofBranch : [...ofBranch, ...ofMain];
 }
 
 // Ends the run with `sentence`, which says what to do next.
@@ -132,7 +142,7 @@ async function land() {
 		stop(`${MAIN} does not have ${short(merged)}, so land kept ${name}: look at ${MAIN}, then land again.`);
 	await moveMain(merged);
 
-	begin(`CI of ${MAIN}`);
+	begin(`CI of ${MAIN}`, ["cleanup"]);
 	const ci = remote === "github" ? await ciOf(MAIN, merged) : { state: "none" };
 	const report = [`Landed ${name} on ${MAIN} at ${short(merged)}.`];
 
@@ -161,7 +171,7 @@ async function onOrigin(name) {
 // own. Gives `{ base, head, seen, checkout, temp }`, with `seen` the head of the branch on origin at the fetch, or
 // `{ merged, head }` when main already has the branch.
 async function rebase(repo) {
-	begin("rebase");
+	begin("rebase", ["checks", ...route(repo)]);
 	const { name, remote } = repo;
 	const base = await mainNow(repo);
 	const before = await git("rev-parse", `refs/heads/${name}`);
@@ -268,7 +278,7 @@ async function deliver(repo, at, refused = false) {
 	let pull;
 
 	if (remote === "github") {
-		begin("push");
+		begin("push", route(repo).slice(1));
 		await pushBranch(name, at);
 		begin(`CI of ${name}`);
 		pull = await ciOfBranch(name, at, refused);

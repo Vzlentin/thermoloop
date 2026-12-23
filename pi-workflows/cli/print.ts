@@ -1,10 +1,12 @@
 // The lines that the command prints of a run.
+import { countOf } from "../../workflows/phases.ts";
 import { checkResult } from "../../workflows/result.ts";
 import { isObject, toJson } from "../../workflows/text.ts";
 import type { RunDetail, RunView, StepView } from "../../workflows/verbs.ts";
 
 const ERROR_LINES = 5;
 const MARKS = { running: "◉", done: "✓", failed: "✗" } as const;
+const TO_COME = "○";
 
 /** What a run that is no longer running says: its output, a note about it, and the exit code of the command. */
 export type Outcome = { readonly output: readonly string[]; readonly note: readonly string[]; readonly code: number };
@@ -52,16 +54,25 @@ function statusOf({ result }: RunView): string | undefined {
 	return isObject(value) ? value.status : undefined;
 }
 
-/** The run, its steps under their phases, the log of its script, then its outcome. */
+/** `Step 4 of 6` of a run whose rest is known. */
+export function countText(run: RunView): string | undefined {
+	const count = countOf(run);
+
+	return count && `Step ${count.step} of ${count.total}`;
+}
+
+/** The lines of `stepLines`, then the outcome of the run. */
 export function showLines(detail: RunDetail): string[] {
 	const { output, note } = outcomeOf(detail.run);
 
 	return [...stepLines(detail), ...output, ...note];
 }
 
-/** The run, its steps under their phases, and the log of its script. */
+/** The run, its count, its steps under their phases, the phases to come, and the log of its script. */
 export function stepLines({ run, steps, log }: RunDetail): string[] {
-	const lines = [`run ${runLine(run)}`];
+	const count = countText(run);
+	const lines = [`run ${runLine(run)}`, ...(count === undefined ? [] : [count])];
+	const toCome = count === undefined ? [] : (run.next ?? []);
 	let phase: string | undefined;
 
 	for (const step of steps) {
@@ -71,6 +82,8 @@ export function stepLines({ run, steps, log }: RunDetail): string[] {
 	}
 
 	if (run.phase !== undefined && run.phase !== phase) lines.push(run.phase);
+
+	lines.push(...toCome.map((title) => `${TO_COME} ${title}`));
 
 	return [...lines, ...log.map((line) => `  ${line}`)];
 }

@@ -143,6 +143,8 @@ async function openedCard(
 
 const onCard = () => within(within(main()).getByRole("article", { name: "Read units" }));
 
+const cardText = () => within(main()).getByRole("article", { name: "Read units" }).textContent ?? "";
+
 /** The words of the buttons of the card that start or land. */
 const acts = () =>
 	onCard()
@@ -256,6 +258,7 @@ it("opens the run from its card, whose way back is the board, and offers nothing
 	const { page } = await openedCard({ column: "doing", run: "one" }, { phase: "implement" });
 
 	assert.ok(onCard().getByText("implement"));
+	assert.doesNotMatch(cardText(), /Step \d/, "the rest is unknown");
 	assert.deepEqual(acts(), []);
 	await page.user.click(onCard().getByRole("link", { name: /Working/ }));
 	await page.screen.findByRole("heading", { name: "A run" });
@@ -312,6 +315,15 @@ it("keeps each character of a question but the marks of Markdown", async () => {
 
 	await openedCard({ column: "doing", run: "one" }, { state: "waiting", question: { id: 1, text: `## ${says}` } });
 	assert.ok(onCard().getByText("Is 6 * 7 in calc.js right, see #12?"));
+});
+
+it("says on its card which step of how many a run is at", async () => {
+	const at = { phase: "the board", phaseNumber: 4, next: ["review the branch", "judge"] };
+	const { page } = await openedCard({ column: "doing", run: "one" }, at);
+
+	assert.match(cardText(), /Step 4 of 6/);
+	assert.match(cardText(), /the board/);
+	assert.deepEqual(errorsOf(page), []);
 });
 
 it("says that the run of a card starts, and offers no second start", async () => {

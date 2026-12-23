@@ -12,15 +12,16 @@ import type {
 	ToolPark,
 	ToolRegistration,
 } from "@earendil-works/pi-durable";
-import { obj, str, unknown } from "@earendil-works/pi-schema";
+import { arr, compile, obj, opt, str, unknown } from "@earendil-works/pi-schema";
 import { Runtime, SnapshotError, toBytes, Host as Vm } from "psychoscript";
 import { endWait, type Waiter, waitAfter } from "./away.ts";
 import { type Bundle, renderPrompt } from "./bundle.ts";
-import { type Call, type Outcome, type Step, TOOLS } from "./call.ts";
+import { type Call, type Outcome, parse, type Step, TOOLS } from "./call.ts";
 import { callsOf } from "./calls.ts";
 import type { Host } from "./host.ts";
 import { type Reach, reach, valueOf } from "./machine.ts";
 import { programOf } from "./meta.ts";
+import { type Phases, phasesAfter } from "./phases.ts";
 import { wrap } from "./prelude.ts";
 import type { Records, RunEnd, RunRecord, StepRecord } from "./record.ts";
 import { checkResult } from "./result.ts";
@@ -41,7 +42,8 @@ type Checkpoint = {
 	stage: Stage;
 	/** How many steps of each content the script started. */
 	counts: { [digest: string]: number };
-	phase: string | null;
+	/** Absent before the first phase. */
+	phases?: Phases;
 	/** How many lines of the log the script wrote. */
 	logged: number;
 };
@@ -61,6 +63,9 @@ const SLICE_MS = 1;
 
 /** How deep a value may nest between the script and a step: the most that the sandbox takes. */
 const MAX_DEPTH = 256;
+
+/** What a script gives to `phase` after the title. */
+const phaseArgs = compile(obj({ next: opt(arr(str())) }));
 
 const never = new Promise<never>(() => {});
 
@@ -98,7 +103,7 @@ class Execution {
 	readonly #api: Api;
 	readonly #context: Context;
 	readonly #counts: { [digest: string]: number };
-	#phase: string | null;
+	#phases: Phases | undefined;
 	#title: string | undefined;
 	/** The lines of the log that the record does not have yet, and how many it has. */
 	readonly #lines: string[] = [];
@@ -135,7 +140,7 @@ class Execution {
 		this.#api = api;
 		this.#context = context;
 		this.#counts = { ...api.checkpoint?.counts };
-		this.#phase = api.checkpoint?.phase ?? null;
+		this.#phases = api.checkpoint?.phases;
 		this.#recorded = api.checkpoint?.logged ?? 0;
 	}
 
@@ -272,8 +277,10 @@ class Execution {
 			prompts: Object.fromEntries(
 				Object.entries(bundle.prompts).map(([name, instructions]) => [name, promptOf(bundle, name, instructions)]),
 			),
-			phase: Vm.fn(([title]) => {
-				this.#phase = String(title);
+			phase: Vm.fn(([title, given]) => {
+				const { next } = parse("phase", phaseArgs, { next: given });
+
+				this.#phases = phasesAfter(this.#phases, String(title), next);
 			}),
 			log: Vm.fn(([line]) => {
 				this.#lines.push(String(line));
@@ -295,7 +302,7 @@ class Execution {
 
 				this.#counts[content] = count;
 
-				return { key: `${content}.${count}`, step, phase: this.#phase };
+				return { key: `${content}.${count}`, step, phase: this.#phases?.phase ?? null };
 			},
 			wait: async (started) => {
 				this.#busy += 1;
@@ -424,6 +431,8 @@ class Execution {
 			if (step === undefined || step.state !== "running") return;
 			step.endedAt = this.#api.now();
 
+			if (outcome.answer !== undefined) step.answer = outcome.answer;
+
 			if (outcome.conversation !== undefined) step.conversation = outcome.conversation;
 
 			if ("error" in outcome) {
@@ -492,7 +501,12 @@ class Execution {
 	async #checkpoint(stage: Stage): Promise<Checkpoint> {
 		await this.#commit(() => {});
 
-		return { stage, counts: this.#counts, phase: this.#phase, logged: this.#recorded };
+		return {
+			stage,
+			counts: this.#counts,
+			...(this.#phases === undefined ? {} : { phases: this.#phases }),
+			logged: this.#recorded,
+		};
 	}
 
 	/** The end of a run whose script returned `value`. */
@@ -530,7 +544,16 @@ class Execution {
 			run.log.splice(this.#recorded, run.log.length, ...lines);
 			this.#recorded += lines.length;
 
-			if (this.#phase !== null) run.phase = this.#phase;
+			if (this.#phases !== undefined) {
+				const { phase, phaseNumber, next } = this.#phases;
+
+				run.phase = phase;
+				run.phaseNumber = phaseNumber;
+
+				// The record can have a list from an execution that a crash cut off.
+				if (next === undefined) delete run.next;
+				else run.next = [...next];
+			}
 
 			if (this.#title !== undefined) run.title = this.#title;
 			this.#mustFail = run.failure;

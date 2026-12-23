@@ -1,7 +1,15 @@
 // The pages of the runs: the list of all of them, and one run with nothing else. The same view of a run opens beside a
 // chat. An agent of the run opens beside its steps, or in their place where there is no room.
 import { Markdown } from "@earendil-works/elanor-markdown/react";
-import { Button, EmptyState, Heading, IconButton, Text } from "@earendil-works/elanor-react";
+import {
+	Button,
+	EmptyState,
+	Heading,
+	IconButton,
+	ProgressiveDisclosure,
+	Text,
+	Ticker,
+} from "@earendil-works/elanor-react";
 import { type EpochMs, PI_WORKSPACE, type SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { ConversationChoice } from "@earendil-works/pi-roam/v1/sessions";
@@ -11,6 +19,8 @@ import {
 	CloseIcon,
 	ConfirmPopover,
 	ErrorLine,
+	ExpandLessIcon,
+	ExpandMoreIcon,
 	OpenInFullIcon,
 	SmartToyIcon,
 	type ThingViewProps,
@@ -36,7 +46,8 @@ import { goesOn, type RunLine, type RunRow, Runs, type RunsKind } from "./contra
 import { messages } from "./messages.ts";
 import { landOf, nowOf, placeName, type Projects, type RunSpot, useProjects, useRunHref, useRuns } from "./pages.ts";
 import { QuestionForm } from "./question-form.tsx";
-import { Agents, firstLine, Fold, Outcome, Phases, type Plain, State, Time, Unread, useShown } from "./run-view.tsx";
+import { Agents, type Folds, NO_FOLDS, Tree } from "./run-tree.tsx";
+import { Bar, Count, firstLine, Outcome, type Plain, State, Time, Unread, useShown } from "./run-view.tsx";
 import styles from "./run.module.css";
 
 const NO_READ = [] as const;
@@ -174,6 +185,7 @@ function Row({ run, projects }: { readonly run: RunRow; readonly projects: Proje
 				<span className={styles.rowText}>
 					<span className={styles.rowTitle}>{run.title}</span>
 					<span className={styles.rowLine}>
+						<Count run={now} />
 						{placeName(projects, run)} · {now.workflow}
 						{now.state === "running" && now.phase !== undefined ? ` · ${now.phase}` : null}
 					</span>
@@ -278,9 +290,10 @@ function Run({
 	const { key } = line;
 	const shown = useShown(runs, key, `${line.state}/${line.phase}`);
 	const projects = useProjects();
+	const folds = useState<Folds>(NO_FOLDS);
 
 	if (shown.kind !== "ready") return <Unread shown={shown} />;
-	const { run, steps } = shown.detail;
+	const { run } = shown.detail;
 
 	return (
 		<>
@@ -291,6 +304,7 @@ function Run({
 				<div className={styles.facts}>
 					<State run={line} />
 					<Text className={styles.fact}>
+						<Count run={run} />
 						{placeName(projects, row)} · {run.workflow} · <Time span={run} />
 					</Text>
 					<span className={styles.acts}>
@@ -327,6 +341,7 @@ function Run({
 						{after}
 					</span>
 				</div>
+				<Bar run={run} />
 			</div>
 			{run.question === undefined ? null : (
 				<Question key={run.question.id} runs={runs} run={key} question={run.question} title={t("asks")} />
@@ -337,11 +352,9 @@ function Run({
 				</Block>
 			)}
 			{line === row ? <Branch runs={runs} run={row} go={go} /> : null}
-			<Fold icon={<DescriptionIcon />} words={t("asked")}>
-				<Asked runs={runs} run={key} />
-			</Fold>
+			<Asked runs={runs} run={key} />
 			<Block title={t("steps")}>
-				<Phases runs={runs} run={run} steps={steps} />
+				<Tree runs={runs} detail={shown.detail} folds={folds} />
 			</Block>
 		</>
 	);
@@ -374,7 +387,13 @@ function Branch({ runs, run, go }: { readonly runs: Plain; readonly run: RunRow 
 				<Text className={styles.fact}>
 					{branch}
 					{landed ? ` · ${t("landed")}` : landing ? ` · ${t("landing")}` : null}
-					{landing && land.phase !== undefined ? ` · ${land.phase}` : null}
+					{landing && land.phase !== undefined ? (
+						<>
+							{" · "}
+							<Count run={land} />
+							{land.phase}
+						</>
+					) : null}
 				</Text>
 				{landing ? <State run={land} /> : null}
 				{landed || landing ? null : (
@@ -455,8 +474,35 @@ function Question({
 	);
 }
 
-/** What the run was asked, read once its fold opens. */
-function Asked({ runs, run }: { readonly runs: Plain; readonly run: string }) {
+/** A line that opens what the run was asked. */
+function Asked(props: { readonly runs: Plain; readonly run: string }) {
+	const { t } = useMessages(messages);
+	const [open, setOpen] = useState(false);
+
+	return (
+		<ProgressiveDisclosure.Root open={open}>
+			<Ticker.Root active={false} className={styles.asked} live={false}>
+				<Ticker.Line
+					render={(line) => <button {...line} type="button" aria-expanded={open} onClick={() => setOpen(!open)} />}
+				>
+					<Ticker.Viewport>
+						<Ticker.Item value="asked">
+							<DescriptionIcon />
+							{t("asked")}
+						</Ticker.Item>
+					</Ticker.Viewport>
+					<Ticker.End>{open ? <ExpandLessIcon /> : <ExpandMoreIcon />}</Ticker.End>
+				</Ticker.Line>
+			</Ticker.Root>
+			<ProgressiveDisclosure.Panel>
+				<AskedText {...props} />
+			</ProgressiveDisclosure.Panel>
+		</ProgressiveDisclosure.Root>
+	);
+}
+
+/** What the run was asked, read once it shows. */
+function AskedText({ runs, run }: { readonly runs: Plain; readonly run: string }) {
 	const { t } = useMessages(messages);
 	const { overlap } = useAction(runs);
 	const read = useEffectEvent(() => overlap((ctx) => runs.asked({ key: run }, ctx)));

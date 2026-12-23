@@ -136,8 +136,9 @@ const plain = (text) =>
 const DECIDE = "Not ready to merge: this needs your decision."
 
 // Each round reviews the change, and on FIX the reviewer's findings are implemented, with the plan, as the next round.
+// One phase holds the fix and the review of a round. It names no phase to come: nobody knows how many rounds follow.
 for (let round = 1; ; round++) {
-	phase(`round ${round}/${rounds}: review`)
+	phase(`review, round ${round}`)
 	const paths = await changedPaths(start)
 	const tripped = trippedOf(paths, item ?? "")
 
@@ -189,7 +190,7 @@ for (let round = 1; ; round++) {
 	const head = await sh(["git", "rev-parse", "HEAD"])
 	const next = round + 1
 
-	phase(`round ${next}/${rounds}: implement`)
+	phase(`review, round ${next}`)
 	const fixed = await run("implement", { plan, findings, round: next, start: head, item, memory: notes.ref })
 	reply = fixed.reply
 	message = fixed.message ?? message

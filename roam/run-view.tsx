@@ -1,36 +1,15 @@
-// The parts of a run on its page, live: how it is, what came out, and its phases. The phase that works now is open, and
-// each other one is one line, which opens. Its data is the verb `show`.
+// The parts of a run on its page, live: how it is, which step it is at, and what came out. Its data is the verb `show`.
 import { Markdown } from "@earendil-works/elanor-markdown/react";
-import { Chip, Message, ProgressiveDisclosure, Text, Ticker } from "@earendil-works/elanor-react";
+import { Chip, Message, Text } from "@earendil-works/elanor-react";
 import { isChordError, withAbortSignal } from "@earendil-works/pi-roam/v1";
-import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import {
-	CheckIcon,
-	ChevronRightIcon,
-	CloseIcon,
-	ErrorLine,
-	ExpandLessIcon,
-	ExpandMoreIcon,
-	MoreHorizIcon,
-	type PlainAccess,
-	SmartToyIcon,
-	TerminalIcon,
-	useAction,
-	useMessages,
-} from "@earendil-works/pi-roam/v1/web";
+import { ErrorLine, type PlainAccess, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
-import { createContext, Fragment, type ReactNode, useContext, useEffect, useEffectEvent, useState } from "react";
-import type { RunDetail, RunView, StepView } from "../workflows/verbs.ts";
-import { goesOn, reportOf, type RunLine, type Runs, whyOf } from "./contract.ts";
-import { PathIcon } from "./icons.tsx";
+import { useEffect, useEffectEvent, useState } from "react";
+import { countOf } from "../workflows/phases.ts";
+import type { RunDetail, RunView } from "../workflows/verbs.ts";
+import { reportOf, type RunLine, type Runs, whyOf } from "./contract.ts";
 import { messages } from "./messages.ts";
 import styles from "./run.module.css";
-
-/** Where the page shows an agent of the run, and which one it shows. */
-export const Agents = createContext<{
-	readonly shown: ConversationKey | undefined;
-	open(conversation: ConversationKey): void;
-}>({ shown: undefined, open: () => undefined });
 
 /** How long a `show` of a running run waits for its end or its question. A change of phase shows after it. */
 const WAIT_MS = 5_000;
@@ -45,21 +24,10 @@ export type Shown =
 
 export type Plain = PlainAccess<typeof Runs>;
 
-type Span = { readonly startedAt: number; readonly endedAt?: number | undefined };
+/** What a count is made from. */
+type Counted = Parameters<typeof countOf>[0];
 
-/** A run that a run started, below the line that names it. */
-function ChildRun({ runs, run }: { readonly runs: Plain; readonly run: string }) {
-	const shown = useShown(runs, run);
-
-	if (shown.kind !== "ready") return <Unread shown={shown} />;
-
-	return (
-		<>
-			<Outcome run={shown.detail.run} />
-			<Phases runs={runs} {...shown.detail} />
-		</>
-	);
-}
+export type Span = { readonly startedAt: number; readonly endedAt?: number | undefined };
 
 export function Unread({ shown }: { readonly shown: Exclude<Shown, { kind: "ready" }> }) {
 	const { t } = useMessages(messages);
@@ -141,177 +109,24 @@ function reportText(result: unknown): string {
 		.join("\n");
 }
 
-/**
- * The phases in their order. The one that works shows its steps, and each other one is a line. A phase whose only
- * content has its name is that content.
- */
-export function Phases({
-	runs,
-	run,
-	steps,
-}: {
-	readonly runs: Plain;
-	readonly run: RunView;
-	readonly steps: readonly StepView[];
-}) {
-	const phases = phasesOf(steps);
-
-	return (
-		<div>
-			{phases.map(({ phase, steps: inPhase }, index) => {
-				const last = index === phases.length - 1;
-				const now = goesOn(run) && (last || inPhase.some(({ state }) => state === "running"));
-				const failed = last && (run.state === "failed" || run.state === "stopped");
-				const ends = inPhase.map(({ endedAt = 0 }) => endedAt);
-				const content = <Steps runs={runs} steps={inPhase} now={now} />;
-				const lines = inPhase.filter((step) => step.kind !== "input" && !(now && isQuiet(step)));
-				const same = lines.length === 1 && lines[0]!.label === phase;
-
-				return phase === undefined || same ? (
-					<Fragment key={index}>{content}</Fragment>
-				) : (
-					<Fold
-						key={index}
-						icon={now ? <MoreHorizIcon /> : failed ? <CloseIcon /> : <CheckIcon />}
-						words={phase}
-						span={{ startedAt: inPhase[0]!.startedAt, endedAt: now ? undefined : Math.max(...ends) }}
-						now={now}
-						failed={failed}
-					>
-						{content}
-					</Fold>
-				);
-			})}
-		</div>
-	);
-}
-
-function isQuiet({ kind, state }: StepView): boolean {
-	return kind === "sh" && state !== "running";
-}
-
-/**
- * The steps of one phase. The commands that ended are one line, and none while the phase works: a script can go on after
- * a command that failed, and the outcome of the run has the failure that ended it.
- */
-function Steps({
-	runs,
-	steps,
-	now,
-}: {
-	readonly runs: Plain;
-	readonly steps: readonly StepView[];
-	readonly now: boolean;
-}) {
+/** Which step of how many the run is at, before other words of its line. Nothing when nobody knows the rest. */
+export function Count({ run }: { readonly run: Counted }) {
 	const { t } = useMessages(messages);
-	const quiet = steps.filter(isQuiet);
+	const count = countOf(run);
 
-	return (
-		<>
-			{now || quiet.length === 0 ? null : (
-				<Fold icon={<TerminalIcon />} words={t("commands", quiet.length)}>
-					{quiet.map((step) => (
-						<Step key={step.id} runs={runs} step={step} />
-					))}
-				</Fold>
-			)}
-			{steps.map((step) =>
-				// The page shows the open question above.
-				quiet.includes(step) || step.kind === "input" ? null : <Step key={step.id} runs={runs} step={step} />,
-			)}
-		</>
-	);
+	return count === undefined ? null : `${t("step", count.step, count.total)} · `;
 }
 
-/** An agent opens its conversation. A child run opens in place, and shows only its own steps while it works. */
-function Step({ runs, step }: { readonly runs: Plain; readonly step: StepView }) {
-	const opener = useContext(Agents);
-	const { kind, conversation, run, state } = step;
-	const failed = state === "failed";
-	const words = step.error === undefined ? step.label : `${step.label}: ${step.error}`;
+/** The count as a bar with a segment for each step. The count says it in words. */
+export function Bar({ run }: { readonly run: Counted }) {
+	const count = countOf(run);
 
-	if (kind === "run" && run !== undefined) {
-		const child = <ChildRun runs={runs} run={run} />;
-
-		return state === "running" ? (
-			child
-		) : (
-			<Fold icon={<PathIcon />} words={words} span={step} failed={failed}>
-				{child}
-			</Fold>
-		);
-	}
-
-	const press = conversation === undefined ? undefined : () => opener.open(conversation as ConversationKey);
-
-	return (
-		<Line
-			icon={kind === "agent" ? <SmartToyIcon /> : kind === "sh" ? <TerminalIcon /> : undefined}
-			words={words}
-			span={step}
-			now={state === "running"}
-			failed={failed}
-			shown={conversation !== undefined && conversation === opener.shown}
-			press={press}
-		/>
-	);
-}
-
-type LineProps = {
-	readonly icon?: ReactNode;
-	readonly words: string;
-	readonly span?: Span;
-	readonly now?: boolean;
-	readonly failed?: boolean;
-};
-
-/** A line that opens what is below it. What works now is always open. */
-export function Fold({ children, ...line }: LineProps & { readonly children: ReactNode }) {
-	const [pressed, setPressed] = useState(false);
-	const open = line.now === true || pressed;
-
-	return (
-		<ProgressiveDisclosure.Root open={open}>
-			{line.now === true ? <Line {...line} /> : <Line {...line} open={open} press={() => setPressed(!open)} />}
-			<ProgressiveDisclosure.Panel>{children}</ProgressiveDisclosure.Panel>
-		</ProgressiveDisclosure.Root>
-	);
-}
-
-/** One line, as the transcript draws a step. */
-function Line({
-	icon,
-	words,
-	span,
-	now = false,
-	failed = false,
-	open,
-	shown = false,
-	press,
-}: LineProps & { readonly open?: boolean; readonly shown?: boolean; readonly press?: (() => void) | undefined }) {
-	const Arrow = open === undefined ? ChevronRightIcon : open ? ExpandLessIcon : ExpandMoreIcon;
-
-	return (
-		<Ticker.Root active={now} live={false} className={shown ? styles.shownLine : undefined}>
-			<Ticker.Line
-				render={
-					press === undefined
-						? undefined
-						: (line) => <button {...line} type="button" aria-expanded={open} onClick={press} />
-				}
-			>
-				<Ticker.Viewport>
-					<Ticker.Item value="line" semantic={failed ? "negative" : "neutral"}>
-						{icon}
-						{words}
-					</Ticker.Item>
-				</Ticker.Viewport>
-				<Ticker.End>
-					{span === undefined ? null : <Time span={span} />}
-					{press === undefined ? null : <Arrow />}
-				</Ticker.End>
-			</Ticker.Line>
-		</Ticker.Root>
+	return count === undefined ? null : (
+		<div aria-hidden className={styles.bar}>
+			{Array.from({ length: count.total }, (_, index) => (
+				<span key={index} data-state={index + 1 < count.step ? "done" : index + 1 === count.step ? "now" : "next"} />
+			))}
+		</div>
 	);
 }
 
@@ -387,18 +202,4 @@ export function useShown(runs: Plain, key: string, sign?: string): Shown {
 	}, [runs, key, sign]);
 
 	return shown?.key === key ? shown.shown : { kind: "loading" };
-}
-
-/** The steps in the runs of one phase, in their order. */
-function phasesOf(steps: readonly StepView[]): { phase: string | undefined; steps: StepView[] }[] {
-	const phases: { phase: string | undefined; steps: StepView[] }[] = [];
-
-	for (const step of steps) {
-		const last = phases.at(-1);
-
-		if (last !== undefined && last.phase === step.phase) last.steps.push(step);
-		else phases.push({ phase: step.phase, steps: [step] });
-	}
-
-	return phases;
 }

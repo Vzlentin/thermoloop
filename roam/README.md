@@ -11,8 +11,11 @@ A plugin source that is a folder needs `npm install` in that folder first.
   what works and what ended, of all runs that a person started, or an agent. A run that a run started shows in that run.
   Only an owner of the Pi sees the runs.
 - **A page for each run.** It has the state, the project, the time and Stop, the question with its answer field, the
-  result, what was asked, and the steps. While the run goes on, each phase that is done is one line, and the phase that
-  works now shows its agents. A press on an agent opens it beside the steps.
+  result, what was asked, and the steps. The steps are a tree: a line for each phase, below it its agents and those of
+  its child runs, and in grey the phases to come. A reviewer and a judge have what they said beside them. A phase that
+  ended can be folded. A press on an agent opens it beside the steps.
+- **The count of the steps,** such as `Step 4 of 6`, on the page of a run, in Runs, on its card and in the chat, while
+  the run goes on. A run whose script does not say which phases follow has no count.
 - **Land.** A run that left a branch has Land on its page. It starts the workflow `land` for that branch, on the machine
   of the run, and the page shows how that goes: landed, ready with the link of its pull request, or stopped with what to
   do next and Land again. The agents of a land get their model as those of a start from the board.

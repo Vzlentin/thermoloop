@@ -46,7 +46,7 @@ import {
 import { messages } from "./messages.ts";
 import { landOf, nowOf, type Projects, type RunSpot, useProjects, useRunHref, useRuns } from "./pages.ts";
 import { RunScreen } from "./run-page.tsx";
-import { firstLine, plain, State, Time } from "./run-view.tsx";
+import { Count, firstLine, plain, State, Time } from "./run-view.tsx";
 import styles from "./board.module.css";
 
 export const BOARD_READ = ["cards"] as const;
@@ -348,7 +348,12 @@ function RunLine({ run }: { readonly run: RunRow }) {
 				)}
 			</span>
 			<ChevronRightIcon />
-			{says === undefined ? null : <span className={styles.runSays}>{firstLine(says)}</span>}
+			{says === undefined ? null : (
+				<span className={styles.runSays}>
+					<Count run={run} />
+					{firstLine(says)}
+				</span>
+			)}
 		</a>
 	);
 }
@@ -368,29 +373,30 @@ function LandLine({ land }: { readonly land: RunRow }) {
 				{t(word)}
 			</a>
 			{land.state === "waiting" || land.waitsFor !== undefined ? <State run={land} /> : null}
-			{says === undefined ? null : <Linked text={says} />}
+			{says === undefined ? null : (
+				<p className={styles.landText}>
+					<Count run={land} />
+					<Linked text={says} />
+				</p>
+			)}
 		</div>
 	);
 }
 
 /** Plain words, whose addresses are links, as the one of a pull request. */
 function Linked({ text }: { readonly text: string }) {
-	const pieces = plain(text).split(/(https?:\/\/\S*[^\s.,;:)])/);
-
-	return (
-		<p className={styles.landText}>
-			{pieces.map((piece, index) =>
-				// The pattern puts each address at an odd place.
-				index % 2 === 0 ? (
-					piece
-				) : (
-					<a key={index} href={piece} rel="noreferrer" target="_blank">
-						{piece}
-					</a>
-				),
-			)}
-		</p>
-	);
+	return plain(text)
+		.split(/(https?:\/\/\S*[^\s.,;:)])/)
+		.map((piece, index) =>
+			// The pattern puts each address at an odd place.
+			index % 2 === 0 ? (
+				piece
+			) : (
+				<a key={index} href={piece} rel="noreferrer" target="_blank">
+					{piece}
+				</a>
+			),
+		);
 }
 
 /** Starts the first workflow, or one that the person chooses. */

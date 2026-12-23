@@ -88,6 +88,22 @@ it("shows a run as one line, which is live", async () => {
 	assert.deepEqual(errorsOf(page), []);
 });
 
+it("says which step of how many the run is at, and no count while the rest is unknown", async () => {
+	const { page, setRun, shown } = await opened(DESKTOP);
+	const line = await page.screen.findByRole("button", { name: /Fix the parser/ });
+	const { run } = shown.detail;
+
+	setRun({ ...shown.detail, run: { ...run, phase: "the board", phaseNumber: 4 } });
+	await waitFor(() => assert.match(line.textContent ?? "", /the board/));
+	assert.doesNotMatch(line.textContent ?? "", /Step \d/);
+	setRun({
+		...shown.detail,
+		run: { ...run, phase: "the board", phaseNumber: 4, next: ["review the branch", "judge"] },
+	});
+	await waitFor(() => assert.match(line.textContent ?? "", /Step 4 of 6/));
+	assert.deepEqual(errorsOf(page), []);
+});
+
 it("opens the run beside the chat once by itself on a desktop, and at each press", async () => {
 	const { page, beside, draw } = await opened(DESKTOP);
 

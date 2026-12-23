@@ -8,7 +8,7 @@ import { goesOn, type Headline } from "./contract.ts";
 import { PathIcon } from "./icons.tsx";
 import { messages } from "./messages.ts";
 import { nowOf, useRunHref, useRuns } from "./pages.ts";
-import { firstLine, State, Time } from "./run-view.tsx";
+import { Count, firstLine, State, Time } from "./run-view.tsx";
 import { OpenedRuns, RunPart } from "./web-parts.ts";
 import styles from "./run.module.css";
 
@@ -50,6 +50,7 @@ export function RunEntryView({ entry }: EntryRendererProps<{ key: string }>) {
 			<span className={styles.rowText}>
 				<span className={styles.rowTitle}>{run.title}</span>
 				<span className={styles.rowLine}>
+					<Count run={now} />
 					{run.workflow} · <Time span={run} />
 					{says === undefined || says === run.workflow ? null : ` · ${firstLine(says)}`}
 				</span>

@@ -58,7 +58,10 @@ it("lists the runs that a person and the agent of a chat started, and not their 
 		host.turns(({ prompt }) =>
 			prompt.includes("Go.") ? { script: `await ${TOOLS}__start(${JSON.stringify(theirs)});` } : { text: "Noted." },
 		);
-		await host.start(inline(host.cwd, "mine", `await run("child"); return input("Which " + "colour?");`), project);
+		await host.start(
+			inline(host.cwd, "mine", `phase("ask", ["paint"]); await run("child"); return input("Which " + "colour?");`),
+			project,
+		);
 		await go(host, chat);
 		await untilState(host, "mine", "waiting");
 		await eventually(
@@ -73,6 +76,7 @@ it("lists the runs that a person and the agent of a chat started, and not their 
 		assert.equal(mine.state, "waiting");
 		assert.equal(mine.place, project);
 		assert.equal(mine.says, "Which colour?");
+		assert.deepEqual([mine.phase, mine.phaseNumber, mine.next], ["ask", 1, ["paint"]]);
 		assert.equal((await runRow(host, "theirs")).state, "completed");
 		assert.equal((await runRow(host, "theirs")).place, project);
 	}));

@@ -178,9 +178,31 @@
 	border-radius: var(--semantic-dimension-radius-medium);
 }
 
-.shownLine {
-	border-radius: var(--semantic-dimension-radius-small);
-	background: var(--semantic-color-background-fill-ghost-neutral-active);
+/* The hover of a line of Pi Roam is wider than the page on a phone, which must not scroll to the side. */
+.asked {
+	overflow-x: clip;
+	overflow-clip-margin: var(--semantic-dimension-space-padding-small);
+}
+
+.bar {
+	display: flex;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	margin-block-start: var(--semantic-dimension-space-gap-x-small);
+}
+
+.bar > span {
+	flex: 1;
+	block-size: var(--semantic-dimension-size-xxx-small);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-border-secondary);
+}
+
+.bar > [data-state="done"] {
+	background: var(--semantic-color-icon-positive);
+}
+
+.bar > [data-state="now"] {
+	background: var(--semantic-color-icon-information);
 }
 
 .agent {
