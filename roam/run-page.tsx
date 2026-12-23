@@ -9,7 +9,6 @@ import {
 	AddIcon,
 	ArrowBackIcon,
 	CloseIcon,
-	CodeText,
 	ConfirmPopover,
 	DescriptionIcon,
 	ErrorLine,
@@ -678,14 +677,44 @@ function File({
 				) : (
 					<>
 						{answer.value.cut ? <Text className={styles.note}>{t("fileCut")}</Text> : null}
-						<pre className={styles.patch}>
-							<CodeText code={answer.value.text} language="diff" />
-						</pre>
+						<Patch text={answer.value.text} />
 					</>
 				)}
 			</div>
 		</Beside>
 	);
+}
+
+/** A diff as Git writes it, its added and removed lines on their colours. */
+function Patch({ text }: { readonly text: string }) {
+	const lines = useMemo(() => linesOf(text), [text]);
+
+	return (
+		<pre className={styles.patch}>
+			{lines.map(({ text, change }, at) => (
+				<span key={at} className={styles.patchLine} data-change={change}>
+					{`${text}\n`}
+				</span>
+			))}
+		</pre>
+	);
+}
+
+/** The lines of a diff. The names of the files, above the first `@@`, start with the same signs and are no change. */
+function linesOf(patch: string): { readonly text: string; readonly change?: "add" | "remove" }[] {
+	let inHunk = false;
+
+	return patch
+		.replace(/\n$/, "")
+		.split("\n")
+		.map((text) => {
+			if (text.startsWith("@@")) inHunk = true;
+			else if (text.startsWith("diff ")) inHunk = false;
+
+			if (inHunk && text.startsWith("+")) return { text, change: "add" };
+
+			return inHunk && text.startsWith("-") ? { text, change: "remove" } : { text };
+		});
 }
 
 type Opened = { readonly part: string; readonly piece: readonly string[] };

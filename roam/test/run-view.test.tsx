@@ -876,6 +876,34 @@ it("opens the changes of a file with a press, closes them with the way back, and
 	assert.deepEqual(errorsOf(app.page), []);
 });
 
+it("marks the added and the removed lines of a file, and not the names of the file above them", async () => {
+	const patches = {
+		"src/units.ts": {
+			text: `diff --git a/src/units.ts b/src/units.ts
+--- a/src/units.ts
++++ b/src/units.ts
+@@ -1,3 +1,3 @@
+ const unit = "km";
+--- an old note
+-const factor = 1;
++++count;
++const factor = 1000;
+`,
+			cut: false,
+		},
+	};
+	const { page: on } = await opened(ENDED, { branch: "feat/x" }, undefined, { change: CHANGED, patches });
+	const marked = (change: string) =>
+		[...main().querySelectorAll(`pre [data-change="${change}"]`)].map((line) => line.textContent?.trimEnd());
+
+	await headingOf(CHANGED.title);
+	await on.user.click(fileOf("units.ts"));
+	await waitFor(() => assert.deepEqual(marked("add"), ["+++count;", "+const factor = 1000;"]));
+	assert.deepEqual(marked("remove"), ["--- an old note", "-const factor = 1;"]);
+	assert.equal(main().querySelector("pre")?.textContent, patches["src/units.ts"].text, "the text stays whole");
+	assert.deepEqual(errorsOf(on), []);
+});
+
 for (const [name, change, sentence] of [
 	["the machine of the run is away", { kind: "away", machine: "Studio" }, /Studio/],
 	["the branch is gone", { kind: "gone" }, /branch.*\bgone\b/i],
