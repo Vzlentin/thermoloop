@@ -14,10 +14,11 @@ import {
 	useMessages,
 	usePopup,
 } from "@earendil-works/pi-roam/v1/web";
-import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { CARD_CHARS, FIRST_WORKFLOW, type Offer, type RunsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { type Projects, useProjects, usePi, useRuns } from "./pages.ts";
+import { useRead } from "./run-view.tsx";
 import styles from "./start.module.css";
 
 type Action = ReturnType<typeof useAction>;
@@ -156,13 +157,7 @@ function Offers({
 	go(workflow: string): void;
 }) {
 	const { t } = useMessages(messages);
-	const { overlap } = useAction(write);
-	const read = useEffectEvent(() => overlap((ctx) => write.workflows({ project }, ctx)));
-	const [answer, setAnswer] = useState<Awaited<ReturnType<typeof read>>>();
-
-	useEffect(() => {
-		void read().then(setAnswer);
-	}, [project]);
+	const answer = useRead(write, (ctx) => write.workflows({ project }, ctx), project);
 
 	if (answer === undefined) return <Text>{t("startLoading")}</Text>;
 
@@ -171,7 +166,7 @@ function Offers({
 	return answer.value.map(({ name, description }) => (
 		<Menu.Item key={name} onClick={() => go(name)}>
 			<span className={styles.offer}>
-				{name}
+				{t("workflow", name)}
 				<span className={styles.offerText}>{description}</span>
 			</span>
 		</Menu.Item>

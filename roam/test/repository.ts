@@ -40,7 +40,7 @@ const branch = args.branch ?? (await sh("git branch --show-current"));
 await sh('echo "$${MARK} ' + branch + '" >> "' + main + '/landed"');
 const status = await sh(["cat", main + "/land-end"]);
 
-return { status, report: [status === "ready" ? "The pull request https://github.com/o/r/pull/7 is ready." : status === "stopped" ? "The check fell over: fix the " + "branch, then land again." : "Landed."] };
+return { status, ...(status === "ready" ? { pull: "https://github.com/o/r/pull/7" } : {}), report: [status === "ready" ? "The pull request https://github.com/o/r/pull/7 is ready." : status === "stopped" ? "The check fell over: fix the " + "branch, then land again." : "Landed."] };
 `;
 
 export interface Repository {

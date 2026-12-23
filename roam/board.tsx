@@ -32,7 +32,7 @@ import {
 	usePopup,
 	useSheet,
 } from "@earendil-works/pi-roam/v1/web";
-import { type DragEvent, useCallback, useEffect, useEffectEvent, useState } from "react";
+import { type DragEvent, useCallback, useState } from "react";
 import {
 	type BoardKind,
 	type Card,
@@ -45,9 +45,9 @@ import {
 } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { Empty, PageHead } from "./page-parts.tsx";
-import { landOf, nowOf, type Projects, type RunSpot, useProjects, useRunHref, useRuns } from "./pages.ts";
+import { landingOf, landOf, nowOf, type Projects, type RunSpot, useProjects, useRunHref, useRuns } from "./pages.ts";
 import { RunScreen } from "./run-page.tsx";
-import { Count, firstLine, plain, State, Time } from "./run-view.tsx";
+import { Count, firstLine, plain, State, Time, useWords } from "./run-view.tsx";
 import { Choice, Failure, itemsOf, ProjectChoice, StartButton } from "./start.tsx";
 import styles from "./board.module.css";
 import form from "./start.module.css";
@@ -344,6 +344,8 @@ function CardRun({ card, run }: { readonly card: Card; readonly run: RunRow | un
 
 /** The run of a card, live. A press opens its page. */
 function RunLine({ run }: { readonly run: RunRow }) {
+	const { t } = useMessages(messages);
+	const words = useWords();
 	const href = useRunHref("board");
 	const isGood = run.state === "completed" && run.short === undefined;
 	const says = isGood ? undefined : run.state === "running" ? run.phase : run.says;
@@ -355,7 +357,7 @@ function RunLine({ run }: { readonly run: RunRow }) {
 				{/* The question needs the width. */}
 				{run.state === "waiting" ? null : (
 					<>
-						{run.workflow} · <Time span={run} />
+						{t("workflow", run.workflow)} · <Time span={run} />
 					</>
 				)}
 			</span>
@@ -363,7 +365,7 @@ function RunLine({ run }: { readonly run: RunRow }) {
 			{says === undefined ? null : (
 				<span className={styles.runSays}>
 					<Count run={run} />
-					{firstLine(says)}
+					{firstLine(words(says))}
 				</span>
 			)}
 		</a>
@@ -373,14 +375,12 @@ function RunLine({ run }: { readonly run: RunRow }) {
 /** How the landing of a card goes. When it is not only on main, the sentence that says what to do next. */
 function LandLine({ land }: { readonly land: RunRow }) {
 	const { t } = useMessages(messages);
+	const words = useWords();
 	const href = useRunHref("board");
-	const on = goesOn(land);
-	const isReady = land.state === "completed" && land.short === undefined;
-	const word = on ? "landing" : land.landed ? "landed" : isReady ? "landReady" : "landStopped";
-	const says = land.landed && land.short === undefined ? undefined : land.state === "running" ? land.phase : land.says;
+	const { word, warns, says } = landingOf(land);
 
 	return (
-		<div className={styles.landLine} data-warns={word === "landStopped" || land.short !== undefined ? "" : undefined}>
+		<div className={styles.landLine} data-warns={warns ? "" : undefined}>
 			<a draggable={false} href={href({ key: land.key })}>
 				{t(word)}
 			</a>
@@ -388,7 +388,7 @@ function LandLine({ land }: { readonly land: RunRow }) {
 			{says === undefined ? null : (
 				<p className={styles.landText}>
 					<Count run={land} />
-					<Linked text={says} />
+					<Linked text={words(says)} />
 				</p>
 			)}
 		</div>

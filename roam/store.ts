@@ -35,11 +35,11 @@ import { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { RunView } from "../workflows/verbs.ts";
 import { CARD_MEMBERS, followRun, forgetRuns, serveCards } from "./cards.ts";
-import { goesOn, RunLine, schemasOf } from "./contract.ts";
+import { goesOn, LandFacts, RunLine, schemasOf } from "./contract.ts";
 import { type News, newsOf, tell } from "./news.ts";
 import { thermoloopPlugin } from "./plugin.ts";
 import type { ServerHost } from "./principal.ts";
-import { hasLanded, runLineOf } from "./run-list.ts";
+import { hasLanded, landFactsOf, runLineOf } from "./run-list.ts";
 
 const View = RunView as unknown as Schema<RunView>;
 const Views = schemasOf("list").output;
@@ -75,6 +75,8 @@ export const RunStore = thermoloopPlugin.local("run-store", {
 		nextLand: method(obj({ run: str() }), str()),
 		/** The lands of `run` that have a session. */
 		landsOf: method(obj({ run: str() }), arr(obj({ key: str(), session: SessionId }))),
+		/** What the lands of `run` did: each fact is that of the last land that has it. */
+		landFacts: method(obj({ run: str() }), LandFacts),
 		/**
 		 * Keeps the runs with the moves of their cards, names the session after the title of its run, and tells the chat
 		 * whose agent started a run when that run asks a question or ends.
@@ -282,6 +284,18 @@ export function serveRunStore(host: ServerHost): void {
 					}
 
 					return found;
+				}, ctx),
+			landFacts: ({ run }, ctx) =>
+				self.tx(async (tx) => {
+					let facts: LandFacts = {};
+
+					for (const key of await landKeys(tx, run)) {
+						const view = readView((await tx.get(rows, { key }))?.view);
+
+						if (view !== undefined) facts = { ...facts, ...landFactsOf(view) };
+					}
+
+					return facts;
 				}, ctx),
 			claim: ({ key, session, from, home }, ctx) =>
 				self.tx(async (tx) => {

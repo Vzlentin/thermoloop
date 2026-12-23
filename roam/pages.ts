@@ -17,8 +17,14 @@ import {
 import { useEffect, useMemo } from "react";
 import { BoardKind, goesOn, type RunLine, type RunRow, RunsKind } from "./contract.ts";
 
-/** One run, with one of its agents open. */
-export type RunSpot = { readonly key: string; readonly agent?: ConversationKey };
+/** One run, with one of its agents or one file of its change open. */
+export type RunSpot = { readonly key: string } & (
+	| { readonly agent?: ConversationKey; readonly file?: undefined }
+	| { readonly file: string; readonly agent?: undefined }
+);
+
+/** Comes before the path of a file, which has a piece for each folder. No agent has this key. */
+const FILE = "file";
 
 export const runRoute: RouteShape<RunSpot> = {
 	parse: ([key, agent, ...inner]) => {
@@ -26,11 +32,19 @@ export const runRoute: RouteShape<RunSpot> = {
 
 		if (agent === undefined) return { value: { key }, inner };
 
+		if (agent === FILE) {
+			// A slash inside a piece would be another path.
+			const isPath = inner.length > 0 && inner.every((name) => !name.includes("/"));
+
+			return isPath ? { value: { key, file: inner.join("/") }, inner: [] } : undefined;
+		}
+
 		return checkValue(ConversationKey, agent) === undefined
 			? { value: { key, agent: agent as ConversationKey }, inner }
 			: undefined;
 	},
-	format: ({ key, agent }) => (agent === undefined ? [key] : [key, agent]),
+	format: ({ key, agent, file }) =>
+		file !== undefined ? [key, FILE, ...file.split("/")] : agent === undefined ? [key] : [key, agent],
 };
 
 /** The list of the runs or the board, or one run that was opened there. */
@@ -99,6 +113,19 @@ export function useRuns(): readonly RunRow[] | undefined {
 /** The last land of the branch of a run. */
 export function landOf({ lands }: RunRow): RunLine | undefined {
 	return lands?.at(-1);
+}
+
+/**
+ * How a land goes, or how it ended: the key of its word, whether it did not do all that it should, and the words that
+ * say more, which a land that did all has not.
+ */
+export function landingOf(land: RunLine) {
+	const on = goesOn(land);
+	const isGood = land.state === "completed" && land.short === undefined;
+	const word = on ? "landing" : land.landed ? "landed" : isGood ? "landReady" : "landStopped";
+	const says = land.landed && isGood ? undefined : land.state === "running" ? land.phase : land.says;
+
+	return { word, warns: !on && !isGood, says } as const;
 }
 
 /** What goes on for a run now: the land of its branch while that goes on, else the run itself. */

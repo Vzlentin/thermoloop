@@ -1,13 +1,15 @@
-// What the page needs of the record of a run, beside the verbs: what the run was asked, and its worktrees.
+// What the page needs of the record of a run, beside the verbs: what the run was asked, what it changed, and its
+// worktrees.
 import { type Context, invalid } from "@earendil-works/pi-roam/v1";
 import * as Durable from "@earendil-works/pi-roam/v1/worker";
 import { gitSucceeds, git } from "../workflows/git.ts";
-import type { Machine } from "../workflows/host.ts";
+import { type Machine, MachineAway } from "../workflows/host.ts";
 import { type Env, isThere, reach } from "../workflows/machine.ts";
 import { defineRecords, type RunRecord, readRun, viewOf } from "../workflows/record.ts";
 import { messageOf } from "../workflows/text.ts";
 import type { Worktree } from "../workflows/worktree.ts";
-import { goesOn } from "./contract.ts";
+import { type Change, readChange, readPatch } from "./change.ts";
+import { changeOf, type FilePatch, goesOn, type LandFacts, type RunChange } from "./contract.ts";
 
 // SAFETY: as in `flows.ts`, the two copies of pi-durable have the same types.
 const records = defineRecords(Durable as unknown as Parameters<typeof defineRecords>[0]);
@@ -15,9 +17,52 @@ const records = defineRecords(Durable as unknown as Parameters<typeof defineReco
 type Store = Parameters<typeof readRun>[1];
 
 export function recordsOf(machine: (folder: string, context: Context) => Promise<Machine>) {
+	/** Where the run `key` left its change, or undefined when it left none. */
+	const left = async (key: string, harness: Durable.Harness, context: Context): Promise<Change | undefined> => {
+		const { end, worktree } = await readRun(records, harness as unknown as Store, key, context);
+		const change = changeOf(end?.result);
+
+		return change && { ...change, start: worktree?.start };
+	};
+
 	return {
 		asked: async (key: string, harness: Durable.Harness, context: Context): Promise<string> =>
 			askedOf(await readRun(records, harness as unknown as Store, key, context)),
+
+		change: async (key: string, land: LandFacts, harness: Durable.Harness, context: Context): Promise<RunChange> => {
+			const change = await left(key, harness, context);
+
+			if (change === undefined) return { kind: "gone" };
+
+			try {
+				return await readChange(await reach({ machine }, change.repository, context), change, land);
+			} catch (error) {
+				if (error instanceof MachineAway) return { kind: "away", machine: error.machine };
+				throw error;
+			}
+		},
+
+		patch: async (
+			key: string,
+			path: string,
+			land: LandFacts,
+			harness: Durable.Harness,
+			context: Context,
+		): Promise<FilePatch> => {
+			const change = await left(key, harness, context);
+
+			try {
+				const patch =
+					change && (await readPatch(await reach({ machine }, change.repository, context), change, land, path));
+
+				if (patch !== undefined) return patch;
+			} catch (error) {
+				context.abortSignal?.throwIfAborted();
+				throw invalid("args", messageOf(error));
+			}
+
+			throw invalid("args", `${path} is not in the change of this run`);
+		},
 
 		clean: async (key: string, harness: Durable.Harness, context: Context): Promise<null> => {
 			// SAFETY: as above.

@@ -910,6 +910,171 @@ done
 	);
 });
 
+/** `landed` of `run` has the change of the branch and nothing else, and is on `main`. */
+function expectChange(t: Land, run: RunView): void {
+	const { landed } = run.result as { landed?: { from: string; to: string } };
+
+	expect(landed).toEqual({
+		from: expect.stringMatching(/^[0-9a-f]{40}$/),
+		to: expect.stringMatching(/^[0-9a-f]{40}$/),
+	});
+	expect(git(t.clone, "diff", landed!.from, landed!.to)).toBe(git(t.clone, "diff", t.base, t.head));
+	expect(git(t.clone, "merge-base", "--is-ancestor", landed!.to, "main")).toBe("");
+}
+
+/** Gives the branch a second commit, and `main` a commit that the branch does not have. */
+function moveBoth(t: Land): void {
+	t.commitOnBranch("more.txt", "more\n");
+
+	if (existsSync(t.bare)) t.commitOnBare("moved.txt", "moved\n");
+	else commitIn(t.clone, "moved.txt", "moved\n", "feat: moved");
+}
+
+describe("land, what it says that it landed", () => {
+	for (const remote of ["none", "bare", "github"] as const)
+		landTest(`gives the commits of the change after a land with the remote ${remote}`, remote, async (t) => {
+			moveBoth(t);
+			const run = await t.land("range");
+
+			expect(run).toMatchObject({ state: "completed", exit: 0, result: { status: "merged" } });
+			expectChange(t, run);
+			expect(run.result).not.toHaveProperty("pull");
+		});
+
+	for (const method of ["merge", "squash", "rebase"])
+		landTest(
+			`gives the commits of the change and the pull request after a merge with --${method}`,
+			"github",
+			async (t) => {
+				t.gh((state) => {
+					state.rules = [{ type: "pull_request" }];
+				});
+				moveBoth(t);
+				const run = await t.land("range");
+
+				expect(run).toMatchObject({ exit: 0, result: { status: "merged", pull: `${GITHUB}/pull/1` } });
+				expectChange(t, run);
+			},
+			{ files: { ".workflows/config.json": JSON.stringify({ land: { merge: method } }) } },
+		);
+
+	landTest(
+		"gives the pull request that is ready, and what a colleague then merged",
+		"github",
+		async (t) => {
+			const ready = await t.land("ready");
+
+			expect(ready).toMatchObject({ result: { status: "ready", pull: `${GITHUB}/pull/1` } });
+			expect(ready.result).not.toHaveProperty("landed");
+			t.ghRun("pr", "merge", "1", "--squash");
+			const run = await t.land("merged");
+
+			expect(run).toMatchObject({ result: { status: "merged", pull: `${GITHUB}/pull/1` } });
+			expectChange(t, run);
+		},
+		{ files: { ".workflows/config.json": JSON.stringify({ land: { end: "ready", merge: "squash" } }) } },
+	);
+
+	landTest(
+		"gives each commit of the change that a colleague merged by a rebase, which copies them",
+		"github",
+		async (t) => {
+			t.commitOnBranch("more.txt", "more\n");
+			expect(await t.land("ready")).toMatchObject({ result: { status: "ready" } });
+			const moved = t.commitOnBare("moved.txt", "moved\n");
+			const scratch = join(t.root, "colleague");
+
+			git(t.root, "clone", "-q", "-b", "feature", t.bare, scratch);
+			git(scratch, "-c", "user.name=C", "-c", "user.email=c@example.com", "rebase", "-q", "origin/main");
+			git(scratch, "push", "-q", "origin", "HEAD:main");
+			const oid = git(scratch, "rev-parse", "HEAD");
+
+			t.gh((state) => {
+				Object.assign(state.pulls[0]!, { state: "MERGED", mergeCommit: { oid } });
+			});
+			const run = await t.land("merged");
+
+			expect(run.result).toMatchObject({ status: "merged", landed: { from: moved, to: oid } });
+			expectChange(t, run);
+		},
+		{ files: { ".workflows/config.json": JSON.stringify({ land: { end: "ready" } }) } },
+	);
+
+	landTest("finds the merge commit of a branch that main has already", "github", async (t) => {
+		moveBoth(t);
+		git(t.clone, "push", "-q", "origin", "feature");
+		t.ghRun("pr", "create", "--head", "feature", "--base", "main", "--title", SUBJECT, "--body", "");
+		t.ghRun("pr", "merge", "1", "--merge");
+		t.commitOnBare("later.txt", "later\n");
+		const run = await t.land("already");
+
+		expect(run).toMatchObject({ result: { status: "merged", pull: `${GITHUB}/pull/1` } });
+		expectChange(t, run);
+	});
+
+	landTest("gives no commits of a branch that main has already without a pull request", "bare", async (t) => {
+		t.commitOnBranch("more.txt", "more\n");
+		git(t.clone, "push", "-q", "origin", "feature:main");
+		t.commitOnBare("later.txt", "later\n");
+		const run = await t.land("already");
+
+		expect(run.result).toMatchObject({ status: "merged" });
+		expect(run.result).not.toHaveProperty("landed");
+	});
+
+	landTest(
+		"gives the commits of the change when it stops after the merge, and guesses none later",
+		"github",
+		async (t) => {
+			t.commitOnBranch("more.txt", "more\n");
+			// Only the push of main moves it, and then the main checkout takes no merge.
+			t.hook(
+				"post-receive",
+				`while read old new ref; do
+	if [ "$ref" = refs/heads/main ]; then echo changed > "${t.clone}/README.md"; fi
+done
+`,
+			);
+			const run = await t.land("late-stop");
+
+			expectStopped(run, /commit or remove/);
+			expect(run.result).toMatchObject({ landed: { from: t.base, to: t.head } });
+			git(t.clone, "checkout", "-q", "README.md");
+			const again = await t.land("late-stop-again");
+
+			expectLanded(t, again);
+			expect(again.result).not.toHaveProperty("landed");
+		},
+	);
+
+	landTest("gives the commits of the change when the CI of main is red", "github", async (t) => {
+		t.gh((state) => {
+			state.ci[`${t.head} main`] = RED;
+		});
+		const run = await t.land("range-red");
+
+		expect(run).toMatchObject({ result: { status: "landed-red" } });
+		expectChange(t, run);
+	});
+
+	landTest("gives no commits when it stops before the merge, or in it", "github", async (t) => {
+		t.checks = ["false"];
+		const checked = await t.land("no-range");
+
+		expectStopped(checked, /`false` failed/);
+		expect(checked.result).not.toHaveProperty("landed");
+		t.checks = [];
+		t.gh((state) => {
+			state.rules = [{ type: "pull_request" }];
+			state.mergeError = "Pull request is not mergeable";
+		});
+		const refused = await t.land("no-range-merge");
+
+		expectStopped(refused, /did not merge/);
+		expect(refused.result).not.toHaveProperty("landed");
+	});
+});
+
 describe("the config of a script", () => {
 	onHost("gives the land settings of the global and the project config.json, merged", async (host) => {
 		await repository(host.cwd);

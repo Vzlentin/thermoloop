@@ -15,7 +15,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import type { RunView } from "../../workflows/verbs.ts";
+import type { RunView, StepView } from "../../workflows/verbs.ts";
 import * as contract from "../contract.ts";
 import type { RootCtx } from "../principal.ts";
 import type { RoamHost } from "./roam-host.ts";
@@ -47,8 +47,42 @@ export interface RunRow {
 	readonly branch?: string;
 	/** Whether that branch is on main. */
 	readonly landed?: boolean;
+	/** The URL of the pull request of a land. */
+	readonly pull?: string;
 	/** The runs that land that branch, the newest last. */
 	readonly lands?: readonly RunRow[];
+}
+
+/** A step, whose kind `input` has the whole question and the answer to it. */
+export type AskedStep = StepView & { readonly question?: string };
+
+/** A file that a run changed. */
+export interface ChangedFile {
+	readonly path: string;
+	/** Its path before a rename. */
+	readonly previous?: string;
+	readonly added: number;
+	readonly removed: number;
+	readonly binary?: boolean;
+}
+
+/** What the branch of a run changes, or why nobody can read it now. */
+export type RunChange =
+	| {
+			readonly kind: "change";
+			readonly title: string;
+			readonly text: string;
+			readonly files: readonly ChangedFile[];
+			readonly pull?: string;
+	  }
+	| { readonly kind: "away"; readonly machine: string }
+	| { readonly kind: "gone" };
+
+/** The unified diff of one file, and whether its end is cut off. */
+export interface FilePatch {
+	readonly text: string;
+	readonly cut: boolean;
+	readonly binary?: boolean;
 }
 
 export type Column = "todo" | "doing" | "review" | "done";
@@ -88,6 +122,8 @@ interface RunActs {
 	decline(input: { key: string; question: number }, ctx: RootCtx): Promise<unknown>;
 	/** What the run was asked, as Markdown. */
 	asked(input: { key: string }, ctx: RootCtx): Promise<string>;
+	change(input: { key: string }, ctx: RootCtx): Promise<RunChange>;
+	patch(input: { key: string; path: string }, ctx: RootCtx): Promise<FilePatch>;
 }
 
 const { RunsKind, BoardKind, RunRoom } = contract as unknown as {
@@ -180,6 +216,13 @@ export const declineRun = (host: RoamHost, key: string, question: number) =>
 
 /** What the page of the run `key` says that it was asked. */
 export const askedOf = (host: RoamHost, key: string) => onRuns(host, (runs, ctx) => runs.asked({ key }, ctx));
+
+/** What the page of the run `key` says that it changed. */
+export const changeOf = (host: RoamHost, key: string) => onRuns(host, (runs, ctx) => runs.change({ key }, ctx));
+
+/** The diff of one file of that change. */
+export const patchOf = (host: RoamHost, key: string, path: string) =>
+	onRuns(host, (runs, ctx) => runs.patch({ key, path }, ctx));
 
 /** Calls what a person does with a run as the worker of `session` does, for an agent. */
 export async function onRunsAsAgent(

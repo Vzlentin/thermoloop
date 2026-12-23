@@ -48,10 +48,10 @@ export function RunEntryView({ entry }: EntryRendererProps<{ key: string }>) {
 		<>
 			<PathIcon />
 			<span className={styles.rowText}>
-				<span className={styles.rowTitle}>{run.title}</span>
+				<span className={styles.rowTitle}>{t("workflow", run.title)}</span>
 				<span className={styles.rowLine}>
 					<Count run={now} />
-					{run.workflow} · <Time span={run} />
+					{t("workflow", run.workflow)} · <Time span={run} />
 					{says === undefined || says === run.workflow ? null : ` · ${firstLine(says)}`}
 				</span>
 			</span>

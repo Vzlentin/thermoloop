@@ -5,6 +5,9 @@
 // push of the commit, or by a pull request when `ciOfBranch` says so. Another remote takes a direct push of main, and a
 // repository with no remote lands on its local main. `land` in config.json gives the end, `merge` or `ready`, and the
 // merge method of a pull request. Every stop is one sentence that says what to do next.
+// Beside `status` and `report`, the result has `pull`, the URL of the pull request of the branch when there is one, and
+// from the merge on `landed: { from, to }`: `from..to` is the change of the branch as main has it, in full commits that
+// stay in the history of main. It has no `landed` when main had the branch before and no pull request tells its commits.
 export const meta = {
 	description: "Land a finished branch on main: rebase it, run the checks of the repository, push, wait for its CI, merge that exact commit, wait for the CI of main, and remove the branch and its worktree. Start it only when the user says to land.",
 	args: {
@@ -37,10 +40,13 @@ const CHECKS = {
 let step = "start";
 let stopped;
 
+// The fields `landed` and `pull` of the result, as far as the land knows them.
+const facts = {};
+
 try {
-	return await land();
+	return { ...(await land()), ...facts };
 } catch (error) {
-	return { status: "stopped", report: [stopped ?? `land failed at ${step}: ${oneLine(error.message)}. Fix the cause, then land again.`] };
+	return { ...facts, status: "stopped", report: [stopped ?? `land failed at ${step}: ${oneLine(error.message)}. Fix the cause, then land again.`] };
 }
 
 function begin(name, next) {
@@ -134,12 +140,13 @@ async function land() {
 			status: "ready",
 			report: [`The pull request ${landed.ready} of ${name} is ready for a colleague to merge at ${short(landed.head)}.`],
 		};
-	const { merged, head } = landed;
+	const { merged, head, base, own = merged } = landed;
 
 	await mainNow(repo);
 
 	if (!(await isAncestor(merged, onto)))
 		stop(`${MAIN} does not have ${short(merged)}, so land kept ${name}: look at ${MAIN}, then land again.`);
+	facts.landed = await changeOn(own, head, base);
 	await moveMain(merged);
 
 	begin(`CI of ${MAIN}`, ["cleanup"]);
@@ -153,6 +160,22 @@ async function land() {
 		report.push(`The CI of ${MAIN} at ${short(merged)} did not end in ${wait} s: look at it on GitHub.`);
 
 	return { status: ci.state === "red" ? "landed-red" : "merged", report: [...report, ...(await cleanup(repo, head))] };
+}
+
+// The commits of main that are the change of the branch, whose head was `head` on `base`. The last one is `to`. Undefined
+// when nothing tells where the change begins.
+async function changeOn(to, head, base) {
+	if (to === head) return base === undefined ? undefined : { from: base, to };
+	const [, first, second] = (await git("rev-list", "--parents", "-n", "1", to)).split(" ");
+
+	if (first === undefined) return undefined;
+
+	if (second !== undefined) return { from: first, to };
+	// A squash is one commit. A merge by rebase copied each commit of the branch, and Git marks the copies with `=`.
+	const marks = `${await git("rev-list", "--cherry", `${head}...${to}`)}\n`.split("\n");
+	const copies = marks.findIndex((line) => !line.startsWith("="));
+
+	return { from: copies > 1 ? await git("rev-parse", `${to}~${copies}`) : first, to };
 }
 
 // The commit of main where the branch lands, after a fetch.
@@ -169,20 +192,26 @@ async function onOrigin(name) {
 
 // Step 1: fetches, and rebases the branch onto main in the worktree that has it, else in a detached worktree of its
 // own. Gives `{ base, head, seen, checkout, temp }`, with `seen` the head of the branch on origin at the fetch, or
-// `{ merged, head }` when main already has the branch.
+// `{ merged, head, own }` when main already has the branch, with `own` its last commit there.
 async function rebase(repo) {
 	begin("rebase", ["checks", ...route(repo)]);
 	const { name, remote } = repo;
 	const base = await mainNow(repo);
 	const before = await git("rev-parse", `refs/heads/${name}`);
 
-	if (await isAncestor(before, base)) return { merged: base, head: before };
+	const known = remote === "github" ? await pulls(name) : [];
+	const done = known.find((pull) => pull.state === "MERGED" && pull.headRefOid === before);
+	const pull = done ?? known.find(({ state }) => state === "OPEN");
 
-	if (remote === "github") {
-		const done = (await pulls(name)).find((pull) => pull.state === "MERGED" && pull.headRefOid === before);
+	if (pull !== undefined) facts.pull = pull.url;
 
-		if (done !== undefined) return { merged: done.mergeCommit.oid, head: before };
+	if (await isAncestor(before, base)) {
+		const commit = done?.mergeCommit?.oid;
+
+		return { merged: base, head: before, own: commit !== undefined && (await isAncestor(commit, base)) ? commit : before };
 	}
+
+	if (done !== undefined) return { merged: done.mergeCommit.oid, head: before };
 
 	const seen = remote === "none" ? "" : await onOrigin(name);
 
@@ -260,8 +289,11 @@ Answer \`commands\`: the shell commands that check the code and edit no file, su
 
 	if (commands.length === 0) log("AGENTS.md names no checks: none ran");
 
+	const enter = `cd '${checkout.replaceAll("'", "'\\''")}' || exit`;
+
+	// The first line is a comment, which names the step for a person.
 	for (const command of commands)
-		if (!(await ok(["sh", "-c", 'cd "$1" || exit; exec sh -c "$2"', "check", checkout, command])))
+		if (!(await ok(`# ${oneLine(command)}\n${enter}\n${command}`)))
 			stop(`The check \`${command}\` failed on ${name}: fix the branch, then land again.`);
 
 	if ((await git("-C", checkout, "status", "--porcelain")) !== "")
@@ -270,7 +302,7 @@ Answer \`commands\`: the shell commands that check the code and edit no file, su
 	return commands.length > 0;
 }
 
-// Steps 3 to 5. Gives `{ merged, head }` with the new commit of main, `{ ready, head }` with the URL of the pull
+// Steps 3 to 5. Gives `{ merged, head, base }` with the new commit of main, `{ ready, head }` with the URL of the pull
 // request, or undefined when main moved past the base. `refused` says that a rule refused the direct push of main.
 async function deliver(repo, at, refused = false) {
 	const { name, remote } = repo;
@@ -293,7 +325,7 @@ async function deliver(repo, at, refused = false) {
 	if (remote === "none") {
 		await moveMain(head);
 
-		return { merged: head, head };
+		return { merged: head, head, base };
 	}
 
 	await cleanMain();
@@ -305,12 +337,12 @@ async function deliver(repo, at, refused = false) {
 		if (done?.state !== "MERGED")
 			stop(`GitHub did not merge ${pull.url} (${reason(said)}): merge it by hand or fix the cause, then land again.`);
 
-		return { merged: done.mergeCommit.oid, head };
+		return { merged: done.mergeCommit.oid, head, base };
 	}
 
 	const pushed = await sh(["git", "push", "-q", "origin", `${head}:refs/heads/${MAIN}`], { settle: true });
 
-	if (typeof pushed === "string") return { merged: head, head };
+	if (typeof pushed === "string") return { merged: head, head, base };
 
 	if ((await mainNow(repo)) !== base) return undefined;
 
@@ -340,6 +372,7 @@ async function ciOfBranch(name, { head, tested }, refused) {
 
 	if (!direct || (ci.state === "none" && (await workflowsHave("pull_request", head)))) {
 		pull = await pullOf(name, head);
+		facts.pull = pull.url;
 		ci = await ciOf(name, head);
 	}
 

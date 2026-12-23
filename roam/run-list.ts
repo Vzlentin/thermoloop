@@ -1,8 +1,8 @@
 // The list of runs that people see, from the index of the runs. A run that lands the branch of another one is a part of
 // that one.
-import type { SessionId, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { checkValue, type SessionId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { RunView } from "../workflows/verbs.ts";
-import { changeOf, reportOf, type RunLine, type RunRow, whyOf } from "./contract.ts";
+import { changeOf, LandFacts, type RunLine, type RunRow, shownReportOf, statusOf, whyOf } from "./contract.ts";
 
 /** The most characters of a report or an error on a line. The page of the run has all of it. */
 const SAYS_CHARS = 1_000;
@@ -10,23 +10,30 @@ const SAYS_CHARS = 1_000;
 /** The statuses of `land` after which the branch is on main. */
 const LANDED: readonly unknown[] = ["merged", "landed-red"];
 
-/** The status in the result of a run. */
-function statusOf({ result }: RunView): unknown {
-	return (result as { status?: unknown } | null | undefined)?.status;
-}
-
 /** Whether `view` is a land that put its branch on main. */
 export function hasLanded(view: RunView): boolean {
-	return view.workflow === "land" && LANDED.includes(statusOf(view));
+	return view.workflow === "land" && LANDED.includes(statusOf(view.result));
+}
+
+/** What `view` did when it is a land. A field of another shape, as from a script of a project, counts for nothing. */
+export function landFactsOf({ workflow, result }: RunView): LandFacts {
+	if (workflow !== "land") return {};
+	const { landed, pull } = (result ?? {}) as LandFacts;
+
+	return {
+		...(landed !== undefined && checkValue(LandFacts, { landed }) === undefined ? { landed } : {}),
+		...(pull !== undefined && checkValue(LandFacts, { pull }) === undefined ? { pull } : {}),
+	};
 }
 
 /** How the list shows a run. */
 export function runLineOf(session: SessionId, view: RunView): RunLine {
 	const { key, workflow, title, state, phase, phaseNumber, next, waitsFor, startedAt, endedAt, folder } = view;
 	const { question, error, exit = 0 } = view;
-	const status = statusOf(view);
-	const says = question?.text ?? (error === undefined ? reportOf(view.result).join("\n") : whyOf(error));
+	const status = statusOf(view.result);
+	const says = question?.text ?? (error === undefined ? shownReportOf(view.result).join("\n") : whyOf(error));
 	const branch = changeOf(view.result)?.branch;
+	const { pull } = landFactsOf(view);
 
 	return {
 		key,
@@ -45,6 +52,7 @@ export function runLineOf(session: SessionId, view: RunView): RunLine {
 		...(endedAt === undefined ? {} : { endedAt }),
 		...(branch === undefined ? {} : { branch }),
 		...(hasLanded(view) ? { landed: true } : {}),
+		...(pull === undefined ? {} : { pull }),
 	};
 }
 

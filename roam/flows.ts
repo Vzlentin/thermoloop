@@ -10,7 +10,14 @@ import { workflows } from "../workflows/index.ts";
 import { messageOf } from "../workflows/text.ts";
 import type { VerbName } from "../workflows/verbs.ts";
 import { AGENT_TOOL, agentTool, TaskEnd } from "./agent.ts";
-import { LOOK_MS, type VerbInput, type VerbOutput } from "./contract.ts";
+import {
+	type FilePatch,
+	type LandFacts,
+	LOOK_MS,
+	type RunChange,
+	type VerbInput,
+	type VerbOutput,
+} from "./contract.ts";
 import type { RootCtx } from "./principal.ts";
 import { questionsOf } from "./questions.ts";
 import { recordsOf } from "./records.ts";
@@ -47,6 +54,10 @@ export type Flows = Pick<SharedFlows, "extension" | "verbs"> & {
 	): Promise<RequestId | null>;
 	/** What the run `key` was asked, as Markdown. */
 	asked(key: string, harness: Durable.Harness, context: Context): Promise<string>;
+	/** What the run `key` changed, and `land`, what its lands did. */
+	change(key: string, land: LandFacts, harness: Durable.Harness, context: Context): Promise<RunChange>;
+	/** The diff of the file `path` of that change. */
+	patch(key: string, path: string, land: LandFacts, harness: Durable.Harness, context: Context): Promise<FilePatch>;
 	/** Removes the worktrees of the run `key`, which ended or never started, except those with uncommitted changes. */
 	clean(key: string, harness: Durable.Harness, context: Context): Promise<null>;
 };

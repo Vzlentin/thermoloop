@@ -230,6 +230,18 @@ export default defineFacet((host, self) => {
 
 					return inSession(input.key, (runs, root) => runs.asked(input, root), ctx);
 				},
+				change: async ({ key }, ctx) => {
+					forPeople();
+					const land = await store.landFacts({ run: key }, ctx);
+
+					return inSession(key, (runs, root) => runs.change({ key, land }, root), ctx);
+				},
+				patch: async ({ key, path }, ctx) => {
+					forPeople();
+					const land = await store.landFacts({ run: key }, ctx);
+
+					return inSession(key, (runs, root) => runs.patch({ key, path, land }, root), ctx);
+				},
 			};
 		},
 		{

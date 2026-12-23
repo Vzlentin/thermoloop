@@ -6,48 +6,47 @@
 	font: var(--semantic-typography-ui-primary);
 }
 
-.tree,
-.tree ul {
+.list {
 	margin: 0;
 	padding: 0;
 	list-style: none;
 }
 
-.tree li {
+.item {
 	position: relative;
 	padding-inline-start: var(--indent);
 }
 
 /* The lines that join the dots: along the phases, then from the dot above to each branch. */
-.tree > li:not(:last-child)::before,
-.tree li li::before,
-.tree li li::after {
+.tree > .item:not(:last-child)::before,
+.item .item::before,
+.item .item::after {
 	content: "";
 	position: absolute;
 	background: var(--semantic-color-border-secondary);
 }
 
-.tree > li:not(:last-child)::before,
-.tree li li::before {
+.tree > .item:not(:last-child)::before,
+.item .item::before {
 	inline-size: var(--semantic-dimension-border-width-small);
 }
 
-.tree > li:not(:last-child)::before {
+.tree > .item:not(:last-child)::before {
 	inset-inline-start: var(--axis);
 	inset-block: var(--middle) calc(-1 * var(--middle));
 }
 
-.tree li li::before {
+.item .item::before {
 	inset-inline-start: calc(var(--axis) - var(--indent));
 	inset-block: 0;
 }
 
-.tree li li:last-child::before {
+.item .item:last-child::before {
 	inset-block-end: auto;
 	block-size: var(--middle);
 }
 
-.tree li li::after {
+.item .item::after {
 	inset-inline-start: calc(var(--axis) - var(--indent));
 	inset-block-start: var(--middle);
 	inline-size: calc(var(--indent) - var(--semantic-dimension-space-gap-x-small));
@@ -55,7 +54,7 @@
 }
 
 /* The line of the commands has no dot. */
-.tree li.commands::after {
+.item.commands::after {
 	inline-size: var(--indent);
 }
 
@@ -104,7 +103,7 @@ button.line:hover {
 	translate: -50% -50%;
 }
 
-.tree > li > .line > .dot {
+.tree > .item > .line > .dot {
 	inline-size: var(--semantic-dimension-size-icon-small);
 	block-size: var(--semantic-dimension-size-icon-small);
 }
@@ -118,8 +117,15 @@ button.line:hover {
 	box-shadow: 0 0 0 var(--semantic-dimension-border-width-focus-halo) color-mix(in srgb, var(--dot) 25%, transparent);
 }
 
-.dot[data-state="failed"] {
+.dot[data-state="failed"],
+.dot[data-state="short"] {
 	--dot: var(--semantic-color-icon-negative);
+}
+
+/* A judge that said no: a ring, and not a full dot. */
+.dot[data-state="rejected"] {
+	border: var(--semantic-dimension-border-width-medium) solid var(--semantic-color-icon-negative);
+	background: var(--semantic-color-background-canvas);
 }
 
 .dot[data-state="next"] {
@@ -146,7 +152,7 @@ button.line:hover {
 	text-transform: uppercase;
 }
 
-.tree > li > .line > .label[data-phase] {
+.tree > .item > .line > .label[data-phase] {
 	font-weight: 500;
 }
 
@@ -178,6 +184,17 @@ button.line:hover {
 
 .says {
 	margin-inline-start: var(--semantic-dimension-space-gap-small);
+}
+
+.says:is([data-state="failed"], [data-state="short"], [data-state="rejected"]) {
+	color: var(--semantic-color-text-negative);
+}
+
+.asked {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-x-small);
 }
 
 .error {

@@ -13,9 +13,14 @@ export async function gitSucceeds(at: Env, cwd: string, ...args: string[]): Prom
 	return (await exec(at, ["git", ...args], cwd)).code === 0;
 }
 
-/** The top level of the Git repository or worktree that holds `cwd`, or undefined outside one. */
-export async function topLevel(at: Env, cwd: string): Promise<string | undefined> {
-	const ran = await exec(at, ["git", "rev-parse", "--show-toplevel"], cwd);
+/** What Git says, without its last newline, or undefined when it fails. */
+export async function gitFinds(at: Env, cwd: string, ...args: string[]): Promise<string | undefined> {
+	const ran = await exec(at, ["git", ...args], cwd);
 
 	return ran.code === 0 ? ran.stdout.replace(/\n$/, "") : undefined;
+}
+
+/** The top level of the Git repository or worktree that holds `cwd`, or undefined outside one. */
+export function topLevel(at: Env, cwd: string): Promise<string | undefined> {
+	return gitFinds(at, cwd, "rev-parse", "--show-toplevel");
 }

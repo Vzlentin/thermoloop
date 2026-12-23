@@ -18,6 +18,7 @@ export type StepRecord = {
 	phase?: string;
 	state: StepView["state"];
 	conversation?: string;
+	question?: string;
 	answer?: string;
 	run?: string;
 	startedAt: number;

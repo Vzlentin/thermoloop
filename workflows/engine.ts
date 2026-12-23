@@ -393,6 +393,7 @@ class Execution {
 				startedAt: this.#api.now(),
 				...(phase === null ? {} : { phase }),
 				...(step.conversation === undefined ? {} : { conversation: step.conversation }),
+				...(step.question === undefined ? {} : { question: step.question }),
 			};
 
 			run.steps.push(record);

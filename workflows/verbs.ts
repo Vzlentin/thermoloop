@@ -31,7 +31,12 @@ export const StepView = obj({
 	state: oneOf(["running", "done", "failed"]),
 	/** The conversation of an agent step, to open it. */
 	conversation: opt(str()),
-	/** What an agent that answered by a schema said, when that is a short string on one line, such as `SHIP`. */
+	/** The whole question of an `input` step, whose `label` is its first line, cut. */
+	question: opt(str()),
+	/**
+	 * The whole answer to the question of an `input` step. For an agent that answered by a schema: what it said, when that
+	 * is a short string on one line, such as `SHIP`.
+	 */
 	answer: opt(str()),
 	/** The key of a child run. */
 	run: opt(str()),

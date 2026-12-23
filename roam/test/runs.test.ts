@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
 import {
@@ -18,8 +18,20 @@ import { SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { Runs } from "../contract.ts";
 import { go, makeProject, makeSession, TOOLS, withoutBash } from "./chats.ts";
-import { askedOf, declineRun, landRun, onRunsAsAgent, removeRun, runRow, runRows, sessionsBelow } from "./doors.ts";
-import { holdGit, openRepository, repositoryOf } from "./repository.ts";
+import {
+	askedOf,
+	changeOf,
+	declineRun,
+	landRun,
+	onRunsAsAgent,
+	patchOf,
+	removeRun,
+	type RunChange,
+	runRow,
+	runRows,
+	sessionsBelow,
+} from "./doors.ts";
+import { holdGit, openRepository, type Repository, repositoryOf } from "./repository.ts";
 import { eventually, onRoam, type RoamHost } from "./roam-host.ts";
 import { openStudio } from "./studio.ts";
 
@@ -489,4 +501,358 @@ it("does not delete a run whose work is only in its own clone, which goes with i
 		execFileSync("git", ["push", "-q", "origin", "ship/cloned"], { cwd, stdio: "pipe" });
 		await removeRun(host, "cloned");
 		assert.deepEqual(await keysOf(host), []);
+	}));
+
+/** A `ship` that edits, renames and adds files in two commits, and ends. */
+const EDITS = `export const meta = {
+	args: { item: { type: "text", positional: true, required: true } },
+	worktree: true,
+	exit: { done: 0 },
+};
+
+await sh("printf 'one\\\\n2\\\\nthree\\\\nfour\\\\n' > units.txt && git commit -q -a -m 'wip'");
+await sh("git mv old.txt new.txt && sed -i.bak s/^line5$/five/ new.txt && rm new.txt.bak");
+await sh("printf 'x\\\\n' > '数 1.txt' && printf '\\\\0\\\\1' > logo.bin && git add -A");
+await sh(["git", "commit", "-q", "-m", "feat: read 3 km as one number", "-m", "The **parser** took two.\\n\\n- units\\n- tests"]);
+
+return { status: "done", report: ["Ready to merge."] };
+`;
+
+/** What `EDITS` changed, with its files in the order of their paths. */
+const EDITED = {
+	kind: "change",
+	title: "feat: read 3 km as one number",
+	text: "The **parser** took two.\n\n- units\n- tests",
+	files: [
+		{ path: "logo.bin", added: 0, removed: 0, binary: true },
+		{ path: "new.txt", previous: "old.txt", added: 1, removed: 1 },
+		{ path: "units.txt", added: 2, removed: 1 },
+		{ path: "数 1.txt", added: 1, removed: 0 },
+	],
+};
+
+/** `change` with its files in the order of their paths, and each `binary` that is false left out. */
+function sorted(change: RunChange): unknown {
+	if (change.kind !== "change") return change;
+	const files = change.files
+		.map(({ binary, ...file }) => (binary === true ? { ...file, binary } : file))
+		.sort((a, b) => (a.path < b.path ? -1 : 1));
+
+	return { ...change, files };
+}
+
+/** Commits `file` with `text` on `main`. */
+async function commitOnMain({ cwd, git }: Repository, file: string, text: string): Promise<void> {
+	await writeFile(join(cwd, file), text);
+	git("add", file);
+	git("commit", "-q", "-m", `chore: ${file}`);
+}
+
+/** Runs `EDITS` as the run `key` to its end, after which `main` gets a commit of its own. Gives its worktree. */
+async function edited(host: RoamHost, repository: Repository, key: string): Promise<string> {
+	const { cwd, project } = repository;
+
+	await commitOnMain(repository, "units.txt", "one\ntwo\nthree\n");
+	await commitOnMain(repository, "old.txt", Array.from({ length: 9 }, (_, i) => `line${i + 1}\n`).join(""));
+	await host.start({ key, workflow: "ship", args: { item: "Work" }, cwd }, project);
+	const { run } = await untilState(host, key, "completed");
+
+	await commitOnMain(repository, "later.txt", "later\n");
+
+	return run.cwd;
+}
+
+/** The lines that a diff adds and removes, without its head. */
+const changedLines = (patch: string) =>
+	patch
+		.slice(patch.indexOf("\n@@"))
+		.split("\n")
+		.filter((line) => /^[+-]/.test(line));
+
+it("says what the branch of a run changes since it left main, and gives the diff of one file", () =>
+	onRoam(async (host) => {
+		const repository = await repositoryOf(host, { ship: EDITS });
+
+		await edited(host, repository, "edits");
+		assert.deepEqual(sorted(await changeOf(host, "edits")), EDITED);
+
+		const units = await patchOf(host, "edits", "units.txt");
+
+		assert.equal(units.cut, false);
+		assert.deepEqual(changedLines(units.text), ["-two", "+2", "+four"]);
+		assert.deepEqual(changedLines((await patchOf(host, "edits", "new.txt")).text), ["-line5", "+five"]);
+		assert.deepEqual(changedLines((await patchOf(host, "edits", "数 1.txt")).text), ["+x"]);
+		assert.equal((await patchOf(host, "edits", "logo.bin")).binary, true);
+
+		for (const path of ["later.txt", ".gitignore", "*.txt", ".", join(repository.cwd, "units.txt")])
+			await assert.rejects(patchOf(host, "edits", path), path);
+	}));
+
+it("says that a run without a commit changed nothing, also after main moved", () =>
+	onRoam(async (host) => {
+		const ship = `export const meta = { args: { item: { type: "text" } }, worktree: true, exit: { done: 0 } };
+
+return { status: "done", report: ["Nothing to do."] };
+`;
+		const repository = await repositoryOf(host, { ship });
+		const { cwd, project } = repository;
+		const nothing = { kind: "change", title: "", text: "", files: [] };
+
+		await commitOnMain(repository, "theirs.txt", "theirs\n");
+		await host.start({ key: "idle", workflow: "ship", args: { item: "Work" }, cwd }, project);
+		await untilState(host, "idle", "completed");
+		assert.deepEqual(await changeOf(host, "idle"), nothing);
+		await commitOnMain(repository, "later.txt", "later\n");
+		assert.deepEqual(await changeOf(host, "idle"), nothing);
+		await assert.rejects(patchOf(host, "idle", "theirs.txt"));
+	}));
+
+it("refuses to give an agent what a run changed", () =>
+	onRoam(async (host) => {
+		const repository = await repositoryOf(host, { ship: EDITS });
+		const chat = await makeSession(host, repository.project);
+		const refused = /only a person/;
+
+		await edited(host, repository, "edits");
+		await assert.rejects(
+			onRunsAsAgent(host, chat, (runs, ctx) => runs.asked({ key: "edits" }, ctx), context),
+			refused,
+		);
+		await assert.rejects(
+			onRunsAsAgent(host, chat, (runs, ctx) => runs.change({ key: "edits" }, ctx), context),
+			refused,
+		);
+		await assert.rejects(
+			onRunsAsAgent(host, chat, (runs, ctx) => runs.patch({ key: "edits", path: "units.txt" }, ctx), context),
+			refused,
+		);
+	}));
+
+it("reads a change on the machine of its run, and says the name of that machine while it is away", () =>
+	onRoam(async (host) => {
+		const studio = await openStudio(host);
+
+		await edited(host, await openRepository(studio.cwd, studio.project, { ship: EDITS }), "far");
+		const before = (await studio.gitCalls()).length;
+
+		assert.deepEqual(sorted(await changeOf(host, "far")), EDITED);
+		assert.ok((await patchOf(host, "far", "units.txt")).text.includes("+four"));
+		const calls = (await studio.gitCalls()).slice(before);
+
+		assert.ok(calls.length > 0, "Git read the change");
+		assert.deepEqual(
+			calls.filter((call) => !call.startsWith(`studio ${studio.home} `)),
+			[],
+			"Git ran outside the second machine",
+		);
+
+		await studio.cut();
+		assert.deepEqual(await changeOf(host, "far"), { kind: "away", machine: "Studio" });
+		assert.equal((await host.show("far")).run.state, "completed");
+
+		await studio.restore();
+		assert.deepEqual(sorted(await changeOf(host, "far")), EDITED);
+	}));
+
+it("says that a change is gone when its branch was deleted without a land", () =>
+	onRoam(async (host) => {
+		const repository = await repositoryOf(host, { ship: EDITS });
+		const { git, branches } = repository;
+
+		git("worktree", "remove", "--force", await edited(host, repository, "lost"));
+		git("branch", "-D", "ship/lost");
+		assert.deepEqual(branches(), []);
+		assert.deepEqual(await changeOf(host, "lost"), { kind: "gone" });
+		assert.equal((await host.show("lost")).run.state, "completed");
+	}));
+
+it("still says what was landed after the land of the kit deleted the branch and its worktree", () =>
+	onRoam(async (host) => {
+		const repository = await repositoryOf(host, { ship: EDITS });
+
+		// The land asks an agent for the checks of the repository.
+		host.turns(() => ({ result: { commands: [] } }));
+		const worktree = await edited(host, repository, "lands");
+
+		await landRun(host, "lands");
+		const { lands } = await eventually(
+			() => runRow(host, "lands"),
+			({ lands: all = [] }) => all.some(({ endedAt }) => endedAt !== undefined),
+		);
+
+		assert.equal(lands?.[0]?.landed, true, lands?.[0]?.says ?? "it has no report");
+		assert.deepEqual(repository.branches(), []);
+		assert.ok(!existsSync(worktree), "the worktree is there");
+		await commitOnMain(repository, "last.txt", "last\n");
+
+		assert.deepEqual(sorted(await changeOf(host, "lands")), EDITED);
+		assert.deepEqual(changedLines((await patchOf(host, "lands", "units.txt")).text), ["-two", "+2", "+four"]);
+		await assert.rejects(patchOf(host, "lands", "later.txt"));
+	}));
+
+it("gives the pull request of a land in its line, and with the change", () =>
+	onRoam(async (host) => {
+		const { project, landEnds } = await repositoryOf(host);
+		const pull = "https://github.com/o/r/pull/7";
+
+		await landEnds("ready");
+		await host.start({ key: "asks", workflow: "ship", args: { item: "Work" }, cwd: host.cwd }, project);
+		await answer(host, "asks", "done");
+		await landRun(host, "asks");
+		const { lands } = await eventually(
+			() => runRow(host, "asks"),
+			({ lands: all = [] }) => all.some(({ endedAt }) => endedAt !== undefined),
+		);
+
+		assert.equal(lands?.[0]?.pull, pull);
+		const change = await changeOf(host, "asks");
+
+		assert.equal(change.kind === "change" ? change.pull : change.kind, pull);
+	}));
+
+/** Puts a `gh` first on the PATH that runs `body`. Call it before the first session starts. */
+async function fakeGh(host: RoamHost, body: string): Promise<void> {
+	const bin = join(host.cwd, "..", "bin");
+
+	await mkdir(bin);
+	await writeFile(join(bin, "gh"), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+	process.env.PATH = `${bin}:${process.env.PATH}`;
+}
+
+it("asks gh for the pull request of the branch when origin is on GitHub, and only then", () =>
+	onRoam(async (host) => {
+		const url = "https://github.com/o/r/pull/3";
+		const pull = { state: "OPEN", headRefOid: "", isCrossRepository: false };
+		const pulls = [
+			{ ...pull, url: "https://github.com/o/r/pull/9", isCrossRepository: true },
+			{ ...pull, url: "https://github.com/o/r/pull/8", state: "CLOSED" },
+			{ ...pull, url },
+		];
+
+		await fakeGh(host, `case "$*" in *"--head ship/linked "*) echo '${JSON.stringify(pulls)}';; *) exit 1;; esac`);
+		const repository = await repositoryOf(host, { ship: EDITS });
+
+		await edited(host, repository, "linked");
+		assert.deepEqual(sorted(await changeOf(host, "linked")), EDITED);
+		repository.git("remote", "add", "origin", "https://github.com/o/r");
+		assert.deepEqual(sorted(await changeOf(host, "linked")), { ...EDITED, pull: url });
+	}));
+
+for (const [what, body] of [
+	["has no login", "echo 'To get started with GitHub CLI, please run: gh auth login' >&2; exit 4"],
+	["does not answer", "exec sleep 60"],
+] as const)
+	it(`gives a change without a link when gh ${what}`, () =>
+		onRoam(async (host) => {
+			await fakeGh(host, body);
+			const repository = await repositoryOf(host, { ship: EDITS });
+
+			await edited(host, repository, "bare");
+			repository.git("remote", "add", "origin", "https://github.com/o/r");
+			const began = Date.now();
+
+			assert.deepEqual(sorted(await changeOf(host, "bare")), EDITED);
+			assert.ok(Date.now() - began < 15_000, "it waited for gh");
+		}));
+
+it("still says what a branch changes when main has it and no land of the run put it there", () =>
+	onRoam(async (host) => {
+		const repository = await repositoryOf(host, { ship: EDITS });
+
+		await edited(host, repository, "by-hand");
+		repository.git("merge", "-q", "--no-edit", "ship/by-hand");
+		assert.deepEqual(sorted(await changeOf(host, "by-hand")), EDITED);
+	}));
+
+for (const [how, merge] of [
+	["a merge commit", "--no-ff"],
+	["a fast-forward", "--ff-only"],
+] as const)
+	it(`leaves out the commits of others when ${how} brought a rebased branch to main`, () =>
+		onRoam(async (host) => {
+			const repository = await repositoryOf(host, { ship: EDITS });
+			const worktree = await edited(host, repository, "rebased");
+
+			execFileSync("git", ["rebase", "-q", "main"], { cwd: worktree });
+			repository.git("merge", "-q", "--no-edit", merge, "ship/rebased");
+			await commitOnMain(repository, "last.txt", "last\n");
+			assert.deepEqual(sorted(await changeOf(host, "rebased")), EDITED);
+			await assert.rejects(patchOf(host, "rebased", "later.txt"));
+		}));
+
+it("gives the last commit of a rebased branch that main has when nothing says where it left", () =>
+	onRoam(async (host) => {
+		const repository = await repositoryOf(host, { ship: EDITS });
+		const worktree = await edited(host, repository, "no-logs");
+
+		execFileSync("git", ["rebase", "-q", "main"], { cwd: worktree });
+		repository.git("merge", "-q", "--ff-only", "ship/no-logs");
+		await rm(join(repository.cwd, ".git", "logs"), { recursive: true });
+		assert.deepEqual(sorted(await changeOf(host, "no-logs")), {
+			...EDITED,
+			files: EDITED.files.filter(({ path }) => path !== "units.txt"),
+		});
+	}));
+
+it("keeps all files of the change when a land stopped after the merge and a second one ended it", () =>
+	onRoam(async (host) => {
+		const repository = await repositoryOf(host, { ship: EDITS });
+		const { cwd, git } = repository;
+		const origin = join(cwd, "..", "origin.git");
+
+		host.turns(() => ({ result: { commands: [] } }));
+		await edited(host, repository, "twice");
+		git("clone", "-q", "--bare", cwd, origin);
+		git("remote", "add", "origin", origin);
+		// Only the push of main makes the main checkout dirty, so the land stops after it.
+		await writeFile(join(origin, "hooks", "post-receive"), `#!/bin/sh\necho changed > "${cwd}/later.txt"\n`, {
+			mode: 0o755,
+		});
+
+		const landed = async (count: number) => {
+			await landRun(host, "twice");
+			const { lands = [] } = await eventually(
+				() => runRow(host, "twice"),
+				({ lands: all = [] }) => all.length === count && all.every(({ endedAt }) => endedAt !== undefined),
+			);
+
+			return lands.filter((land) => land.landed === true).length;
+		};
+
+		assert.equal(await landed(1), 0);
+		assert.deepEqual(sorted(await changeOf(host, "twice")), EDITED);
+		git("checkout", "-q", "later.txt");
+		assert.equal(await landed(2), 1);
+		assert.deepEqual(repository.branches(), []);
+		assert.deepEqual(sorted(await changeOf(host, "twice")), EDITED);
+	}));
+
+it("measures a branch from the main of origin when the local main is behind", () =>
+	onRoam(async (host) => {
+		const repository = await repositoryOf(host, { ship: EDITS });
+		const { git } = repository;
+		const worktree = await edited(host, repository, "ahead");
+
+		execFileSync("git", ["rebase", "-q", "main"], { cwd: worktree });
+		git("update-ref", "refs/remotes/origin/main", "main");
+		git("reset", "-q", "--hard", "HEAD~1");
+		assert.deepEqual(sorted(await changeOf(host, "ahead")), EDITED);
+	}));
+
+it("cuts the diff of a file that is too large at the end of a line", () =>
+	onRoam(async (host) => {
+		const large = EDITS.replace("printf 'x\\\\n' >", "seq 1 90000 >");
+		const repository = await repositoryOf(host, { ship: large });
+
+		assert.notEqual(large, EDITS);
+		await edited(host, repository, "large");
+		const { text, cut } = await patchOf(host, "large", "数 1.txt");
+		const lines = changedLines(text);
+
+		assert.equal(cut, true);
+		assert.ok(lines.length > 1_000 && lines.length < 90_000, String(lines.length));
+		assert.deepEqual(
+			lines,
+			lines.map((_, index) => `+${index + 1}`),
+		);
 	}));

@@ -14,14 +14,25 @@ A plugin source that is a folder needs `npm install` in that folder first.
   and the workflow, as on a card. Then the page of the run opens. When the start is refused, the form says why and keeps
   the text.
 - **A page for each run.** It has the state, the project, the time and Stop, the question with its answer field, the
-  result, what was asked, and the steps. The steps are a tree: a line for each phase, below it its agents and those of
-  its child runs, and in grey the phases to come. A reviewer and a judge have what they said beside them. A phase that
-  ended can be folded. A press on an agent opens it beside the steps.
+  result, what changed, what was asked, and the steps. An error of a model is in words, such as "The model refused the
+  key", with the error in full in a fold.
+- **The steps are a tree:** a line for each phase, below it its agents and those of its child runs, and in grey the
+  phases to come. A reviewer and a judge have what they said beside them. The phase that a run did not pass has a mark
+  and the reason in one line, and a judge that rejected has a mark of its own with its first finding. A question that was
+  answered is a line that opens to the question and the answer. A phase that ended can be folded. A press on an agent
+  opens it beside the steps. The commands of a phase that ended are one line, which opens. Commands of Git other than a
+  fetch, those of `gh` and the helpers of the kit are left out, unless one failed and is why its phase failed.
 - **The count of the steps,** such as `Step 4 of 6`, on the page of a run, in Runs, on its card and in the chat, while
   the run goes on. A run whose script does not say which phases follow has no count.
-- **Land.** A run that left a branch has Land on its page. It starts the workflow `land` for that branch, on the machine
-  of the run, and the page shows how that goes: landed, ready with the link of its pull request, or stopped with what to
-  do next and Land again. The agents of a land get their model as those of a start from the board.
+- **What changed.** The page of a run that left a branch shows the message of its commit, the files with their added and
+  removed lines, and the link of the pull request. A press on a file opens its diff beside the run, or in its place on a
+  phone, at an address of its own. After a land the page shows what was landed. All of it is read on the machine of the
+  run, and only for people. When the machine is away or the branch is gone, one sentence says so. The link comes from the
+  land, else from `gh` on that machine when origin is on GitHub. Without a `gh` that answers in 3 seconds, there is no
+  link.
+- **Land.** It is with the change. It starts the workflow `land` for that branch, on the machine of the run, and the page
+  shows how that goes: "Landed on main", "Ready to merge", or "Not landed" with what to do next and Land again. The card
+  and the row in Runs say the same word. The agents of a land get their model as those of a start from the board.
 - **Board, below Runs.** One board for all projects, with a filter when there is more than one: To do, Doing, To review
   and Done. It shows one column at a time where it has no room for four. A card needs only a title: it also has a text,
   and a project once the person knows it. Delete asks first, because the text of the card is lost; a run that goes on
@@ -59,6 +70,8 @@ A plugin source that is a folder needs `npm install` in that folder first.
   then. One that was cut off does not run again: the agent gets the error that it was interrupted and may have partly
   run, and decides. After 7 days of one wait the run fails, and the error names the machine. Stop ends a wait at once.
 - **Workflows** (`vzlentin.thermoloop.workflows`): the agent tools for runs, with one switch per tool in the Settings of a place.
+
+People read "review" for the workflow `thermoloop`. Its name for agents, scripts and the CLI stays.
 
 ## For agents
 

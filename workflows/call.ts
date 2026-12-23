@@ -33,11 +33,13 @@ export type Step = {
 	args: JsonObject;
 	/** The conversation that an agent goes on with. */
 	conversation?: string;
+	/** What an `input` asks a person. */
+	question?: string;
 	/** A failure is the value `{ error }`, with the conversation of an agent, and not an error of the script. */
 	settle: boolean;
 };
 
-/** What a script gets from a step, and the conversation and the short answer of an agent step. */
+/** What a script gets from a step, the conversation of an agent, and the answer that the record keeps. */
 export type Outcome = ({ readonly value: JsonValue } | { readonly error: string }) & {
 	readonly conversation?: string;
 	readonly answer?: string;

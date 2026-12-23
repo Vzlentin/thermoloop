@@ -150,6 +150,9 @@ export default defineFacet((host, self) => {
 				answer: (input, ctx) => call(({ flows, open }) => flows.verbs.answer(input, open.durable, ctx), ctx),
 				stop: (input, ctx) => call(({ flows, open }) => flows.verbs.stop(input, open.durable, ctx), ctx),
 				asked: ({ key }, ctx) => call(({ flows, open }) => flows.asked(key, open.durable, ctx), ctx),
+				change: ({ key, land }, ctx) => call(({ flows, open }) => flows.change(key, land, open.durable, ctx), ctx),
+				patch: ({ key, path, land }, ctx) =>
+					call(({ flows, open }) => flows.patch(key, path, land, open.durable, ctx), ctx),
 				requestOf: ({ key, question }, ctx) =>
 					call(({ flows, open }) => flows.requestOf({ run: key, id: question }, open.durable, ctx), ctx),
 				clean: ({ key }, ctx) => call(({ flows, open }) => flows.clean(key, open.durable, ctx), ctx),

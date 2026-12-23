@@ -81,6 +81,35 @@ it("says in the row of a run which step of how many it is at, when the rest is k
 	assert.doesNotMatch(await row("two"), /Step \d/);
 });
 
+it("says in the row of a run that its land stopped", async () => {
+	const { run: view, ...rest } = run("one", "running");
+
+	app = await openApp({
+		detail: { ...rest, run: { ...view, state: "completed", endedAt: T0 + 1_000, exit: 0, result: "Done." } },
+		row: {
+			branch: "feat/x",
+			lands: [
+				{
+					key: "land-1",
+					workflow: "land",
+					title: "land feat/x",
+					state: "completed",
+					short: "stopped",
+					says: "The check fell over: fix the branch.",
+					startedAt: T0 + 2_000,
+					endedAt: T0 + 3_000,
+					session: RUN_SESSION,
+					folder: "/work",
+				},
+			],
+		},
+	});
+	const { page } = app;
+
+	await pressInBar(page, "Runs");
+	assert.match((await page.screen.findByRole("link", { name: /^The title of one/ })).textContent ?? "", /Not landed/);
+});
+
 it("shows neither the place of the sessions of runs in a project, nor its sessions", async () => {
 	app = await openApp({ detail: run("one", "running") });
 	const { page } = app;

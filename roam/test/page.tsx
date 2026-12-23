@@ -29,7 +29,7 @@ import { waitFor, within } from "@testing-library/dom";
 import type { RunDetail, RunView } from "../../workflows/verbs.ts";
 import { Runs } from "../contract.ts";
 import roamWeb from "../web.tsx";
-import { type Card, pageKinds, roomKind, type RunRow, runsKind } from "./doors.ts";
+import { type Card, type FilePatch, pageKinds, roomKind, type RunChange, type RunRow, runsKind } from "./doors.ts";
 
 export const PI = ids.workspace("pi");
 export const HOME = ids.workspace("home");
@@ -40,6 +40,14 @@ export const RUN_SESSION = ids.session("run-session");
 
 /** What the run of the test was asked. */
 export const ASKED = "Read 3 km as one number.";
+
+/** What a run changed, when the test does not say it. */
+const CHANGE: RunChange = {
+	kind: "change",
+	title: "The change of the test",
+	text: "",
+	files: [{ path: "page.txt", added: 1, removed: 0 }],
+};
 
 /** The workflows that a card can start. */
 const OFFERS = [
@@ -114,8 +122,11 @@ function methodsOf(contract: Contract, answer: (method: string, args: unknown, c
 	);
 }
 
-/** `Runs` at every place, as the server serves it to an owner. `others` has the details of the other runs. */
-function runsStandIn(shown: Shown, others: readonly RunDetail[] = []): StandIn {
+/** `Runs` at every place, as the server serves it to an owner. */
+function runsStandIn(
+	shown: Shown,
+	{ others = [], othersRead, change = CHANGE, patches = {} }: Omit<AppOptions, "detail">,
+): StandIn {
 	return {
 		serve: (host, calls) =>
 			host.serve(
@@ -125,7 +136,11 @@ function runsStandIn(shown: Shown, others: readonly RunDetail[] = []): StandIn {
 						show: async ({ key, wait }: { key: string; wait?: number }) => {
 							const other = others.find(({ run }) => run.key === key);
 
-							if (other !== undefined) return other;
+							if (other !== undefined) {
+								await othersRead;
+
+								return other;
+							}
 
 							if (key !== shown.detail.run.key) throw invalid("args", `no run ${key}`);
 
@@ -142,6 +157,14 @@ function runsStandIn(shown: Shown, others: readonly RunDetail[] = []): StandIn {
 						answer: () => shown.detail.run,
 						start: () => shown.detail.run,
 						asked: () => ASKED,
+						change: () => (typeof change === "function" ? change() : change),
+						patch: ({ path }: { path: string }) => {
+							const patch = patches[path];
+
+							if (patch === undefined) throw invalid("args", `no file ${path}`);
+
+							return patch;
+						},
 					};
 
 					return methodsOf(Runs, async (method, args) => {
@@ -178,6 +201,11 @@ export interface AppOptions {
 	readonly row?: Partial<RunRow>;
 	/** Other runs. */
 	readonly others?: readonly RunDetail[];
+	/** What each read of another run waits for. */
+	readonly othersRead?: Promise<void>;
+	/** What the run changed, and the diffs of its files by their paths. */
+	readonly change?: RunChange | (() => RunChange);
+	readonly patches?: Readonly<Record<string, FilePatch>>;
 	readonly cards?: readonly Card[];
 	/** The number of projects: "Home" alone when left out, and "Work" is the second. */
 	readonly projects?: 0 | 1 | 2;
@@ -250,7 +278,7 @@ export async function openApp(options: AppOptions): Promise<App> {
 			kinds: pages,
 			workspaceKinds: [Project, SessionWorkspace, roomKind()],
 			serve: [
-				runsStandIn(shown, others),
+				runsStandIn(shown, options),
 				thingStandIn(runs, "runs", rows),
 				...(board === undefined ? [] : [thingStandIn(board, "cards", standInValue<JsonValue>(cards as never))]),
 			],

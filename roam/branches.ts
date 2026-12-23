@@ -1,10 +1,10 @@
 // The tree of a run as data: its phases, and below each one its agents and what its child runs did.
-import type { RunDetail, StepView } from "../workflows/verbs.ts";
-import { goesOn, whyOf } from "./contract.ts";
-import type { Shown, Span } from "./run-view.tsx";
+import type { RunDetail, RunView, StepView } from "../workflows/verbs.ts";
+import { goesOn, reportOf, statusOf, whyOf } from "./contract.ts";
+import { firstLine, plain, type Shown, type Span } from "./run-view.tsx";
 
-/** What a reviewer or a judge said: the key of its words. */
-export type Verdict = "saidYes" | "saidFix" | "saidDecide";
+/** What a reviewer, a judge or a person said: the key of its words. */
+export type Verdict = "saidYes" | "saidFix" | "saidDecide" | "saidAnswer";
 
 /** The answers of a reviewer. */
 const ANSWERS: ReadonlyMap<unknown, Verdict> = new Map([
@@ -19,10 +19,23 @@ const STATUSES: ReadonlyMap<unknown, Verdict> = new Map([
 	["rejected", "saidFix"],
 ]);
 
+/** A land whose branch is on main, and whose CI of main failed. The cleanup follows that phase. */
+const RED = { status: "landed-red", phase: "CI of main" } as const;
+
+/**
+ * The commands that tell a person nothing: those of Git and GitHub, and the files that a script reads. A fetch stays,
+ * since it waits for another machine.
+ */
+const PLUMBING = /^(?:git (?!fetch\b)|gh |cat \/)/;
+
+/** How the label of a command begins that a script runs with a shell of its own. */
+const SHELL = /^sh -c /;
+
 export type Branch = {
 	readonly id: string;
 	readonly name: string;
-	readonly state: "done" | "now" | "failed" | "next";
+	/** `short`: it ended, and did not do what it was asked for. `rejected`: a judge said no. */
+	readonly state: "done" | "now" | "failed" | "short" | "rejected" | "next";
 	readonly span?: Span | undefined;
 	readonly error?: string | undefined;
 	readonly says?: Verdict | undefined;
@@ -31,6 +44,8 @@ export type Branch = {
 	/** Whether it is an agent, whose conversation opens. */
 	readonly agent: boolean;
 	readonly conversation?: string | undefined;
+	/** What a person was asked and answered. */
+	readonly asked?: { readonly question: string; readonly answer?: string | undefined } | undefined;
 	/** What the page knows of the child run that has this line. */
 	readonly child?: Shown;
 	readonly branches: readonly Branch[];
@@ -72,6 +87,34 @@ export function linesIn(branches: readonly Branch[]): number {
 	);
 }
 
+/** How a run did not pass: the state of the phase that says so, and why. */
+type Miss = {
+	readonly state: "failed" | "short" | "rejected";
+	/** The name of that phase, when it is not the last one. */
+	readonly phase?: string;
+	/** The reason in one line. A run that failed has it on its page and in its steps. */
+	readonly why?: string | undefined;
+	/** All that the run says. */
+	readonly says: string;
+};
+
+function missOf({ state, exit = 0, result, error = "" }: RunView): Miss | undefined {
+	if (state === "failed" || state === "stopped") return { state: "failed", says: error };
+
+	if (state !== "completed" || exit === 0) return undefined;
+	const status = statusOf(result);
+	// Without a report, there is no line for a person.
+	const lines = (result as { report?: unknown }).report === undefined ? [] : reportOf(result);
+	const says = lines.join("\n");
+	const isRed = status === RED.status;
+	const isRejected = status === "rejected";
+	// The findings of a judge are the items of its report.
+	const line = isRed ? lines.find((each) => each.includes(RED.phase)) : lines.find((each) => /^ {2}\S/.test(each));
+	const why = firstLine((isRed || isRejected ? line : undefined) ?? says);
+
+	return { state: isRejected ? "rejected" : "short", ...(isRed ? { phase: RED.phase } : {}), why, says };
+}
+
 /** The phases of a run in their order, with those to come while it goes on. Steps without a phase stand beside them. */
 export function treeOf({ run, steps }: RunDetail, reads: Reads): Level {
 	const on = goesOn(run);
@@ -82,16 +125,20 @@ export function treeOf({ run, steps }: RunDetail, reads: Reads): Level {
 	// A phase that just began has no step yet.
 	if (on && phases.length > 0 && phases.at(-1)!.phase !== run.phase) phases.push({ phase: run.phase, steps: [] });
 
+	const miss = missOf(run);
+	const named = phases.findLastIndex(({ phase }) => phase !== undefined && phase === miss?.phase);
+	const missed = named === -1 ? phases.length - 1 : named;
+
 	for (const [index, { phase, steps: inPhase }] of phases.entries()) {
-		const level = levelOf(run.key, inPhase, reads);
+		const level = levelOf(run.key, inPhase, reads, miss?.says ?? "");
 
 		if (phase === undefined) {
 			branches.push(...level.branches);
 			commands.push(...level.commands);
 			continue;
 		}
-		const last = index === phases.length - 1;
-		const now = on && (last || inPhase.some(({ state }) => state === "running"));
+		const here = index === missed ? miss : undefined;
+		const now = on && (index === phases.length - 1 || inPhase.some(({ state }) => state === "running"));
 		const [first] = inPhase;
 		const endedAt = now ? undefined : Math.max(...inPhase.map((step) => step.endedAt ?? 0));
 
@@ -101,9 +148,14 @@ export function treeOf({ run, steps }: RunDetail, reads: Reads): Level {
 				name: phase,
 				phase: true,
 				agent: false,
-				state: now ? "now" : last && (run.state === "failed" || run.state === "stopped") ? "failed" : "done",
+				state: now ? "now" : (here?.state ?? "done"),
 				span: first && { startedAt: first.startedAt, endedAt },
-				...level,
+				error: here?.why,
+				commands: level.commands,
+				// The phase says the reason of a child run that ended it.
+				branches: level.branches.map((each) =>
+					each.error !== undefined && each.error === here?.why ? { ...each, error: undefined } : each,
+				),
 			}),
 		);
 	}
@@ -137,14 +189,16 @@ function phasesOf(steps: readonly StepView[]): { phase: string | undefined; step
 	return phases;
 }
 
-/** What the steps of one phase of the run `key` did. */
-function levelOf(key: string, steps: readonly StepView[], reads: Reads): Level {
+/** What the steps of one phase of the run `key` did. `why` is what the run says when it did not pass. */
+function levelOf(key: string, steps: readonly StepView[], reads: Reads, why: string): Level {
 	const branches: Branch[] = [];
 	const commands: Branch[] = [];
 
 	for (const step of steps) {
 		// The page shows the open question above.
-		if (step.kind === "input") continue;
+		if (step.kind === "input" && step.state === "running") continue;
+
+		if (step.kind === "sh" && isPlumbing(step.label) && !tells(why, step.error)) continue;
 		const line = lineOf(key, step);
 
 		if (step.kind === "sh" && step.state !== "running") {
@@ -161,19 +215,35 @@ function levelOf(key: string, steps: readonly StepView[], reads: Reads): Level {
 	return { branches, commands };
 }
 
+/** Whether a command tells a person nothing. The helpers of the kit are programs for a shell with arguments. */
+function isPlumbing(label: string): boolean {
+	return PLUMBING.test(label.replace(SHELL, "")) || (SHELL.test(label) && /\$\d/.test(label));
+}
+
+/** Whether `why` has a line of `error`, which a land gives without the name of its command. */
+function tells(why: string, error = ""): boolean {
+	const words = why.replaceAll(/\s+/g, " ");
+	const lines = error.replace(/^.*? failed: /, "").split("\n");
+
+	return lines.map((line) => line.trim().replaceAll(/\s+/g, " ")).some((line) => line !== "" && words.includes(line));
+}
+
 function lineOf(key: string, step: StepView): Branch {
-	const { id, kind, label, state, startedAt, endedAt, error, answer, conversation } = step;
+	const { id, kind, label, state, startedAt, endedAt, error, question, answer, conversation } = step;
+	const isAnswer = kind === "input" && state === "done";
 
 	return {
 		id: `${key}/${id}`,
-		name: label,
+		name: kind === "sh" ? label.replace(SHELL, "") : kind === "input" ? plain(label) : label,
 		phase: false,
 		agent: kind === "agent",
 		state: state === "running" ? "now" : state,
 		span: { startedAt, endedAt },
 		error: error === undefined ? undefined : whyOf(error),
-		says: ANSWERS.get(answer),
+		// A person can answer a question with the same word.
+		says: kind === "agent" ? ANSWERS.get(answer) : isAnswer ? "saidAnswer" : undefined,
 		conversation,
+		asked: kind === "input" && question !== undefined ? { question, answer } : undefined,
 		branches: [],
 		commands: [],
 	};
@@ -192,7 +262,7 @@ function childOf(line: Branch, child: Shown = { kind: "loading" }, reads: Reads)
 		branches: tree.branches.map((branch) => (branch.phase ? { ...branch, commands: [] } : branch)),
 		commands: [...tree.commands, ...tree.branches.flatMap(({ phase, commands }) => (phase ? commands : []))],
 	};
-	const says = STATUSES.get((run.result as { status?: unknown } | null | undefined)?.status);
+	const says = STATUSES.get(statusOf(run.result));
 	const [only] = level.branches;
 	const isOne = level.branches.length === 1 && only!.branches.length === 0;
 	const isPart = steps.some(({ phase }) => phase !== undefined) || (isOne && only!.agent);

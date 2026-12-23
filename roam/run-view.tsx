@@ -1,14 +1,22 @@
 // The parts of a run on its page, live: how it is, which step it is at, and what came out. Its data is the verb `show`.
 import { Markdown } from "@earendil-works/elanor-markdown/react";
-import { Chip, Message, Text } from "@earendil-works/elanor-react";
-import { isChordError, withAbortSignal } from "@earendil-works/pi-roam/v1";
-import { ErrorLine, type PlainAccess, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { Chip, Message, ProgressiveDisclosure, Text, Ticker } from "@earendil-works/elanor-react";
+import { type Context, isChordError, withAbortSignal } from "@earendil-works/pi-roam/v1";
+import {
+	ErrorLine,
+	ExpandLessIcon,
+	ExpandMoreIcon,
+	type PlainAccess,
+	useAction,
+	useMessages,
+} from "@earendil-works/pi-roam/v1/web";
 import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useEffect, useEffectEvent, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 import { countOf } from "../workflows/phases.ts";
 import type { RunDetail, RunView } from "../workflows/verbs.ts";
-import { reportOf, type RunLine, type Runs, whyOf } from "./contract.ts";
+import { type RunLine, type Runs, shownReportOf, whyOf } from "./contract.ts";
 import { messages } from "./messages.ts";
+import type { landingOf } from "./pages.ts";
 import styles from "./run.module.css";
 
 /** How long a `show` of a running run waits for its end or its question. A change of phase shows after it. */
@@ -76,14 +84,101 @@ export function State({ run }: { readonly run: Pick<RunLine, "state" | "short" |
 	);
 }
 
+/** How a land goes or ended, in a word. */
+export function LandChip({ word, warns }: Pick<ReturnType<typeof landingOf>, "word" | "warns">) {
+	const { t } = useMessages(messages);
+	const semantic = warns ? "warning" : word === "landed" ? "positive" : "neutral";
+
+	return (
+		<Chip.Root semantic={semantic} variant="soft">
+			<Chip.Label>{t(word)}</Chip.Label>
+		</Chip.Root>
+	);
+}
+
+/**
+ * How an error of a model begins: as an agent gives it, or with its status or its API. The report of a land that it
+ * stopped has its step first.
+ */
+const MODEL_ERROR =
+	/^(?:land failed at [^:]+: )?(?:Failed: model_error\b|[45]\d\d\b|[\w .-]+ API error\b|\{"type":"error")/;
+
+/** The common causes, by the words of the providers. The first that fits counts. */
+const CAUSES = [
+	["modelKey", /\(401\)|authentication_error|unauthorized|invalid_api_key|(?:incorrect|invalid) (?:x-)?api.key/i],
+	["modelLimit", /\((?:402|429)\)|rate.?limit|too many requests|quota|credit|billing/i],
+	["modelBusy", /\((?:503|529)\)|overloaded|high demand|at capacity/i],
+	["modelUnknown", /not_found_error|model_not_found|model\b.{0,100}(?:does not exist|not found)/i],
+] as const;
+
+function causeOf(text: string) {
+	return MODEL_ERROR.test(text) ? CAUSES.find(([, words]) => words.test(text))?.[0] : undefined;
+}
+
+/** Gives a text as it is, or the words for the error of a model. */
+export function useWords(): (text: string) => string {
+	const { t } = useMessages(messages);
+
+	return (text) => {
+		const cause = causeOf(text);
+
+		return cause === undefined ? text : t(cause);
+	};
+}
+
 /** The report or the error of a run that ended. A long one is cut, and opens. */
 export function Outcome({ run }: { readonly run: RunView }) {
+	const { t } = useMessages(messages);
 	const text = run.error === undefined ? reportText(run.result) : whyOf(run.error);
+	const cause = causeOf(text);
+
+	if (cause !== undefined) {
+		return (
+			<>
+				<Text>{t(cause)}</Text>
+				<Fold title={t("ownWords")}>
+					<Text className={styles.raw}>{text}</Text>
+				</Fold>
+			</>
+		);
+	}
 
 	return text === "" ? null : (
 		<Message.Text>
 			<Markdown text={text} breaks />
 		</Message.Text>
+	);
+}
+
+/** A line that opens what is in it. */
+export function Fold({
+	icon,
+	title,
+	children,
+}: {
+	readonly icon?: ReactNode;
+	readonly title: string;
+	readonly children: ReactNode;
+}) {
+	const [open, setOpen] = useState(false);
+
+	return (
+		<ProgressiveDisclosure.Root open={open}>
+			<Ticker.Root active={false} className={styles.fold} live={false}>
+				<Ticker.Line
+					render={(line) => <button {...line} type="button" aria-expanded={open} onClick={() => setOpen(!open)} />}
+				>
+					<Ticker.Viewport>
+						<Ticker.Item value="title">
+							{icon}
+							{title}
+						</Ticker.Item>
+					</Ticker.Viewport>
+					<Ticker.End>{open ? <ExpandLessIcon /> : <ExpandMoreIcon />}</Ticker.End>
+				</Ticker.Line>
+			</Ticker.Root>
+			<ProgressiveDisclosure.Panel>{children}</ProgressiveDisclosure.Panel>
+		</ProgressiveDisclosure.Root>
 	);
 }
 
@@ -101,7 +196,7 @@ export function plain(markdown: string): string {
 
 /** The report as Markdown. The scripts of the kit put two spaces before each item of a list. */
 function reportText(result: unknown): string {
-	const lines = reportOf(result);
+	const lines = shownReportOf(result);
 	const isItem = (line = "") => /^ {2}\S/.test(line);
 
 	return lines
@@ -150,6 +245,45 @@ export function Time({ span }: { readonly span: Span }) {
 	if (seconds < 3600) return t("minutes", Math.floor(seconds / 60), seconds % 60);
 
 	return t("hours", Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60);
+}
+
+/**
+ * What `call` gives, read once and again at each change of `sign`, and after a pause while `isPassing` says so of the
+ * value. Undefined until the first read ends.
+ */
+export function useRead<T>(
+	access: Parameters<typeof useAction>[0],
+	call: (ctx: Context) => Promise<T>,
+	sign: string | number,
+	isPassing: (value: T) => boolean = () => false,
+) {
+	const { overlap } = useAction(access);
+	const read = useEffectEvent(() => overlap(call));
+	const readsAgain = useEffectEvent(isPassing);
+	const [answer, setAnswer] = useState<Awaited<ReturnType<typeof read>>>();
+
+	useEffect(() => {
+		let isOld = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+
+		const next = async (): Promise<void> => {
+			const got = await read();
+
+			if (isOld) return;
+			setAnswer(got);
+
+			if (got.kind !== "failed" && readsAgain(got.value)) timer = setTimeout(() => void next(), POLL_MS);
+		};
+
+		void next();
+
+		return () => {
+			isOld = true;
+			clearTimeout(timer);
+		};
+	}, [access, sign]);
+
+	return answer;
 }
 
 /** The detail of the run `key`, read again while the run goes on, and at each change of `sign`. */

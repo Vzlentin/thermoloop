@@ -96,7 +96,7 @@ export function inputCall({ records, key, run, api, context }: Caller): Call {
 
 			if (text.trim() === "") throw Vm.fail("BadArguments", "input() needs a question that is not blank");
 
-			return { kind: "input", label: labelOf(text), args: { text }, settle: false };
+			return { kind: "input", label: labelOf(text), args: { text }, question: text, settle: false };
 		},
 		async prepare(_step, id) {
 			if (run.parent !== undefined) {
@@ -109,6 +109,10 @@ export function inputCall({ records, key, run, api, context }: Caller): Call {
 			if (other !== undefined) throw new Error(`the run waits for an answer to: ${other.label}`);
 		},
 		nested: ({ args }, id) => ({ tool: TOOLS.input, args: { ...args, run: key, id } }),
-		outcome: valueOf,
+		outcome(result) {
+			const outcome = valueOf(result);
+
+			return "value" in outcome && typeof outcome.value === "string" ? { ...outcome, answer: outcome.value } : outcome;
+		},
 	};
 }

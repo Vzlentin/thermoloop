@@ -86,6 +86,8 @@ const Line = {
 	branch: opt(str()),
 	/** Whether that branch, or the one that a land got, is on main. */
 	landed: opt(bool()),
+	/** The URL of the pull request of a land. */
+	pull: opt(str()),
 };
 export const RunLine = obj(Line);
 export type RunLine = Static<typeof RunLine>;
@@ -219,6 +221,42 @@ export const BoardView = thermoloopPlugin.view("board");
 
 const RunKey = obj({ key: str() });
 
+/** What `patch` takes: a run, and the path of a file of its change. */
+const FileOfRun = { key: str(), path: str() };
+
+const Commit = str({ pattern: "^[0-9a-f]{40,64}$" });
+
+/** What the lands of a run did, from their results: `landed` is the change of the branch as main has it. */
+export const LandFacts = obj({
+	landed: opt(obj({ from: Commit, to: Commit })),
+	pull: opt(str({ pattern: "^https?://" })),
+});
+export type LandFacts = Static<typeof LandFacts>;
+
+const ChangedFile = obj({
+	path: str(),
+	/** Its path before a rename. */
+	previous: opt(str()),
+	/** How many lines. 0 for a binary file. */
+	added: int(),
+	removed: int(),
+	binary: opt(bool()),
+});
+export type ChangedFile = Static<typeof ChangedFile>;
+
+/** What the branch of a run changes, or why nobody can read it now. */
+export const RunChange = union([
+	/** `title` is the first line of the message of the commit, and `text` the rest, as Markdown. */
+	obj({ kind: lit("change"), title: str(), text: str(), files: arr(ChangedFile), pull: opt(str()) }),
+	obj({ kind: lit("away"), machine: str() }),
+	obj({ kind: lit("gone") }),
+]);
+export type RunChange = Static<typeof RunChange>;
+
+/** The unified diff of one file. `cut`: it was too large, and its end is left out. */
+export const FilePatch = obj({ text: str(), cut: bool(), binary: opt(bool()) });
+export type FilePatch = Static<typeof FilePatch>;
+
 /** The runs, for the agents of a session (`workspace` is the session) and for an owner at any place. */
 export const Runs = thermoloopPlugin.remote("runs", {
 	version: 1,
@@ -245,6 +283,10 @@ export const Runs = thermoloopPlugin.remote("runs", {
 		decline: method(obj({ key: str(), question: int() })),
 		/** What the run was asked, as Markdown. */
 		asked: method(RunKey, str()),
+		/** What the branch of the run changes since it left main, or what of it was landed. */
+		change: method(RunKey, RunChange),
+		/** The diff of one file of that change. */
+		patch: method(obj(FileOfRun), FilePatch),
 	},
 });
 
@@ -264,6 +306,9 @@ export const SessionRuns = thermoloopPlugin.remote("session-runs", {
 		answer: verbMethod("answer"),
 		stop: verbMethod("stop"),
 		asked: method(RunKey, str()),
+		/** As in `Runs`, with what the lands of the run did. */
+		change: method(obj({ key: str(), land: LandFacts }), RunChange),
+		patch: method(obj({ ...FileOfRun, land: LandFacts }), FilePatch),
 		/** The request of an open question. */
 		requestOf: method(obj({ key: str(), question: int() }), union([str<RequestId>(), nul()])),
 		/** Removes the worktrees of the run, except those with uncommitted changes. Refused while the run goes on. */
@@ -323,6 +368,18 @@ const Changed = obj({ change: obj({ repository: str(), branch: str() }) }, { ope
 /** The branch that a run left, and its repository, from the result. */
 export function changeOf(result: unknown): Static<typeof Changed>["change"] | undefined {
 	return checkValue(Changed, result) === undefined ? (result as Static<typeof Changed>).change : undefined;
+}
+
+/** The status in the result of a run. */
+export function statusOf(result: unknown): unknown {
+	return (result as { status?: unknown } | null | undefined)?.status;
+}
+
+/** The report for a page or a list, which has the branch of the change beside it. */
+export function shownReportOf(result: unknown): readonly string[] {
+	const line = `branch ${changeOf(result)?.branch}`;
+
+	return reportOf(result).filter((each) => each !== line);
 }
 
 /** The `report` of a completed run's result, else the result: a string as it is, any other value as JSON. */

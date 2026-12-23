@@ -1,5 +1,6 @@
 // The steps of a run as a tree: a line for each phase, and below it its agents and what its child runs did. An agent
 // opens beside the run.
+import { Markdown } from "@earendil-works/elanor-markdown/react";
 import { Text } from "@earendil-works/elanor-react";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { ChevronRightIcon, ExpandLessIcon, ExpandMoreIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
@@ -17,7 +18,7 @@ import type { RunDetail } from "../workflows/verbs.ts";
 import { type Branch, childrenOf, linesIn, quietOf, type Reads, treeOf } from "./branches.ts";
 import { goesOn } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { type Plain, type Shown, Time, Unread, useShown } from "./run-view.tsx";
+import { type Plain, type Shown, Time, Unread, useShown, useWords } from "./run-view.tsx";
 import styles from "./run-tree.module.css";
 
 /** Where the page shows an agent of the run, and which one it shows. */
@@ -70,7 +71,7 @@ export function Tree({
 			{children.map(([run, state]) => (
 				<Follow key={run} runs={runs} run={run} state={state} note={note} />
 			))}
-			<ul className={styles.tree} role="list">
+			<ul className={`${styles.tree} ${styles.list}`} role="list">
 				{level.branches.map((branch) => (
 					<Item key={branch.id} top branch={branch} folds={[folds, setFolds]} />
 				))}
@@ -102,8 +103,8 @@ function Follow({
 }
 
 /**
- * A line with what is below it. A phase and a child run that ended can be folded, and what works now is always open. The
- * phases inside a child run have no fold of their own.
+ * A line with what is below it. A phase, a child run and a question that ended can be folded, and what works now is
+ * always open. The phases inside a child run have no fold of their own.
  */
 function Item({
 	branch,
@@ -116,11 +117,12 @@ function Item({
 }) {
 	const { t } = useMessages(messages);
 	const { shown, open: openAgent } = useContext(Agents);
-	const { id, state, conversation, child, branches } = branch;
+	const { id, state, conversation, asked, child, branches } = branch;
 	const quiet = quietOf(branch);
 	const isPhase = top && branch.phase;
 	const isEmpty = branches.length + quiet.length === 0;
-	const canFold = conversation === undefined && state !== "now" && (child !== undefined || (isPhase && !isEmpty));
+	const isMore = child !== undefined || asked !== undefined || (isPhase && !isEmpty);
+	const canFold = conversation === undefined && state !== "now" && isMore;
 	const isOpen = !canFold || (folds.pressed.get(id) ?? (isPhase ? folds.all === true : !isEmpty));
 
 	const press = canFold
@@ -130,7 +132,7 @@ function Item({
 			: () => openAgent(conversation as ConversationKey);
 
 	return (
-		<li>
+		<li className={styles.item}>
 			<Line
 				branch={branch}
 				open={canFold ? isOpen : undefined}
@@ -138,12 +140,23 @@ function Item({
 				press={press}
 			/>
 			{isOpen && !isEmpty ? (
-				<ul role="list">
+				<ul className={styles.list} role="list">
 					{branches.map((each) => (
 						<Item key={each.id} branch={each} folds={[folds, setFolds]} />
 					))}
 					<Commands commands={quiet} />
 				</ul>
+			) : null}
+			{isOpen && asked !== undefined ? (
+				<div className={styles.asked}>
+					<Markdown text={asked.question} breaks />
+					{asked.answer === undefined ? null : (
+						<>
+							<Text className={styles.quiet}>{t("theAnswer")}</Text>
+							<Markdown text={asked.answer} breaks />
+						</>
+					)}
+				</div>
 			) : null}
 			{canFold && isOpen && isEmpty && child !== undefined ? (
 				child.kind === "ready" ? (
@@ -164,7 +177,7 @@ function Commands({ commands }: { readonly commands: readonly Branch[] }) {
 	if (commands.length === 0) return null;
 
 	return (
-		<li className={styles.commands}>
+		<li className={`${styles.item} ${styles.commands}`}>
 			<button className={styles.line} type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
 				<span className={styles.quiet}>
 					{t("commands", commands.length)}
@@ -172,9 +185,9 @@ function Commands({ commands }: { readonly commands: readonly Branch[] }) {
 				</span>
 			</button>
 			{open ? (
-				<ul role="list">
+				<ul className={styles.list} role="list">
 					{commands.map((command) => (
-						<li key={command.id}>
+						<li key={command.id} className={styles.item}>
 							<Line branch={command} />
 						</li>
 					))}
@@ -184,7 +197,14 @@ function Commands({ commands }: { readonly commands: readonly Branch[] }) {
 	);
 }
 
-const STATES = { done: "done", now: "stepNow", failed: "stateFailed", next: "stepNext" } as const;
+const STATES = {
+	done: "done",
+	now: "stepNow",
+	failed: "stateFailed",
+	short: "stepShort",
+	rejected: "stepRejected",
+	next: "stepNext",
+} as const;
 
 function Line({
 	branch: { name, phase, state, span, error, says },
@@ -200,17 +220,25 @@ function Line({
 	readonly press?: (() => void) | undefined;
 }) {
 	const { t } = useMessages(messages);
+	const words = useWords();
+	// The words of a judge say more than its state.
+	const isLoud = says === undefined && ["failed", "short", "rejected"].includes(state);
 	const Arrow = open === undefined ? ChevronRightIcon : open ? ExpandLessIcon : ExpandMoreIcon;
 
 	const content = (
 		<>
 			<span className={styles.dot} data-state={state}>
-				<span className={styles.state}>{t(STATES[state])}</span>
+				{isLoud ? null : <span className={styles.state}>{t(STATES[state])}</span>}
 			</span>
 			<span className={styles.label} data-phase={phase ? "" : undefined}>
-				<span>{name}</span> {says === undefined ? null : <span className={styles.says}>{t(says)}</span>}
+				<span>{phase ? name : t("workflow", name)}</span>{" "}
+				{isLoud || says !== undefined ? (
+					<span className={styles.says} data-state={state}>
+						{t(says ?? STATES[state])}
+					</span>
+				) : null}
 				{press === undefined ? null : <Arrow />}
-				{error === undefined ? null : <span className={styles.error}>{error}</span>}
+				{error === undefined ? null : <span className={styles.error}>{words(error)}</span>}
 			</span>
 			{span === undefined ? null : (
 				<span className={styles.time}>

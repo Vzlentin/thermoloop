@@ -6,8 +6,8 @@ import { ids } from "@earendil-works/pi-roam/v1/testing";
 import type { PageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
 import { waitFor, within } from "@testing-library/dom";
 import type { RunDetail, RunView, StepView } from "../../workflows/verbs.ts";
-import type { RunRow } from "./doors.ts";
-import { type App, ASKED, errorsOf, isSeen, main, openApp, pressInBar, seen } from "./page.tsx";
+import type { AskedStep, RunChange, RunRow } from "./doors.ts";
+import { type App, type AppOptions, ASKED, errorsOf, isSeen, main, openApp, pressInBar, seen } from "./page.tsx";
 
 const KEY = "judge-12";
 const T0 = Date.UTC(2025, 0, 1, 9, 0, 0);
@@ -93,8 +93,9 @@ async function opened(
 	detail: RunDetail,
 	row?: Parameters<App["setRun"]>[1],
 	others: readonly RunDetail[] = [CHILD, LANDED],
+	more: Pick<AppOptions, "change" | "patches" | "othersRead"> = {},
 ): Promise<App> {
-	app = await openApp({ detail, others, ...(row === undefined ? {} : { row }) });
+	app = await openApp({ detail, others, ...(row === undefined ? {} : { row }), ...more });
 	const { page } = app;
 
 	await pressInBar(page, "Runs");
@@ -524,10 +525,10 @@ it("says why a child run failed when none of its agents did, with what it did be
 	const { page: on } = await opened({ ...TREE, steps }, undefined, [failed]);
 
 	await waitFor(() => itemOf(phases()[0]!, "reviewer"));
-	const line = itemOf(phases()[0]!, "thermoloop");
+	const line = itemOf(phases()[0]!, "git fell over");
 
 	assert.match(said(line), /failed/i);
-	assert.ok(said(line).includes("git fell over"));
+	assert.match(said(line), /review/i);
 	assert.ok(!said(line).includes("child run loop"), "without the key of the child run");
 	itemOf(itemOf(line, "review, round 1"), "reviewer");
 	assert.deepEqual(errorsOf(on), []);
@@ -558,6 +559,13 @@ it("shows two turns of one conversation in one phase as one line, and what a rev
 	assert.deepEqual(errorsOf(on), []);
 });
 
+/** What a judge reports: its verdict, then each finding. */
+const REASONS = [
+	"Not ready to merge: 5 of the 7 checks passed.",
+	"  1 / 0 gives Infinity.",
+	"  The docs do not name it.",
+];
+
 it("shows what a judge said, from the status of its child run", async () => {
 	const judge = (key: string, status: string): RunDetail => ({
 		run: {
@@ -567,7 +575,7 @@ it("shows what a judge said, from the status of its child run", async () => {
 			state: "completed",
 			endedAt: T0 + 9 * MINUTE,
 			exit: status === "judged" ? 0 : 1,
-			result: { status, report: ["The words of the judge."] },
+			result: { status, report: REASONS },
 		},
 		steps: [agentStep(1, "judge", "judge", 0, 9)],
 		log: [],
@@ -592,6 +600,11 @@ it("shows what a judge said, from the status of its child run", async () => {
 	assert.doesNotMatch(words(0), /approved/);
 	assert.doesNotMatch(words(1), /approved|asked for changes/);
 	assert.doesNotMatch(words(2), /asked for changes/);
+	const [rejected, judged] = [said(phases()[0]!), said(phases()[2]!)];
+
+	assert.match(judged, /done/i);
+	assert.doesNotMatch(rejected, /done/i, "one that rejected has another state");
+	assert.equal(REASONS.filter((reason) => rejected.includes(reason.trim())).length, 1, "one line of reason");
 	assert.deepEqual(errorsOf(on), []);
 });
 
@@ -746,5 +759,414 @@ it("says the error of a run that failed, without Stop", async () => {
 
 	await waitFor(() => assert.match(besideSteps(), /Failed.*the checks failed/));
 	assert.ok(on.screen.queryByRole("button", { name: /stop/i }) === null, "no Stop after a failure");
+	assert.deepEqual(errorsOf(on), []);
+});
+
+/** The smallest elements in `where` that a person can see and whose words match `words`. */
+function shows(where: HTMLElement, words: RegExp): HTMLElement[] {
+	const has = (element: Element) => words.test(element.textContent ?? "");
+
+	return [...where.querySelectorAll<HTMLElement>("*")].filter(
+		(each) => has(each) && ![...each.children].some(has) && isSeen(each),
+	);
+}
+
+/** Whether `first` comes before `second` on the page. */
+const isBefore = (first: Element, second: Element) =>
+	(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+
+/** The heading `name`, once it is there. A search by its role is slow while it is not. */
+async function headingOf(name: string): Promise<HTMLElement> {
+	return waitFor(() => {
+		const found = [...main().querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")].find(
+			(each) => each.textContent?.trim() === name && isSeen(each),
+		);
+
+		assert.ok(found !== undefined, `a heading ${name}`);
+
+		return found;
+	});
+}
+
+const CHANGED = {
+	kind: "change",
+	title: "feat: read 3 km as one number",
+	text: "The parser took two.\n\n- the units\n- the tests",
+	files: [
+		{ path: "src/units.ts", added: 12, removed: 3 },
+		{ path: "docs/guide.md", previous: "docs/old.md", added: 45, removed: 67 },
+	],
+} satisfies RunChange;
+
+const PATCHES = {
+	"src/units.ts": {
+		text: `diff --git a/src/units.ts b/src/units.ts
+index 1111111..2222222 100644
+--- a/src/units.ts
++++ b/src/units.ts
+@@ -1,2 +1,2 @@
+ const unit = "km";
+-const factor = 1;
++const factor = 1000;
+`,
+		cut: false,
+	},
+};
+
+/** The control that opens the changes of the file whose name is `name`. */
+function fileOf(name: string): HTMLElement {
+	const found = [...main().querySelectorAll<HTMLElement>("button, a")].filter((each) =>
+		each.textContent?.includes(name),
+	);
+
+	assert.equal(found.length, 1, `one control for ${name}`);
+
+	return found[0]!;
+}
+
+it("says above the steps what the run changed, with its files and their counts", async () => {
+	const { page: on } = await opened(ENDED, { branch: "feat/x" }, undefined, { change: CHANGED });
+	const title = await headingOf(CHANGED.title);
+	const steps = await headingOf("Steps");
+
+	await waitFor(() => assert.equal(shows(main(), /^the units$/).length, 1, "the text is Markdown"));
+	const text = shows(main(), /^the units$/)[0]!;
+
+	assert.equal(shows(main(), /The parser took two\./).length, 1);
+	const [units, guide] = [fileOf("units.ts"), fileOf("guide.md")];
+
+	assert.match(units.textContent ?? "", /\b12\b.*\b3\b/);
+	assert.match(guide.textContent ?? "", /\b45\b.*\b67\b/);
+	for (const [first, second] of [
+		[title, text],
+		[text, units],
+		[units, steps],
+		[guide, steps],
+	] as const)
+		assert.ok(isBefore(first, second), `${first.textContent} before ${second.textContent}`);
+	assert.deepEqual(called(on, /^patch$/), [], "no diff before a press");
+	assert.deepEqual(errorsOf(on), []);
+});
+
+it("opens the changes of a file with a press, closes them with the way back, and has an address for them", async () => {
+	const { page: on } = await opened(ENDED, { branch: "feat/x" }, undefined, { change: CHANGED, patches: PATCHES });
+	const line = /const factor = 1000;/;
+
+	await headingOf(CHANGED.title);
+	await on.user.click(fileOf("units.ts"));
+	await waitFor(() => assert.match(text(), line));
+	assert.match(text(), /const factor = 1;/);
+	assert.match(text(), /const unit = "km";/);
+	const [patch] = on.log.calls.filter(({ method }) => method === "patch");
+
+	assert.deepEqual(patch?.args, { key: KEY, path: "src/units.ts" });
+	// The width of the page decides whether both show, and a stand-in has no width.
+	assert.equal(within(main()).getAllByRole("heading", { name: RUN.title, hidden: true }).length, 1, "the run stays");
+	const address = on.history.url;
+
+	await on.user.click(within(main()).getAllByRole("button", { name: "Back to the run" })[0]!);
+	await waitFor(() => assert.doesNotMatch(text(), line));
+	await headingOf(CHANGED.title);
+	assert.notEqual(on.history.url, address);
+	assert.deepEqual(errorsOf(on), []);
+
+	await app?.close();
+	app = await openApp({ detail: ENDED, row: { branch: "feat/x" }, change: CHANGED, patches: PATCHES, address });
+	await waitFor(() => assert.match(text(), line));
+	assert.deepEqual(errorsOf(app.page), []);
+});
+
+for (const [name, change, sentence] of [
+	["the machine of the run is away", { kind: "away", machine: "Studio" }, /Studio/],
+	["the branch is gone", { kind: "gone" }, /branch.*\bgone\b/i],
+] as const)
+	it(`says in one sentence that ${name}, with the result and the steps still there`, async () => {
+		const { page: on } = await opened(ENDED, { branch: "feat/x" }, undefined, { change });
+
+		await waitFor(() => assert.equal(shows(main(), sentence).length, 1));
+		assert.match(shows(main(), sentence)[0]?.textContent?.trim() ?? "", /^[^.]+\.$/, "one sentence");
+		assert.match(block("Result").textContent ?? "", /Ready to merge\./);
+		assert.match(block("Steps").textContent ?? "", /Review the diff/);
+		assert.deepEqual(errorsOf(on), []);
+	});
+
+it("shows what changed once the machine of the run is back, without a press, and then reads it no more", async () => {
+	let change: RunChange = { kind: "away", machine: "Studio" };
+	const { page: on } = await opened(ENDED, { branch: "feat/x" }, undefined, { change: () => change });
+
+	await waitFor(() => assert.equal(shows(main(), /Studio/).length, 1));
+	change = CHANGED;
+	await waitFor(() => assert.ok(fileOf("units.ts")), { timeout: 15_000 });
+	assert.equal(shows(main(), /Studio/).length, 0);
+	const reads = called(on, /^change$/).length;
+
+	await new Promise((resolve) => setTimeout(resolve, 6_000));
+	assert.equal(called(on, /^change$/).length, reads);
+	assert.deepEqual(errorsOf(on), []);
+});
+
+it("says that no file changed, under the title of the block, for a run without a commit", async () => {
+	const change: RunChange = { kind: "change", title: "", text: "", files: [] };
+	const { page: on } = await opened(ENDED, { branch: "feat/x" }, undefined, { change });
+
+	await waitFor(() => assert.equal(shows(main(), /^No file changed\.$/).length, 1));
+	assert.ok(await headingOf("What changed"));
+	assert.deepEqual(errorsOf(on), []);
+});
+
+/** The links of the page to `url`. */
+const linksTo = (url: string) =>
+	within(main())
+		.queryAllByRole("link")
+		.filter((link) => link.getAttribute("href") === url);
+
+it("links the pull request of a change", async () => {
+	const pull = "https://github.com/o/r/pull/7";
+	const { page: on } = await opened(ENDED, { branch: "feat/x" }, undefined, { change: { ...CHANGED, pull } });
+
+	await waitFor(() => assert.ok(linksTo(pull).length > 0));
+	assert.deepEqual(errorsOf(on), []);
+});
+
+it("says on the page of its run that a land stopped, or that it is on main with its pull request", async () => {
+	const says = "The check fell over: fix the branch.";
+	const pull = "https://github.com/o/r/pull/7";
+	const { page: on, setRun } = await opened(ENDED, withLand({ short: "stopped", says }));
+
+	assert.match(text(), /Not landed/);
+	assert.equal(seen(main(), says), 1);
+	setRun(ENDED, withLand({ says: "Landed.", landed: true, pull }, { landed: true }));
+	await waitFor(() => assert.match(text(), /Landed on main/));
+	assert.doesNotMatch(text(), /Not landed/);
+	assert.ok(linksTo(pull).length > 0, "a link to the pull request");
+	setRun(ENDED, withLand({ says: "Landed.", landed: true }, { landed: true }));
+	await waitFor(() => assert.equal(linksTo(pull).length, 0));
+	assert.match(text(), /Landed on main/);
+	assert.deepEqual(errorsOf(on), []);
+});
+
+it("says in the last phase of a land that stopped that it did not pass, and why", async () => {
+	const says = "The check fell over: fix the branch.";
+	const row = withLand({ short: "stopped", says });
+	const sh = DETAIL.steps[0]!;
+	const land: RunDetail = {
+		run: {
+			...goingOn,
+			key: "land-1",
+			workflow: "land",
+			title: "land feat/x",
+			state: "completed",
+			phase: "checks",
+			phaseNumber: 2,
+			next: ["merge", "cleanup"],
+			endedAt: T0 + 9 * MINUTE,
+			exit: 1,
+			result: { status: "stopped", report: [says] },
+		},
+		steps: [
+			{ ...sh, phase: "rebase" },
+			agentStep(2, "land", "checks", 1, 2),
+			{ ...sh, id: 3, label: "npm test", phase: "checks", state: "failed", error: "exited with 1" },
+		],
+		log: [],
+	};
+	const { page: on } = await opened(ENDED, row, [land]);
+
+	await on.user.click(within(main()).getByRole("button", { name: "Open the landing" }));
+	await headingOf("land feat/x");
+	await waitFor(() => assert.equal(phases().length, 2));
+	const [rebase, checks] = phases().map(said);
+	const notPassed = /stopped|failed|not pass/i;
+
+	assert.match(checks!, notPassed);
+	assert.doesNotMatch(checks!, /done/i);
+	assert.ok(checks!.includes(says), "with the reason");
+	assert.match(rebase!, /done/i);
+	assert.doesNotMatch(rebase!, notPassed);
+	assert.deepEqual(errorsOf(on), []);
+});
+
+it("marks the CI of main, and not the cleanup, after a land that left main red", async () => {
+	const red = "The CI of main at 1234567 is red (https://github.com/o/r/runs/1): fix main, since land reverts nothing.";
+	const land: RunDetail = {
+		run: {
+			...goingOn,
+			key: "land-1",
+			workflow: "land",
+			title: "land feat/x",
+			state: "completed",
+			endedAt: T0 + 9 * MINUTE,
+			exit: 1,
+			result: { status: "landed-red", report: ["Landed feat/x on main at 1234567.", red] },
+		},
+		steps: ["merge", "CI of main", "cleanup"].map((phase, index) => agentStep(index + 1, `a${index}`, phase, 0, 1)),
+		log: [],
+	};
+	const { page: on } = await opened(land);
+	const [merge, ci, cleanup] = phases().map(said);
+
+	assert.match(ci!, /Did not pass/);
+	assert.ok(ci!.includes(red), "with the reason");
+	for (const line of [merge!, cleanup!]) assert.doesNotMatch(line, /Did not pass/);
+	assert.deepEqual(errorsOf(on), []);
+});
+
+it("shows a command of Git only when it failed and is the reason that its phase failed", async () => {
+	const sh = { ...DETAIL.steps[0]!, phase: "check the goal", state: "failed" } as const;
+	const { page: on } = await opened({
+		run: { ...TREE.run, state: "failed", endedAt: T0 + MINUTE, error: "git push failed: no route to host" },
+		steps: [
+			{ ...sh, label: "gh pr view feat/x", error: "gh pr failed: no pull request" },
+			{ ...sh, id: 2, label: "git push -q origin main", error: "git push failed: no route to host" },
+			{ ...sh, id: 3, label: 'sh -c cd "$1" || exit cleanup /work', state: "done" },
+		],
+		log: [],
+	});
+
+	await on.user.click(await on.screen.findByRole("button", { name: /1 command/ }));
+	await on.screen.findByText("git push -q origin main");
+	assert.doesNotMatch(text(), /gh pr view|sh -c/);
+	assert.deepEqual(errorsOf(on), []);
+});
+
+for (const [what, patch, sentence] of [
+	["binary", { text: "Binary files a/x and b/x differ\n", cut: false, binary: true }, /This file is binary/],
+	["cut", { text: "@@ -1 +1 @@\n+one\n", cut: true }, /only the start/],
+] as const)
+	it(`says that the changes of a file are ${what}`, async () => {
+		const patches = { "src/units.ts": patch };
+		const { page: on } = await opened(ENDED, { branch: "feat/x" }, undefined, { change: CHANGED, patches });
+
+		await headingOf(CHANGED.title);
+		await on.user.click(fileOf("units.ts"));
+		await waitFor(() => assert.equal(shows(main(), sentence).length, 1));
+		assert.deepEqual(errorsOf(on), []);
+	});
+
+it("keeps a question that was answered as a folded line between the steps, which opens to all of it", async () => {
+	const question: AskedStep = {
+		id: 3,
+		kind: "input",
+		label: "Which colour?",
+		question: "Which colour?\n\n- warm\n- much colder",
+		answer: "Cobalt, please",
+		phase: "check the goal",
+		state: "done",
+		startedAt: T0 + 8 * MINUTE,
+		endedAt: T0 + 9 * MINUTE,
+	};
+	const steps = [
+		agentStep(2, "planner", "check the goal", 0, 8),
+		question,
+		agentStep(4, "critic", "check the goal", 9, 10),
+		agentStep(5, "implementer", "write the page", 10),
+	];
+	const { page: on } = await opened({ ...TREE, steps });
+
+	await waitFor(() => assert.equal(below(phases()[0]!).length, 3));
+	const [before, asked, after] = below(phases()[0]!);
+
+	assert.ok(said(before!).includes("planner"));
+	assert.ok(said(after!).includes("critic"));
+	assert.equal(shows(main(), /much colder/).length + shows(main(), /Cobalt/).length, 0, "it is folded");
+	await on.user.click(foldOf(asked!));
+	await waitFor(() => assert.equal(shows(asked!, /Cobalt, please/).length, 1));
+	await waitFor(() => assert.equal(shows(asked!, /^much colder$/).length, 1, "the question is Markdown"));
+	await on.user.click(foldOf(asked!));
+	await waitFor(() => assert.equal(shows(main(), /Cobalt/).length, 0));
+	assert.deepEqual(errorsOf(on), []);
+});
+
+it("names the branch once, beside its change and not in the result", async () => {
+	const result = { ...(ENDED.run.result as object), report: ["Ready to merge.", "branch feat/x"] };
+	const { page: on } = await opened({ ...ENDED, run: { ...ENDED.run, result } }, { branch: "feat/x" });
+
+	await waitFor(() => assert.match(block("Result").textContent ?? "", /Ready to merge\./));
+	assert.doesNotMatch(block("Result").textContent ?? "", /feat\/x/);
+	assert.equal(shows(main(), /feat\/x/).length, 1);
+	assert.deepEqual(errorsOf(on), []);
+});
+
+for (const [provider, raw] of [
+	["Anthropic", '401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}'],
+	["OpenAI", "OpenAI API error (401): 401 Incorrect API key provided: sk-1234."],
+] as const)
+	it(`says in words that ${provider} refused the key, with its own words in a fold`, async () => {
+		const error = `child run loop failed: ${raw}`;
+		const run = { ...RUNNING.run, state: "failed", endedAt: T0 + 300_000, error } as const;
+		const { page: on } = await opened({ ...RUNNING, run });
+		const refused = /The model refused the key/;
+
+		await waitFor(() => assert.equal(shows(main(), refused).length, 1));
+		const why = shows(main(), refused)[0]?.closest("section");
+		const own = () => shows(main(), /authentication_error|Incorrect API key/).length;
+
+		assert.ok(why);
+		assert.equal(own(), 0);
+		const fold = why.querySelector<HTMLElement>("button[aria-expanded=false]");
+
+		assert.ok(fold, "a closed fold");
+		await on.user.click(fold);
+		await waitFor(() => assert.equal(own(), 1));
+		assert.deepEqual(errorsOf(on), []);
+	});
+
+it("does not take another error with that number for a refused key", async () => {
+	const error = "1 of 401 tests failed";
+	const { page: on } = await opened({ ...RUNNING, run: { ...RUNNING.run, state: "failed", endedAt: T0, error } });
+
+	await waitFor(() => assert.match(besideSteps(), /1 of 401 tests failed/));
+	assert.doesNotMatch(text(), /refused the key/);
+	assert.deepEqual(errorsOf(on), []);
+});
+
+it("calls a child review by a word that a person knows, also while it loads", async () => {
+	const read = Promise.withResolvers<void>();
+	const review: RunDetail = {
+		run: { ...CHILD.run, key: "loop", workflow: "thermoloop", title: "The review" },
+		steps: [agentStep(1, "reviewer", "round 1", 0)],
+		log: [],
+	};
+	const { endedAt: _ended, ...step } = childStep(1, "thermoloop", "check the branch", "loop");
+	const detail: RunDetail = {
+		run: { ...TREE.run, phase: "check the branch", next: [] },
+		steps: [{ ...step, state: "running" }],
+		log: [],
+	};
+
+	try {
+		const { page: on } = await opened(detail, undefined, [review], { othersRead: read.promise });
+
+		await waitFor(() => assert.ok(called(on, /^show$/).includes("loop")));
+		assert.doesNotMatch(text(), /thermoloop/i);
+		assert.match(block("Steps").textContent ?? "", /review/i);
+		read.resolve();
+		await waitFor(() => itemOf(phases()[0]!, "reviewer"));
+		assert.doesNotMatch(text(), /thermoloop/i);
+		assert.deepEqual(errorsOf(on), []);
+	} finally {
+		read.resolve();
+	}
+});
+
+it("has no line and no count for a command that only reads the current commit", async () => {
+	const sh = DETAIL.steps[0]!;
+	const head = "git rev-parse HEAD";
+	const { endedAt: _ended, ...running } = sh;
+	const { page: on } = await opened({
+		...TREE,
+		steps: [
+			{ ...sh, phase: "check the goal" },
+			{ ...sh, id: 2, label: head, phase: "check the goal" },
+			agentStep(3, "planner", "check the goal", 0, 8),
+			agentStep(4, "implementer", "write the page", 8),
+			{ ...running, id: 5, label: head, phase: "write the page", state: "running" },
+		],
+	});
+
+	await waitFor(() => assert.equal(below(phases()[1]!).length, 1, "the agent alone"));
+	await on.user.click(await on.screen.findByRole("button", { name: /1 command/ }));
+	await on.screen.findByText(/git fetch origin/);
+	assert.ok(!text().includes(head));
 	assert.deepEqual(errorsOf(on), []);
 });

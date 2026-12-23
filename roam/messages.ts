@@ -1,5 +1,8 @@
 import { thermoloopPlugin } from "./plugin.ts";
 
+/** The name of a workflow for a person. A run without a text has it as its title. */
+const workflow = (name: string) => (name === "thermoloop" ? "review" : name);
+
 /** The texts that people read. */
 export const messages = thermoloopPlugin.messages({
 	en: {
@@ -24,8 +27,9 @@ export const messages = thermoloopPlugin.messages({
 		runHidden: "You cannot see this run.",
 		runLoading: "Loading the run…",
 		runGone: "This run is gone, with its session.",
-		newsQuestion: (title: string) => `The run “${title}” asks a question.`,
-		newsEnd: (title: string) => `The run “${title}” ended.`,
+		newsQuestion: (title: string) => `The run “${workflow(title)}” asks a question.`,
+		newsEnd: (title: string) => `The run “${workflow(title)}” ended.`,
+		workflow,
 		runUnread: "The run could not be read. Trying again.",
 		stateRunning: "Working",
 		stateAway: (machine: string) => `Waiting for ${machine}`,
@@ -38,10 +42,19 @@ export const messages = thermoloopPlugin.messages({
 		step: (step: number, total: number) => `Step ${step} of ${total}`,
 		stepNow: "Works now",
 		stepNext: "To come",
+		stepShort: "Did not pass",
+		stepRejected: "Turned down",
 		noSteps: "It has no steps.",
 		saidYes: "approved",
 		saidFix: "asked for changes",
 		saidDecide: "needs a decision",
+		saidAnswer: "answered",
+		theAnswer: "The answer",
+		modelKey: "The model refused the key",
+		modelLimit: "The model has no limit or credit left",
+		modelBusy: "The model is overloaded",
+		modelUnknown: "The provider does not know the model",
+		ownWords: "The error in full",
 		tickRuns: "See the runs",
 		tickRunsWrite: "Start runs",
 		tickBoard: "See the board",
@@ -92,7 +105,17 @@ export const messages = thermoloopPlugin.messages({
 		why: "Why it failed",
 		asked: "What was asked",
 		askedNothing: "Nothing: this workflow takes no arguments, or got none.",
-		branch: "Branch",
+		change: "What changed",
+		changeLoading: "Reading what changed…",
+		changeAway: (machine: string) => `What changed shows when ${machine} is back.`,
+		changeGone: "The branch is gone, so nobody can see what changed.",
+		noFiles: "No file changed.",
+		lines: (added: number, removed: number) => `+${added} −${removed}`,
+		binary: "binary",
+		fileBinary: "This file is binary, so it has no lines to show.",
+		fileCut: "This is only the start: the changes of this file are too long to show.",
+		fileLoading: "Reading the changes…",
+		pull: "Pull request",
 		land: "Land",
 		landAgain: "Land again",
 		landing: "Landing on main",

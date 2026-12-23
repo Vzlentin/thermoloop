@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentCall } from "../host.ts";
-import type { RunDetail, RunView, StartRequest } from "../verbs.ts";
+import type { RunDetail, RunView, StartRequest, StepView } from "../verbs.ts";
 
 /** What the fake model of a host under test does with one agent turn. */
 export type FakeTurn = Pick<AgentCall, "prompt"> & { readonly model: string | undefined };
@@ -36,6 +36,9 @@ export interface ConformanceCase {
 }
 
 const WAIT = 60_000;
+
+/** A step of the kind `input` has the whole question. */
+type AskedStep = StepView & { readonly question?: string };
 
 async function until(host: HostUnderTest, key: string, done: (detail: RunDetail) => boolean): Promise<RunDetail> {
 	const end = Date.now() + WAIT;
@@ -349,6 +352,26 @@ return { out, failed: failed.error, yes: await ok("true"), no: await ok(["false"
 			await assert.rejects(host.answer("ask", id, "too late"));
 			await host.answer("ask", second.run.question?.id ?? 0, "yes");
 			assert.deepEqual(await resultOf(host, "ask"), ["this one", "yes"]);
+		},
+	},
+	{
+		name: "keeps the whole text of a question and of its answer in its step, also over a restart",
+		async run(host) {
+			const question = `Which ${"very ".repeat(30)}long name?\n\n- **one**\n- two`;
+			const answer = `The ${"very ".repeat(30)}long one.\n\nNot the other.`;
+			const asked = async () =>
+				(await host.show("whole")).steps.map(({ kind, question, answer }: AskedStep) => ({ kind, question, answer }));
+			const command = { kind: "sh", question: undefined, answer: undefined };
+
+			await host.start(script(host, "whole", `await sh("true"); return input(args.question);`, { question }));
+			const { run } = await until(host, "whole", ({ run: { state } }) => state === "waiting");
+
+			assert.deepEqual(await asked(), [command, { kind: "input", question, answer: undefined }]);
+			await host.answer("whole", run.question?.id ?? 0, answer);
+			assert.equal(await resultOf(host, "whole"), answer);
+			assert.deepEqual(await asked(), [command, { kind: "input", question, answer }]);
+			await host.restart();
+			assert.deepEqual(await asked(), [command, { kind: "input", question, answer }]);
 		},
 	},
 	{
