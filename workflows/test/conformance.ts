@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentCall } from "../host.ts";
-import type { RunDetail, RunView, StartRequest, StepView } from "../verbs.ts";
+import type { RunDetail, RunView, StartRequest, StepView, Verbs } from "../verbs.ts";
 
 /** What the fake model of a host under test does with one agent turn. */
 export type FakeTurn = Pick<AgentCall, "prompt"> & { readonly model: string | undefined };
+
 export type FakeAnswer = { readonly text: string } | { readonly result: unknown } | { readonly fail: string };
 
 /** A real host on a fake model. `answer` decides each turn from its prompt, so the order of parallel turns is free. */
@@ -25,6 +27,10 @@ export interface HostUnderTest {
 	show(key: string, wait?: number): Promise<RunDetail>;
 	answer(key: string, question: number, text: string): Promise<RunView>;
 	stop(key: string): Promise<RunView>;
+	/** What a person reads of a run. */
+	readonly person: {
+		readonly [V in "asked" | "change" | "patch"]: (input: Parameters<Verbs[V]>[0]) => ReturnType<Verbs[V]>;
+	};
 	/** Ends the process that holds the runs, without a clean end when the host can, and opens the same store again. */
 	restart(): Promise<void>;
 	/** Whether no work of the host needs a process now (`wake().active` of pi-durable is false). */
@@ -99,6 +105,11 @@ const script = (host: HostUnderTest, key: string, program: string, args?: Record
 	...(args === undefined ? {} : { args }),
 });
 
+/** Commits two files on a branch of its own. */
+const CHANGES = `export const meta = { args: { item: { type: "text" } }, worktree: true, exit: { done: 0 } };
+await sh("printf 'one\\\\ntwo\\\\n' > a.txt && echo new > b.txt && git add -A && git commit -q -m 'feat: count to two'");
+return { status: "done", report: ["Ready."] };`;
+
 const LOOP = `
 const seen = [await agent("build: " + args.item)];
 for (let round = 1; round <= 3; round++) {
@@ -112,6 +123,36 @@ return seen;`;
 
 /** The behaviour that every host of the workflows must have. */
 export const CONFORMANCE: readonly ConformanceCase[] = [
+	{
+		name: "gives a person what a run was asked, what it changed, and the diff of one file",
+		async run(host) {
+			const git = (...args: string[]) => execFileSync("git", args, { cwd: host.cwd, stdio: "pipe" });
+
+			git("init", "-q", "-b", "main");
+			git("config", "user.name", "Test");
+			git("config", "user.email", "test@example.com");
+			await writeFile(join(host.cwd, "a.txt"), "one\n");
+			git("add", "a.txt");
+			git("commit", "-q", "-m", "chore: start");
+			await host.start(script(host, "changes", CHANGES, { item: "Count to **two**." }));
+			await resultOf(host, "changes");
+
+			assert.equal(await host.person.asked({ key: "changes" }), "Count to **two**.");
+			const change = await host.person.change({ key: "changes" });
+
+			assert.ok(change.kind === "change", JSON.stringify(change));
+			assert.equal(change.title, "feat: count to two");
+			assert.deepEqual(
+				change.files.map(({ path, added, removed }) => [path, added, removed]),
+				[
+					["a.txt", 1, 0],
+					["b.txt", 1, 0],
+				],
+			);
+			assert.match((await host.person.patch({ key: "changes", path: "a.txt" })).text, /^\+two$/m);
+			await assert.rejects(host.person.patch({ key: "changes", path: "c.txt" }), /not in the change/);
+		},
+	},
 	{
 		name: "resumes a loop of agents after a restart and runs no finished step again",
 		async run(host) {
@@ -266,6 +307,7 @@ export const CONFORMANCE: readonly ConformanceCase[] = [
 				join(host.cwd, ".workflows", "config.json"),
 				JSON.stringify({ roles: { judge: { model: usual }, fixer: { model: other }, critic: { model: other } } }),
 			);
+
 			const starts = {
 				named: { judge: { model: other } },
 				every: { "*": { model: other } },
@@ -369,8 +411,10 @@ return { out, failed: failed.error, yes: await ok("true"), no: await ok(["false"
 		async run(host) {
 			const question = `Which ${"very ".repeat(30)}long name?\n\n- **one**\n- two`;
 			const answer = `The ${"very ".repeat(30)}long one.\n\nNot the other.`;
+
 			const asked = async () =>
 				(await host.show("whole")).steps.map(({ kind, question, answer }: AskedStep) => ({ kind, question, answer }));
+
 			const command = { kind: "sh", question: undefined, answer: undefined };
 
 			await host.start(script(host, "whole", `await sh("true"); return input(args.question);`, { question }));
@@ -444,6 +488,7 @@ return { out, failed: failed.error, yes: await ok("true"), no: await ok(["false"
 		name: "gives a completed run the exit code of its status, also after a restart",
 		async run(host) {
 			const meta = `export const meta = { args: { status: { type: "string" } }, exit: { good: 0, bad: 7 } };`;
+
 			const codes = async () => [
 				(await host.show("bad", WAIT)).run.exit,
 				(await host.show("other", WAIT)).run.exit,
@@ -528,6 +573,7 @@ phase("a"); phase("a"); await input("at a"); return refused;`,
 			const refused = await resultOf(host, "phases-same");
 
 			assert.ok(Array.isArray(refused) && refused.length === 3);
+
 			for (const message of refused) assert.match(message, /phase got bad arguments/);
 		},
 	},

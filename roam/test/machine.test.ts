@@ -163,6 +163,7 @@ function startsRun(host: RoamHost, request: ReturnType<typeof inline>): string[]
 it("lets an agent whose bash is on the second machine start a run, which works there", () =>
 	onStudio(async (host, studio) => {
 		const chat = await makeSession(host, studio.project);
+
 		const prompts = startsRun(
 			host,
 			inline(studio, "from-there", `return "RAN " + await sh(${JSON.stringify(WHERE)});`),
@@ -196,6 +197,7 @@ it("refuses a run of an agent on the second machine that has no bash there", () 
 it("refuses a run on a machine that the agents of the session may not use, whatever their worker says", () =>
 	onStudio(async (host, studio) => {
 		const chat = await makeSession(host, studio.project);
+
 		const start = () =>
 			host.server.host.root(
 				async (ctx) =>
@@ -403,6 +405,7 @@ it("starts an agent again when the link of the server drops before Pi Roam place
 it("fails an agent at once for an error that is not of the link", () =>
 	onStudio(async (host, studio) => {
 		await host.start(inline(studio, "no-model", `return agent("Work.", { model: "faux/none" });`), studio.project);
+
 		const { run } = await eventually(
 			() => host.show("no-model"),
 			({ run: { state } }) => state !== "running",

@@ -71,7 +71,7 @@ function oauthSettings({ authServerMetadataUrl, ...oauth }: McpOAuthConfig): Mcp
 /** The state of the server `name` at `serverUrl` in `agentDir/mcp-auth.json`, under the key that Pi gives it. */
 function serverStore(agentDir: string, name: string, serverUrl: string): McpOAuthServerStore {
 	const path = join(agentDir, "mcp-auth.json");
-	const key = `${mcpNamespace(name)}|${new URL(serverUrl)}`;
+	const key = `${mcpNamespace(name)}|${new URL(serverUrl).href}`;
 	// SAFETY: as in Pi, a state is kept as it is; pi-mcp checks its URL before it uses it.
 	const read = () => (readJsonFile(path) ?? {}) as Record<string, McpOAuthState>;
 

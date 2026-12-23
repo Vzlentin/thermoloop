@@ -21,6 +21,7 @@ describe("/subagent", () => {
 	onPi("shows and steers the chosen subagent in the terminal of Pi, then gives the chat back", async (pi) => {
 		const { terminal } = pi.ui;
 		const write = vi.spyOn(terminal.terminal, "write");
+
 		const shows = (text: string) =>
 			vi.waitFor(() => expect(terminal.screen().join("\n")).toContain(text), { timeout: 30_000 });
 
@@ -42,12 +43,14 @@ describe("/subagent", () => {
 
 		// Between two alternate screens, the main screen of the terminal gets no text.
 		const written = write.mock.calls.map(([data]) => data).join("");
+
 		const between = written
 			.split("\x1b[?1049l")
 			.slice(1)
 			.map((rest) => rest.split("\x1b[?1049h")[0] ?? "");
 
 		expect(between).toHaveLength(2);
+
 		// oxlint-disable-next-line no-control-regex -- the control sequences of the terminal.
 		for (const text of between) expect(text.replace(/\x1b\[[?>=<]?[\d;]*[a-zA-Z]/g, "")).toBe("");
 	});

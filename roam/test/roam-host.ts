@@ -55,6 +55,7 @@ const COMPILED = join(ROOT, "node_modules", ".cache", "roam-tests");
 // Each server builds all plugins with esbuild. Its garbage collector and its threads took most of the CPU of a run, and
 // the test files run side by side.
 process.env.GOGC ??= "800";
+
 process.env.GOMAXPROCS ??= "4";
 
 /** A request to the model, with the system prompt. */
@@ -89,12 +90,15 @@ function install(): string {
 	const folder = realpathSync(mkdtempSync(join(tmpdir(), "thermoloop-installed-")));
 
 	process.once("exit", () => rmSync(folder, { recursive: true, force: true }));
+
 	// A plugin cannot import the contracts of the running Pi Roam when that is in the node_modules of the plugin.
 	for (const path of INSTALLED) cpSync(join(ROOT, path), join(folder, "thermoloop", path), { recursive: true });
+
 	// Pi Roam refuses a plugin inside another one.
 	for (const name of FAKES) {
 		cpSync(fileURLToPath(new URL(name, import.meta.url)), join(folder, name), { recursive: true });
 	}
+
 	installed = folder;
 
 	return folder;
@@ -192,6 +196,12 @@ export async function openRoamHost(): Promise<RoamHost> {
 		answer: (key, question, text) =>
 			asOwner(async (ctx) => (await ctx.get(Runs, { workspace: pi })).answer({ key, question, text }, ctx)),
 		stop: (key) => asOwner(async (ctx) => (await ctx.get(Runs, { workspace: pi })).stop({ key }, ctx)),
+		person: {
+			asked: (input) => asOwner(async (ctx) => (await ctx.get(Runs, { workspace: pi })).asked(input, ctx)),
+			change: ({ key }) => asOwner(async (ctx) => (await ctx.get(Runs, { workspace: pi })).change({ key }, ctx)),
+			patch: ({ key, path }) =>
+				asOwner(async (ctx) => (await ctx.get(Runs, { workspace: pi })).patch({ key, path }, ctx)),
+		},
 		sessions: async () => (await processes()).map(({ session }) => session),
 		async restartServer() {
 			server = await server.restart(context);

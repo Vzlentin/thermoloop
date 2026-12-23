@@ -14,7 +14,7 @@ import {
 import { CodemodeKind } from "@earendil-works/pi-roam/v1/harness";
 import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { RunQuestion, SessionRuns } from "../contract.ts";
-import { RunStore } from "../store.ts";
+import { RunStore } from "../server/store.ts";
 import { kindsIn, makeProject, makeSession } from "./chats.ts";
 import { removeSession, sessionsBelow, sessionsIn } from "./doors.ts";
 import { eventually, onRoam, type RoamHost } from "./roam-host.ts";
@@ -151,6 +151,7 @@ it("lists the runs without a process of a session, and forgets them with their s
 it("asks the question of a run in the Inbox and in its session, and takes the answer over a kill", () =>
 	onRoam(async (host) => {
 		await host.start(inline(host, "ask", `return input("Which one?");`));
+
 		const [row] = await eventually(
 			async () => inbox(host),
 			(rows) => rows.length > 0,
@@ -170,6 +171,7 @@ it("asks the question of a run in the Inbox and in its session, and takes the an
 		await host.asOwner(async (ctx) =>
 			(await ctx.get(Request, { request: row.request })).answer?.({ answer: { text: "this one" } }, ctx),
 		);
+
 		const { run } = await eventually(
 			() => host.show("ask"),
 			(detail) => detail.run.state !== "waiting",
@@ -208,6 +210,7 @@ it("fails the step of a question that a person declines", () =>
 		const { request } = await onlyQuestion(host);
 
 		await host.asOwner(async (ctx) => (await ctx.get(Request, { request })).decline?.({}, ctx));
+
 		const { run, steps } = await eventually(
 			() => host.show("declined"),
 			(detail) => detail.run.state === "completed",

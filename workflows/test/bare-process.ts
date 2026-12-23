@@ -95,6 +95,7 @@ const agent = durable.defineTool<typeof AgentCall, { conversation: string }, { c
 
 				const conversation =
 					known ?? given ?? (await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } })).id;
+
 				const [provider = PROVIDER, modelId = MODELS[0]] = call.model?.split("/") ?? [];
 
 				await durable.configure(tx, conversation, { model: { provider, modelId }, cwd: call.cwd });
@@ -169,7 +170,9 @@ const registry = durable.createRegistry();
 registry.install(
 	createCodemodeExtension({ models: false, sandbox: new CodemodeSandbox({ memoryLimitBytes: 64 * 1024 * 1024 }) }),
 );
+
 registry.install(extension);
+
 registry.install(durable.defineExtension({ name: "agents", tools: [agent, createBashTool()] }));
 
 const harness = await durable.Harness.open(
@@ -220,6 +223,14 @@ function call(message: Extract<ToHost, { kind: "call" }>): Promise<unknown> {
 			return verbs.answer(message.input, harness, context);
 		case "stop":
 			return verbs.stop(message.input, harness, context);
+		case "asked":
+			return verbs.asked(message.input, harness, context);
+		case "change":
+			return verbs.change(message.input, harness, context);
+		case "patch":
+			return verbs.patch(message.input, harness, context);
+		case "clean":
+			return verbs.clean(message.input, harness, context);
 	}
 }
 
@@ -242,8 +253,11 @@ process.on("message", (message: ToHost) => {
 		(error: unknown) => send({ kind: "failed", id: message.id, error: String(error) }),
 	);
 });
+
 process.on("disconnect", () => process.exit());
 
 expectTurn();
+
 harness.resume();
+
 send({ kind: "ready" });

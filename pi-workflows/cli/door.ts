@@ -1,10 +1,10 @@
 import type { Static } from "@earendil-works/pi-schema";
-import type { VERBS, VerbName } from "../../workflows/verbs.ts";
+import type { ALL_VERBS, AnyVerbName } from "../../workflows/verbs.ts";
 
 /** The way to the verbs of the host that has the runs. */
 export type Door = {
-	call<V extends VerbName>(
+	call<V extends AnyVerbName>(
 		verb: V,
-		input: Static<(typeof VERBS)[V]["input"]>,
-	): Promise<Static<(typeof VERBS)[V]["output"]>>;
+		input: Static<(typeof ALL_VERBS)[V]["input"]>,
+	): Promise<Static<(typeof ALL_VERBS)[V]["output"]>>;
 };

@@ -36,6 +36,7 @@ export const EDITED = {
 /** `change` with its files in the order of their paths, and each `binary` that is false left out. */
 export function sorted(change: RunChange): unknown {
 	if (change.kind !== "change") return change;
+
 	const files = change.files
 		.map(({ binary, ...file }) => (binary === true ? { ...file, binary } : file))
 		.sort((a, b) => (a.path < b.path ? -1 : 1));
@@ -67,6 +68,7 @@ export async function edited(host: RoamHost, repository: Repository, key: string
 /** Lands the run `key` with the `land` that its repository has, and gives its lands once they all ended. */
 export async function landsOf(host: RoamHost, key: string) {
 	await landRun(host, key);
+
 	const { lands = [] } = await eventually(
 		() => runRow(host, key),
 		({ lands: all = [] }) => all.length > 0 && all.every(({ endedAt }) => endedAt !== undefined),

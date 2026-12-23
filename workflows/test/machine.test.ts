@@ -49,6 +49,7 @@ describe("a machine that is away", () => {
 
 		await host.cutLink();
 		await host.answer("away", run.question?.id ?? 0, "yes");
+
 		const waits = await until(
 			host,
 			"away",

@@ -39,6 +39,7 @@ export function agentTool({ durable, children, place }: EntryHandles, opened: Pr
 								context,
 							)
 						: await find(call.conversation, context);
+
 				const conversation = String(child.id);
 
 				await api.details({ conversation }, context);

@@ -11,6 +11,7 @@ import { labelOf, tailOf } from "./text.ts";
 
 /** A text for `sh -c`, or a program with its arguments, which runs without a shell. */
 const Command = union([str(), arr(str(), { minItems: 1 })]);
+
 type Command = Static<typeof Command>;
 
 const shArgs = compile(tuple([Command, obj({ settle: opt(bool()) })]));
@@ -103,5 +104,5 @@ function errorOfCommand(cmd: JsonValue | undefined, ran: Ran): string {
 	if (Array.isArray(cmd)) return failure(cmd.map(String), ran);
 	const stderr = ran.stderr.trim() === "" ? "" : `\n${tailOf(ran.stderr.trim())}`;
 
-	return `sh exited with ${ran.code}: ${cmd}${stderr}`;
+	return `sh exited with ${ran.code}: ${typeof cmd === "string" ? cmd : JSON.stringify(cmd)}${stderr}`;
 }

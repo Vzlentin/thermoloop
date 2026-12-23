@@ -11,6 +11,7 @@ import type { HarnessHost } from "./harness-host.ts";
 export const SCRIPTS = {
 	built: `phase("building"); return agent("build it");`,
 	staged: `phase("plan", ["build", "review", "judge"]); phase("build"); return agent("build it");`,
+	again: `phase("judge", ["fix", "judge"]); await sh("true"); phase("fix"); await sh("true"); phase("judge"); return agent("build it");`,
 	broken: `throw new Error("broken badly");`,
 	quick: `return "quick result";`,
 	asks: `await sh("echo ready"); const color = await input("Which color?"); return "took " + color;`,

@@ -69,6 +69,7 @@ export async function openRepository(
 	git("config", "user.email", "test@example.com");
 	await mkdir(folder, { recursive: true });
 	await writeFile(join(cwd, ".gitignore"), "landed\nland-end\n");
+
 	for (const [name, script] of Object.entries(scripts)) await writeFile(join(folder, `${name}.js`), script);
 	git("add", "-A");
 	git("commit", "-q", "-m", "chore: set up");

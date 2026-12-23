@@ -188,6 +188,7 @@ done
 		t.beforeChecks = () => {
 			if (foreign === "") foreign = t.commitOnBare("foreign.txt", "foreign\n", "feature");
 		};
+
 		const run = await t.land("stale");
 
 		expect(run).toMatchObject({ state: "completed", exit: 1, result: { status: "stopped" } });
@@ -315,6 +316,7 @@ describe("land, after main", () => {
 		t.beforeChecks = () => {
 			if (t.head === landed) t.commitOnBranch("more.txt", "more\n");
 		};
+
 		const run = await t.land("moved-branch");
 
 		expect(run).toMatchObject({ state: "completed", exit: 0, result: { status: "merged" } });
@@ -388,6 +390,7 @@ done
 			const { run } = await until(host, "kill", ({ run: { state } }) => state !== "running");
 
 			expectLanded(t, run);
+
 			const updates = readFileSync(pushes, "utf8")
 				.split("\n")
 				.filter((line) => line !== "" && !line.endsWith(" 0000000000000000000000000000000000000000"));

@@ -13,8 +13,8 @@
 export const meta = {
 	description: "Land a finished branch on main: rebase it, run the checks of the repository, push, wait for its CI, merge that exact commit, wait for the CI of main, and remove the branch and its worktree. Start it only when the user says to land.",
 	args: {
-		branch: { type: "string", positional: true },
-		wait: { type: "number", default: 1800 },
+		branch: { type: "string", description: "The branch to land, else the current one", positional: true },
+		wait: { type: "number", description: "Seconds to wait for each CI", default: 1800 },
 	},
 	repo: true,
 	exit: { merged: 0, ready: 0, stopped: 1, "landed-red": 1 },

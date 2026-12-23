@@ -8,10 +8,12 @@ import { map, obj, opt, type Static, str, unknown } from "@earendil-works/pi-sch
 export const ModelName = str({ pattern: "^[^/]+/.+$" });
 
 const Role = obj({ model: opt(ModelName), thinking: opt(str({ minLength: 1 })) });
+
 export type Role = Static<typeof Role>;
 
 /** The roles by name. `"*"` gives the fields that a name does not give. */
 export const Roles = map(Role);
+
 export type Roles = Static<typeof Roles>;
 
 /** One turn of one agent. The host's agent tool takes it. */
@@ -27,6 +29,7 @@ export const AgentCall = obj({
 	/** The conversation to go on with, as an earlier `AgentAnswer` gave it. Left out for a new one. */
 	conversation: opt(str({ minLength: 1 })),
 });
+
 export type AgentCall = Static<typeof AgentCall>;
 
 /** What the turn gave: `result` when the call had a schema, else `text`. A turn without an answer is a tool error. */
@@ -36,6 +39,7 @@ export const AgentAnswer = obj({
 	text: opt(str()),
 	result: opt(unknown()),
 });
+
 export type AgentAnswer = Static<typeof AgentAnswer>;
 
 /** What the agent tool publishes while its turn runs. A host can add fields. */
@@ -83,8 +87,8 @@ export interface Host {
 	 */
 	readonly agentTool: string;
 	/**
-	 * The machine that `folder` is on. The workflows ask again for each use, because the connection to a machine can be
-	 * replaced. It looks whether the machine answers, for some seconds at most, and throws `MachineAway` when it does not.
+	 * The machine that `folder` is on. The workflows ask again for each use, because a machine can get a new connection.
+	 * It looks whether the machine answers, for some seconds at most, and throws `MachineAway` when it does not.
 	 * Any other error is final for the call that needs the machine.
 	 */
 	machine(folder: string, context: Context): Promise<Machine>;

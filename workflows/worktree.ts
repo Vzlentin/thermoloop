@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import { git, gitSucceeds, topLevel } from "./git.ts";
 import { type Env, isThere, realFolder, valueOf } from "./machine.ts";
+import { branchLine } from "./outcome.ts";
 import { exec, failure } from "./process.ts";
 import type { ResultObject } from "./result.ts";
 
@@ -205,6 +206,7 @@ async function discardWorktree(at: Env, worktree: Worktree): Promise<void> {
 	if (await isHeld(at, worktree)) await git(at, repository, "worktree", "remove", "-f", "-f", path);
 
 	if (!makes || !(await hasBranch(at, repository, branch))) return;
+
 	const last = await git(
 		at,
 		repository,
@@ -238,6 +240,22 @@ async function isHeld(at: Env, { repository, path, owner }: Worktree): Promise<b
 }
 
 /**
+ * Removes the worktree as Git does for a person, and says whether it is gone. Git keeps one with changes that are not
+ * committed, or that is locked. The clone of a run goes with it, so this refuses while work is only there.
+ */
+export async function removeWorktree(at: Env, { repository, path, cloned, branch }: Worktree): Promise<boolean> {
+	if (cloned) {
+		const only = await git(at, path, "log", "--format=%h", "--branches", "--not", "--remotes");
+
+		if (only !== "" || (await git(at, path, "status", "--porcelain")) !== "") {
+			throw new Error(`the work on ${branch} is only in ${path}: push it first`);
+		}
+	}
+
+	return gitSucceeds(at, repository, "worktree", "remove", path);
+}
+
+/**
  * The result of a run with a worktree, with its `change`: the main checkout of the repository and the branch. The
  * `subject` of the result names a branch that still has its default name.
  */
@@ -257,12 +275,12 @@ async function nameBranch(at: Env, { path, branch, renames }: Worktree, subject:
 
 	if (current === "") return { branch, line: `the worktree is on a detached HEAD; kept ${branch}` };
 
-	if (!renames || wanted === "" || current !== branch) return { branch: current, line: `branch ${current}` };
+	if (!renames || wanted === "" || current !== branch) return { branch: current, line: branchLine(current) };
 	let name = wanted;
 
 	for (let n = 2; await hasBranch(at, path, name); n++) name = `${wanted}-${n}`;
 
-	if (await gitSucceeds(at, path, "branch", "-m", name)) return { branch: name, line: `branch ${name}` };
+	if (await gitSucceeds(at, path, "branch", "-m", name)) return { branch: name, line: branchLine(name) };
 
 	return { branch, line: `branch ${name} is in conflict with an existing branch; kept ${branch}` };
 }

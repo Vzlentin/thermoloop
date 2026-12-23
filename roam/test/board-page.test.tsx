@@ -47,8 +47,7 @@ afterEach(async () => {
 });
 
 /** The titles of the cards that a person can see. */
-const titles = () =>
-	CARDS.filter(({ title }) => within(main()).queryAllByText(title).some(isSeen)).map(({ title }) => title);
+const titles = () => CARDS.flatMap(({ title }) => (within(main()).queryAllByText(title).some(isSeen) ? [title] : []));
 
 async function opened(two: boolean, more: Pick<AppOptions, "boardWidth"> = {}): Promise<App> {
 	const cards = two ? CARDS : CARDS.filter(({ project }) => project === HOME);
@@ -104,6 +103,7 @@ it("filters by project when there is more than one", async () => {
 
 	assert.equal(filters().length, 1);
 	await page.user.click(filters()[0]!);
+
 	const choices = await waitFor(() => {
 		const found = ["option", "menuitem", "menuitemradio", "radio", "tab"].flatMap((role) =>
 			page.screen.queryAllByRole(role, { name: "Work" }),
@@ -276,6 +276,7 @@ it("adds a card, and saves an edited one before it starts", async () => {
 /** Drags the card `title` onto `target`, as a browser does: one transfer object for the whole drag. */
 function drag(title: string, target: HTMLElement): void {
 	const data = new Map<string, string>();
+
 	const dataTransfer = {
 		getData: (type: string) => data.get(type) ?? "",
 		setData: (type: string, value: string) => data.set(type, value),
@@ -283,6 +284,7 @@ function drag(title: string, target: HTMLElement): void {
 			return [...data.keys()];
 		},
 	};
+
 	const send = (make: typeof createEvent.drop, to: HTMLElement) => {
 		const event = make(to);
 

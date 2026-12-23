@@ -220,6 +220,7 @@ class Fake {
 			} catch {
 				throw new Error("fake gh: a rebase merge needs a branch on its base");
 			}
+
 			merged = head;
 		} else {
 			const tree = gitIn(bare, "merge-tree", "--write-tree", base, head);
@@ -280,4 +281,5 @@ try {
 }
 
 writeFileSync(`${file}.tmp`, JSON.stringify(state, null, "\t"));
+
 renameSync(`${file}.tmp`, file);

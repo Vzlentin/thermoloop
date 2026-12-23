@@ -151,10 +151,12 @@ export function showChat(
 ): Chat {
 	const fake = fakeConversation(first);
 	const terminal = fakeTerminal(options.terminal);
+
 	const closed = show(fake.conversation, {
 		terminal: terminal.terminal,
 		...(options.copyText === undefined ? {} : { copyText: options.copyText }),
 	});
+
 	const chat = { ...fake, ...terminal, closed };
 	shown.push(chat);
 

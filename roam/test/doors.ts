@@ -141,10 +141,13 @@ function built<T>(value: T | undefined, what: string): T {
 
 /** The thing of the list of runs, whose member `runs` has the rows. */
 export const runsKind = () => built(RunsKind, "list of runs");
+
 /** The thing of the board, with the members of `Board`. */
 export const boardKind = () => built(BoardKind, "board");
+
 /** The kinds of the pages that there are, so a page test needs only the page that it is about. */
 export const pageKinds = () => [RunsKind, BoardKind].filter((kind) => kind !== undefined);
+
 /** The place in a project that holds the sessions of its runs. */
 export const roomKind = () => built(RunRoom, "place for the sessions of runs");
 

@@ -17,6 +17,7 @@ const Config = obj({
 		}),
 	),
 });
+
 export type Config = Static<typeof Config>;
 
 const config = compile(Config);

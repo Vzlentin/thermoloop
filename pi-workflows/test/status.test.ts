@@ -49,6 +49,21 @@ describe("the status line", () => {
 	});
 });
 
+describe("the phases above the editor", () => {
+	onHarness("are in the order that they came, also one that comes again", async (host) => {
+		await project(host);
+		const turn = heldTurn(host);
+
+		await inChat(host, async (chat) => {
+			starts(chat, host);
+			await chat.session.prompt("start k-again again");
+			await turn.asked;
+			await vi.waitFor(() => expect([...chat.statuses.values()].join("\n")).toMatch(/✓ judge\s+✓ fix\s+◉ judge/), WAIT);
+			turn.answer({ text: "BUILT" });
+		});
+	});
+});
+
 describe("/workflows", () => {
 	onHarness("lists the runs of the project, and shows the steps and the question of one", async (host) => {
 		await project(host);

@@ -49,13 +49,16 @@ type Checkpoint = {
 };
 
 type Api = ToolExecutionApi<JsonValue, Checkpoint>;
+
 type Ended = ToolExecutionResult | Park;
+
 type Program = ReturnType<ReturnType<typeof Runtime.make>["program"]>;
 
 /** A step that the script waits for, as the snapshot of the script keeps it. */
 type Started = { key: string; step: Step; phase: string | null };
 
 type Result = { result: JsonValue } | { error: string };
+
 type Park = ToolPark<Checkpoint>;
 
 /** The script yields to the event loop only after it ran for at least this time. */

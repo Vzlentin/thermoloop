@@ -59,12 +59,14 @@ const screens: { terminal: FakeTerminal; done: Promise<void> }[] = [];
 
 beforeAll(async () => {
 	await setUp();
+
 	const slow = fauxProvider({
 		provider: "slow",
 		models: [{ id: "slow-1", reasoning: true }],
 		tokensPerSecond: 20,
 		tokenSize: { min: 1, max: 1 },
 	});
+
 	slow.setResponses(Array.from({ length: 20 }, () => slowAnswer));
 	models.setProvider(slow.provider);
 	host = await startHost();
@@ -85,11 +87,13 @@ afterAll(async () => {
 /** Attaches a fake terminal to the child `handle` of the main host, with the title `title` when given. */
 function attached(handle: string, title?: string): { terminal: FakeTerminal; done: Promise<void> } {
 	const terminal = fakeTerminal();
+
 	const done = attach(handle, {
 		host: MAIN_HOST,
 		terminal: terminal.terminal,
 		...(title === undefined ? {} : { title }),
 	});
+
 	screens.push({ terminal, done });
 
 	return { terminal, done };
@@ -143,6 +147,7 @@ describe("harness attach", () => {
 			cwd: root,
 			prompt: "Stream",
 		});
+
 		const { terminal } = attached(child.handle);
 
 		await vi.waitFor(() => expect(shown(terminal)).toMatch(/\bword1\b/), { timeout: 30_000 });

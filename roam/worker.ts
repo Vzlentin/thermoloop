@@ -7,6 +7,7 @@ import {
 	contribute,
 	defineFacet,
 	deny,
+	invalid,
 	reportError,
 	until,
 	untilAborted,
@@ -23,13 +24,14 @@ import {
 	switchesTools,
 	thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
+import { messageOf } from "../workflows/text.ts";
 import type { RunView } from "../workflows/verbs.ts";
 import { BoardKind, RunIndex, SessionRuns, VERB_SWITCHES, WorkflowsKind } from "./contract.ts";
-import { type Flows, flowsOf } from "./flows.ts";
 import { thermoloopPlugin } from "./plugin.ts";
-import { type Reports, reportRuns } from "./reports.ts";
-import type { Sources } from "./sources.ts";
-import { addsCard, DESCRIPTION, verbTools } from "./tools.ts";
+import { type Flows, flowsOf } from "./session/flows.ts";
+import { type Reports, reportRuns } from "./session/reports.ts";
+import type { Sources } from "./session/sources.ts";
+import { addsCard, DESCRIPTION, verbTools } from "./session/tools.ts";
 
 /** The workflows of this worker, and the reports of its open harness. */
 type Installed = { readonly flows: Flows; readonly reports: Reports; readonly open: OpenHarness };
@@ -149,13 +151,20 @@ export default defineFacet((host, self) => {
 				show: (input, ctx) => call(({ flows, open }) => flows.verbs.show(input, open.durable, ctx), ctx),
 				answer: (input, ctx) => call(({ flows, open }) => flows.verbs.answer(input, open.durable, ctx), ctx),
 				stop: (input, ctx) => call(({ flows, open }) => flows.verbs.stop(input, open.durable, ctx), ctx),
-				asked: ({ key }, ctx) => call(({ flows, open }) => flows.asked(key, open.durable, ctx), ctx),
-				change: ({ key, land }, ctx) => call(({ flows, open }) => flows.change(key, land, open.durable, ctx), ctx),
-				patch: ({ key, path, land }, ctx) =>
-					call(({ flows, open }) => flows.patch(key, path, land, open.durable, ctx), ctx),
+				asked: (input, ctx) => call(({ flows, open }) => flows.verbs.asked(input, open.durable, ctx), ctx),
+				change: (input, ctx) => call(({ flows, open }) => flows.verbs.change(input, open.durable, ctx), ctx),
+				patch: (input, ctx) => call(({ flows, open }) => said(flows.verbs.patch(input, open.durable, ctx), ctx), ctx),
 				requestOf: ({ key, question }, ctx) =>
 					call(({ flows, open }) => flows.requestOf({ run: key, id: question }, open.durable, ctx), ctx),
-				clean: ({ key }, ctx) => call(({ flows, open }) => flows.clean(key, open.durable, ctx), ctx),
+				clean: (input, ctx) =>
+					call(async ({ flows, open }) => {
+						const runs = await flows.verbs.list({}, open.durable, ctx);
+
+						// The server can stop after a run has its session and before the run starts.
+						if (!runs.some(({ key }) => key === input.key)) return { removed: [], kept: [] };
+
+						return said(flows.verbs.clean(input, open.durable, ctx), ctx);
+					}, ctx),
 			};
 		},
 		{
@@ -167,6 +176,16 @@ export default defineFacet((host, self) => {
 		},
 	);
 });
+
+/** What `work` gives. Its error is for the person who asked, and Pi Roam carries only the words of its own errors. */
+async function said<T>(work: Promise<T>, context: Context): Promise<T> {
+	try {
+		return await work;
+	} catch (error) {
+		context.abortSignal?.throwIfAborted();
+		throw invalid("args", messageOf(error));
+	}
+}
 
 /** The tools that a run needs and that the session does not have. The wait for a session ends also when it is not ready. */
 async function missingTools({ extension }: Flows, { durable }: OpenHarness, context: Context): Promise<string[]> {

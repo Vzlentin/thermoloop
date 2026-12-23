@@ -56,6 +56,7 @@ it("has Runs, with the count of the runs that wait, and Board, below Search", as
 
 	await pressInBar(page, "Runs");
 	await page.screen.findByRole("heading", { name: "Runs" });
+
 	for (const key of ["one", "two", "three"]) assert.ok(main().textContent?.includes(`The title of ${key}`), key);
 	await pressInBar(page, "Board");
 	await page.screen.findByRole("heading", { name: "Board" });
@@ -70,6 +71,7 @@ it("says in the row of a run which step of how many it is at, when the rest is k
 		others: [{ ...open, run: { ...open.run, ...at } }],
 	});
 	const { page } = app;
+
 	const row = async (key: string) => {
 		await pressInBar(page, "Runs");
 

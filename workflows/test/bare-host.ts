@@ -5,15 +5,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Question } from "../host.ts";
-import type { VerbName } from "../verbs.ts";
+import type { AnyVerbName, Verbs } from "../verbs.ts";
 import type { FakeTurn, HostUnderTest } from "./conformance.ts";
 import { type BareAnswer, type FromHost, MODELS, PROVIDER, SWITCHES, type ToHost } from "./protocol.ts";
 
 const PROCESS = fileURLToPath(new URL("bare-process.ts", import.meta.url));
 
 /** pi-durable alone, in a process of its own, so `restart` is a real kill. */
-export interface BareHost extends Omit<HostUnderTest, "turns"> {
+export interface BareHost extends Omit<HostUnderTest, "turns" | "person"> {
 	turns(answer: (turn: FakeTurn) => BareAnswer | Promise<BareAnswer>): void;
+	person: HostUnderTest["person"] & {
+		clean(input: Parameters<Verbs["clean"]>[0]): ReturnType<Verbs["clean"]>;
+	};
 	/** The questions that the host showed. */
 	readonly questions: readonly Question[];
 	/** The questions that it took back. */
@@ -58,6 +61,7 @@ export async function openBareHost(env: Readonly<Record<string, string>> = {}): 
 			env: { ...process.env, ...env },
 			stdio: ["ignore", "inherit", "inherit", "ipc"],
 		});
+
 		const ready = Promise.withResolvers<void>();
 
 		child.on("message", async (message: FromHost) => {
@@ -72,6 +76,7 @@ export async function openBareHost(env: Readonly<Record<string, string>> = {}): 
 					if (child.connected) child.send({ kind: "answer", id: message.id, answer: given } satisfies ToHost);
 					break;
 				}
+
 				case "shown":
 					questions.push(message.question);
 					break;
@@ -92,6 +97,7 @@ export async function openBareHost(env: Readonly<Record<string, string>> = {}): 
 			const error = new Error(`the host ended with ${code ?? signal}`);
 
 			ready.reject(error);
+
 			for (const { reject } of pending.values()) reject(error);
 			pending.clear();
 		});
@@ -110,7 +116,7 @@ export async function openBareHost(env: Readonly<Record<string, string>> = {}): 
 		await exit;
 	};
 
-	const call = <T>(verb: VerbName | "idle", input: unknown): Promise<T> =>
+	const call = <T>(verb: AnyVerbName | "idle", input: unknown): Promise<T> =>
 		new Promise<T>((resolve, reject) => {
 			const id = ++calls;
 
@@ -139,6 +145,12 @@ export async function openBareHost(env: Readonly<Record<string, string>> = {}): 
 		show: (key, wait) => call("show", wait === undefined ? { key } : { key, wait }),
 		answer: (key, question, text) => call("answer", { key, question, text }),
 		stop: (key) => call("stop", { key }),
+		person: {
+			asked: (input) => call("asked", input),
+			change: (input) => call("change", input),
+			patch: (input) => call("patch", input),
+			clean: (input) => call("clean", input),
+		},
 		idle: () => call("idle", {}),
 		cutLink: () => writeFile(join(folder, SWITCHES.away), ""),
 		restoreLink: () => rm(join(folder, SWITCHES.away)),

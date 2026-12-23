@@ -16,7 +16,7 @@ export function toJson(value: unknown): JsonValue {
 }
 
 /** `toJson` of an object. */
-export function toObject(value: object): JsonObject {
+export function toObject(value: Readonly<Record<string, unknown>>): JsonObject {
 	return JSON.parse(JSON.stringify(value));
 }
 

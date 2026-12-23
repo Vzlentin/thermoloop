@@ -33,7 +33,6 @@ const OTHERS = [
 	"setWorkingVisible",
 	"setWorkingIndicator",
 	"setHiddenThinkingLabel",
-	"setWidget",
 	"setFooter",
 	"setHeader",
 	"setTitle",
@@ -57,7 +56,7 @@ export interface Chat {
 	readonly file: string;
 	/** Each request of the chat's model, by its last message. */
 	readonly turns: readonly ChatTurn[];
-	/** The status texts of the UI, by key, without the cleared ones. */
+	/** The status texts and the widgets of the UI, by key, without the cleared ones. */
 	readonly statuses: ReadonlyMap<string, string>;
 	/** The selects of the UI, in order. */
 	readonly selects: readonly Select[];
@@ -69,7 +68,7 @@ export interface Chat {
 	 * What the chat's model does on a request: the arguments of a call of the `workflow` tool, or nothing for a text
 	 * answer. A request after a tool result always gets a text answer.
 	 */
-	act(next: (turn: ChatTurn) => unknown | Promise<unknown>): void;
+	act(next: (turn: ChatTurn) => unknown): void;
 	/** Which option a select of the UI takes. */
 	choose(next: (select: Select) => string | undefined): void;
 	/** Puts `text` in the editor, as the person types it. */
@@ -93,7 +92,7 @@ export async function openChat(
 	const shown: string[] = [];
 	let customs = 0;
 	let editor = "";
-	let act: (turn: ChatTurn) => unknown | Promise<unknown> = () => undefined;
+	let act: (turn: ChatTurn) => unknown = () => undefined;
 	let choose: (select: Select) => string | undefined = () => undefined;
 	const faux = fauxProvider({ provider: model.provider, models: [{ id: model.id, reasoning: true }] });
 
@@ -119,8 +118,10 @@ export async function openChat(
 	const resourceLoader = new DefaultResourceLoader({ cwd, agentDir });
 
 	await resourceLoader.reload();
+
 	const sessionManager =
 		file === undefined ? SessionManager.create(cwd, join(root, "sessions")) : SessionManager.open(file);
+
 	const { session } = await createAgentSession({
 		cwd,
 		agentDir,
@@ -135,12 +136,19 @@ export async function openChat(
 		for (const value of values.flat()) if (typeof value === "string") shown.push(value);
 	};
 
-	const shows = (...values: unknown[]): undefined => void record(...values);
+	const shows = (...values: unknown[]): undefined => {
+		record(...values);
+	};
+
 	const ui = {
 		...Object.fromEntries(OTHERS.map((name) => [name, shows])),
 		setStatus(key: string, text: string | undefined) {
 			if (text === undefined) statuses.delete(key);
 			else statuses.set(key, text);
+		},
+		setWidget(key: string, lines: readonly string[] | undefined) {
+			if (lines === undefined) statuses.delete(key);
+			else statuses.set(key, lines.join("\n"));
 		},
 		async select(title: string, options: string[]) {
 			const select = { title, options };

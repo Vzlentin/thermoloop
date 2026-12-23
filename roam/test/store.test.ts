@@ -18,10 +18,10 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { openNodeSqliteDatabase, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
-import { CardsV1 } from "../cards.ts";
 import { thermoloopPlugin } from "../plugin.ts";
 import type { ServerHost } from "../principal.ts";
-import { RunStore, serveRunStore } from "../store.ts";
+import { CardsV1 } from "../server/cards.ts";
+import { RunStore, serveRunStore } from "../server/store.ts";
 
 /** The store under its own name, with the table of version 1. */
 const OldStore = thermoloopPlugin.local("run-store", {
@@ -38,6 +38,7 @@ type Own = { readonly kind: "server" };
 /** Runs `work` on a host with the store at `path`, which `serve` serves. */
 async function on<T>(path: string, serve: (host: ServerHost) => void, work: (host: Host<Own>) => Promise<T>) {
 	const store = await openStore(sqliteBackend(await openNodeSqliteDatabase(path)), context);
+
 	const host = createHost<Own>({
 		address: Server(),
 		principal: { kind: "server" },
@@ -62,6 +63,7 @@ async function on<T>(path: string, serve: (host: ServerHost) => void, work: (hos
 it("reads the cards that the first version wrote, and takes one without a project", async () => {
 	const folder = await mkdtemp(join(tmpdir(), "thermoloop-store-"));
 	const path = join(folder, "store.db");
+
 	const serveOld = (host: ServerHost) => {
 		host.serve(OldStore, (_params, self) => {
 			const cards = self.table(CardsV1);
@@ -76,6 +78,7 @@ it("reads the cards that the first version wrote, and takes one without a projec
 			};
 		});
 	};
+
 	const serveNow = (host: ServerHost) => {
 		// Only a report of a run uses it.
 		host.serve(ServerRuntime, { compose: () => ({}) as never });

@@ -25,7 +25,9 @@ describe("pi with the package", () => {
 				model: MODELS[0],
 				args: ["--no-session", "-e", PI_AGENTS, "-e", FAKE_PROVIDER],
 			});
+
 			const events: JsonAgentSessionEvent[] = [];
+
 			const answers = () =>
 				events.flatMap((event) =>
 					event.type === "message_end" &&
@@ -61,10 +63,12 @@ describe("pi with the package", () => {
 			const releaseRun = holdChild("Late");
 			const messages = [callText({ action: "spawn", name: "kid", prompts: ["Work"] }), "Hold Late"];
 			const args = ["--mode", "json", "-p", "--no-session", "--provider", PROVIDER, "--model", MODELS[0]];
+
 			const pi = spawn(PI, [...args, "-e", PI_AGENTS, "-e", FAKE_PROVIDER, ...messages], {
 				cwd,
 				stdio: ["ignore", "pipe", "inherit"],
 			});
+
 			const ended = once(pi, "exit");
 			const events: JsonAgentSessionEvent[] = [];
 

@@ -39,14 +39,17 @@ export class WaitedTooLong extends Error {}
  * Whether a lost link can be the reason of an error. An error of a file has the reason of the connection as its cause.
  * An error of a command has none, so an unknown one can be a cut or not: only a look at the machine and a repeat tell.
  */
-export function mayBeCut(error: unknown): boolean {
+function mayBeCut(error: unknown): boolean {
 	if (!(error instanceof Error) || error instanceof MachineAway) return false;
 
 	if (error instanceof TurnRefused) return true;
 
 	if (error.cause instanceof Error) return mayBeCut(error.cause);
 
-	if ("fields" in error) return (error.fields as { readonly lost?: unknown }).lost === true;
+	if ("fields" in error) {
+		// SAFETY: a host puts the facts of its own errors there.
+		return (error.fields as { readonly lost?: unknown }).lost === true;
+	}
 
 	return "code" in error && error.code === "unknown";
 }

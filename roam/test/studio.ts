@@ -109,7 +109,9 @@ async function endDaemons(file: string): Promise<void> {
 		const commands = childrenOf(pid);
 
 		process.kill(pid, "SIGKILL");
+
 		for (const command of commands) killGroup(command);
+
 		while (isDaemon(pid)) await delay(20);
 	}
 }

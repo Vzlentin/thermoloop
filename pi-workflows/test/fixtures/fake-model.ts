@@ -36,6 +36,7 @@ export default function fakeModel({ place }: EntryHandles): Entry {
 					body: JSON.stringify(turn),
 					...(options?.signal === undefined ? {} : { signal: options.signal }),
 				});
+
 				// SAFETY: the test process answers with a `FakeAnswer`.
 				const answer = (await response.json()) as FakeAnswer;
 

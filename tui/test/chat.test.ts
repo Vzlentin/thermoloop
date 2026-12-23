@@ -309,6 +309,7 @@ describe("the status line", () => {
 			model: { provider: "faux", modelId: "faux-model" },
 			thinkingLevel: "high",
 		};
+
 		const chat = showChat(
 			view([user(1, "Work"), assistant(2, "On it.", 24_000)], { "pi.agent": agent, "pi.live": live() }),
 			{ terminal: { columns: 84 } },

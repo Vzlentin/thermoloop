@@ -185,10 +185,12 @@ async function openSession(cwd: string, options: SessionOptions): Promise<Omit<P
 			return reply(messages);
 		}),
 	);
+
 	const modelRuntime = await ModelRuntime.create({
 		authPath: join(agentDir, "auth.json"),
 		modelsPath: join(agentDir, "models.json"),
 	});
+
 	modelRuntime.registerNativeProvider(faux.provider);
 
 	if (options.virtual) {
@@ -201,14 +203,17 @@ async function openSession(cwd: string, options: SessionOptions): Promise<Omit<P
 			route: () => ({ model: faux.getModel(), thinkingLevel: "off" }),
 		});
 	}
+
 	const model = options.virtual ? modelRuntime.getModel(VIRTUAL_PROVIDER, VIRTUAL_MODEL) : faux.getModel();
 
 	if (model === undefined) throw new Error("no virtual model");
+
 	const resourceLoader = new DefaultResourceLoader({
 		cwd,
 		agentDir,
 		additionalExtensionPaths: [PI_AGENTS, ...(options.extensions ?? [])],
 	});
+
 	await resourceLoader.reload();
 	const { errors } = resourceLoader.getExtensions();
 
@@ -330,6 +335,7 @@ function fakeUi(session: AgentSession): FakeUi {
 	};
 
 	const noop = () => {};
+
 	const context = {
 		select: async (title: string, options: string[]) => {
 			ui.selects.push({ title, options });
@@ -406,6 +412,7 @@ async function kill(): Promise<void> {
 	if (client === undefined) return;
 	process.kill(client.pid, "SIGKILL");
 	client.close();
+
 	while (runs(client.pid)) await sleep(10);
 }
 

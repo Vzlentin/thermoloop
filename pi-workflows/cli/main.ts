@@ -5,43 +5,50 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { type Bundle, loadBundle } from "../../workflows/bundle.ts";
 import { readMeta } from "../../workflows/meta.ts";
 import { messageOf } from "../../workflows/text.ts";
-import { parseStart, usageOf } from "./args.ts";
+import { helpOf, parseStart } from "./args.ts";
 import { COMMANDS } from "./commands.ts";
 import { follow } from "./follow.ts";
 import { INTERRUPTED, type Shell } from "./shell.ts";
-import { UsageError } from "./usage.ts";
+import { asksHelp, helpLines, type Row, section, summaryOf, UsageError } from "./usage.ts";
 
-const USAGE = [
-	"workflows",
-	"workflows <name> [args] [--agents <role>=<provider>/<id>:<thinking>,...] [--detach] [--json]",
-	"workflows <name> --help",
-	...Object.values(COMMANDS).map(({ usage }) => usage),
-].join("\n       ");
+const HELP = "workflows --help";
+
+/** The commands of the help, by what a person does with them. */
+const GROUPS = {
+	Runs: ["list", "show", "log", "wait", "attach", "stop"],
+	"A question of a run": ["answer", "resume"],
+	"What a run left": ["diff", "clean"],
+} as const;
+
+const EXAMPLES = ['workflows ship "Fix the README typo"', "workflows ship plan.md --detach", "workflows wait KEY"];
 
 /**
  * The `workflows` command. Gives the exit code: that of the run by `meta.exit`, 1 for a run that failed or stopped and
  * for an error, 2 for bad usage, 3 for a run that waits for an answer, 4 for an unknown run, and 130 after Ctrl+C.
  */
-export async function main([name, ...args]: readonly string[], shell: Shell): Promise<number> {
+export async function main(argv: readonly string[], shell: Shell): Promise<number> {
 	try {
-		if (name === undefined) return await listWorkflows(shell);
+		const [name, ...args] = argv[0] === "help" ? [...argv.slice(1), "--help"] : argv;
 
-		if (name === "--help") {
-			shell.stdout(`usage: ${USAGE}`);
-
-			return 0;
-		}
-
+		if (name === undefined || name === "--help" || name === "-h") return await printHelp(shell);
 		const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
 
-		return await (command === undefined ? start(name, args, shell) : command.run(shell, args, command.usage));
+		if (command === undefined) return await start(name, args, shell);
+
+		if (!asksHelp(args)) return await command.run(shell, args, { name, line: command.help.line });
+
+		for (const line of helpLines(command.help)) shell.stdout(line);
+
+		return 0;
 	} catch (error) {
 		if (error instanceof Error && error.name === "AbortError") return INTERRUPTED;
 		shell.stderr(`workflows: ${messageOf(error)}`);
 
 		// A door carries only the message of an error.
 		if (!(error instanceof UsageError)) return /^(Error: )?no run /.test(messageOf(error)) ? 4 : 1;
-		shell.stderr(`usage: ${error.usage}`);
+
+		if (error.usage !== undefined) shell.stderr(`usage: ${error.usage}`);
+		shell.stderr(`Run "${error.help}" for more.`);
 
 		return 2;
 	}
@@ -54,14 +61,40 @@ async function scriptsOf({ kitDir, configDir, cwd }: Shell): Promise<Bundle["scr
 	return (await loadBundle(kitDir, at, cwd)).scripts;
 }
 
-async function listWorkflows(shell: Shell): Promise<number> {
-	const lines = await Promise.all(
-		Object.entries(await scriptsOf(shell)).map(async ([name, source]) => {
-			const { description } = await readMeta(source, name);
+/** The workflows that a person starts. A script without a description is a part of others. */
+async function printHelp(shell: Shell): Promise<number> {
+	const rows = await Promise.all(
+		Object.entries(await scriptsOf(shell)).map(async ([name, source]): Promise<Row[]> => {
+			// One script that is wrong does not hide the others.
+			const { description } = await readMeta(source, name).catch((error: unknown) => ({
+				description: `cannot run: ${messageOf(error)}`,
+			}));
 
-			return description === undefined ? name : `${name}: ${description}`;
+			return description === undefined ? [] : [[name, summaryOf(description)]];
 		}),
 	);
+
+	const lines = [
+		"Run durable coding workflows: agents that build, review and judge a change on a branch of its own.",
+		"",
+		"Usage:",
+		"  workflows WORKFLOW [flags]",
+		"  workflows COMMAND [flags]",
+		...section("Workflows", rows.flat()),
+		...Object.entries(GROUPS).flatMap(([title, names]) =>
+			section(
+				title,
+				names.map((name): Row => [name, summaryOf(COMMANDS[name]?.help.does ?? "")]),
+			),
+		),
+		"",
+		"Examples:",
+		...EXAMPLES.map((line) => `  ${line}`),
+		"",
+		"Exit codes: 0 done, 1 not done, 2 bad usage, 3 waits for an answer, 4 no such run",
+		"",
+		'Run "workflows NAME --help" for the arguments of a workflow or a command.',
+	];
 
 	for (const line of lines) shell.stdout(line);
 
@@ -73,14 +106,11 @@ async function start(workflow: string, argv: readonly string[], shell: Shell): P
 	const scripts = await scriptsOf(shell);
 	const source = Object.hasOwn(scripts, workflow) ? scripts[workflow] : undefined;
 
-	if (source === undefined) throw new UsageError(`no command or workflow ${workflow}`, USAGE);
+	if (source === undefined) throw new UsageError(`no command or workflow ${workflow}`, HELP);
 	const meta = await readMeta(source, workflow);
-	const end = argv.indexOf("--");
 
-	if (argv.slice(0, end === -1 ? argv.length : end).includes("--help")) {
-		stdout(`usage: ${usageOf(workflow, meta)}`);
-
-		if (meta.description !== undefined) stdout(meta.description);
+	if (asksHelp(argv)) {
+		for (const line of helpLines(helpOf(workflow, meta))) stdout(line);
 
 		return 0;
 	}
@@ -89,6 +119,7 @@ async function start(workflow: string, argv: readonly string[], shell: Shell): P
 
 	// A Ctrl+C that also ends the writer of stdin arrives in the same turn as the end of stdin, after it.
 	await setImmediate(undefined, { signal: shell.interrupt });
+
 	const run = await door.call("start", {
 		key: randomBytes(6).toString("hex"),
 		workflow,

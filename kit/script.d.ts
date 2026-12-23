@@ -31,6 +31,8 @@ type Meta = {
 			required?: boolean;
 			positional?: boolean;
 			label?: string;
+			/** What it does, for `workflows <name> --help`. */
+			description?: string;
 		}
 	>;
 	/**

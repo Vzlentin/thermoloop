@@ -72,7 +72,7 @@ const part = (name: string, shared = false) => ({
 	shared,
 });
 
-const plan = (fields: object) => ({
+const plan = (fields: Readonly<Record<string, unknown>>) => ({
 	subject: "feat: the goal",
 	questions: [],
 	tests: "",
@@ -184,6 +184,7 @@ describe("the campaign of the kit", () => {
 
 		await write(hook, '#!/bin/sh\n! grep -q refused "$1"\n');
 		await chmod(hook, 0o755);
+
 		const script = `for (const name of ["a", "b"]) { await sh("echo x > " + name); await commitAll(name); }
 await squash(args.base, "refused: both");`;
 

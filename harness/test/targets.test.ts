@@ -83,6 +83,7 @@ describe("push", () => {
 			{ root: "test", ...faux, thinking: "medium", cwd: root },
 			context,
 		);
+
 		// A child of `child` with an unread answer holds it.
 		const holder = await library.open(
 			place,
@@ -170,6 +171,7 @@ describe("push close", () => {
 			{ root: "test", ...faux, thinking: "medium", cwd: root },
 			context,
 		);
+
 		await child.ask({ type: "input", content: "Settle me", requestId: "r1" }, context);
 
 		await putRecord("settle", {

@@ -116,8 +116,10 @@ async function conversationTexts(host: QueryHost, handle: string): Promise<Async
 	const target = parseHandle(handle);
 
 	if (target.kind === "session") throw new Error(`${handle} is a Pi session: query its file`);
+
 	const id =
 		target.kind === "child" ? (await childRecord(host.harness, handle)).conversationId : conversationIdOf(target.id);
+
 	const conversation = id === undefined ? undefined : await host.harness.conversation(id, context);
 
 	if (conversation === undefined) throw new Error(`Unknown conversation: ${target.kind === "child" ? id : target.id}`);

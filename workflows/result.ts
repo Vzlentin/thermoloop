@@ -15,6 +15,7 @@ const ResultObject = obj(
 	},
 	{ open: true },
 );
+
 export type ResultObject = JsonObject & Static<typeof ResultObject>;
 
 const resultObject = compile(ResultObject);

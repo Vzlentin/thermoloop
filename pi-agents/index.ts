@@ -71,6 +71,7 @@ export default function piAgents(pi: ExtensionAPI): void {
 	 * A message is `armed` once a run of Pi can take it: the end of that run without it means that Pi dropped it.
 	 */
 	const unsettled = new Map<readonly Delivery[], { armed: boolean; settle: (taken: boolean) => void }>();
+
 	/** Says to each message of `unsettled` that `which` gives whether Pi took it, and forgets it. */
 	const settle = (which: (details: readonly Delivery[]) => boolean, taken: boolean): void => {
 		for (const [details, { settle: settled }] of unsettled) {
@@ -158,11 +159,13 @@ export default function piAgents(pi: ExtensionAPI): void {
 				send: (message, aborted) => request(message, { start: true, signal: aborted }),
 				signal,
 			});
+
 			const sessionTrustOnly =
 				args.action === "spawn" &&
 				ctx.isProjectTrusted() &&
 				!savedTrust(ctx.cwd) &&
 				!savedTrust(resolve(ctx.cwd, args.cwd ?? "."));
+
 			const shown = sessionTrustOnly ? `${text}\n${SESSION_TRUST_NOTE}` : text;
 
 			return { content: [{ type: "text", text: shown }], details: undefined, structuredContent: data };
@@ -192,6 +195,7 @@ export default function piAgents(pi: ExtensionAPI): void {
 		const caller = ctx.sessionManager.getSessionId();
 		const first = firstUserMessage(ctx);
 		const name = pi.getSessionName() ?? (first === undefined ? undefined : messageName(first));
+
 		// A session that spawned children starts the host, so it gets the answers that came while Pi was closed.
 		const listener = new AnswerListener(caller, deliver, {
 			start: hasSpawned(ctx),
@@ -199,9 +203,11 @@ export default function piAgents(pi: ExtensionAPI): void {
 			// A write to stderr would break the TUI, so a delivery that fails is a notification.
 			onError: (error) => ctx.ui.notify(`Could not show an answer: ${errorMessage(error)}`, "error"),
 		});
+
 		const timer = setInterval(() => void tick(current), TICK_MS);
 		timer.unref();
 		const holdsWhileBusy = !SINGLE_RUN_MODES.has(ctx.mode);
+
 		const current: Session = {
 			ctx,
 			caller,
@@ -212,6 +218,7 @@ export default function piAgents(pi: ExtensionAPI): void {
 			shown: "",
 			reading: false,
 		};
+
 		session = current;
 		typing.begin(ctx);
 		void tick(current);
@@ -262,6 +269,7 @@ function liveLine(
 ): string {
 	const { theme } = ctx.ui;
 	const live = children?.filter(({ state }) => state !== "ended") ?? [];
+
 	const shown = live
 		.slice(0, LIVE_LIMIT)
 		.map(({ name, handle, state }) =>

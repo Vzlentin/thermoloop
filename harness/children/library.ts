@@ -39,7 +39,7 @@ const DELEGATION_TOOLS = ["subagent", "workflow"];
  * The store children live in: a Harness, or a running task's runtime with the Harness's `submission`. `commit`
  * callbacks return nothing, as a task's do, and read back through `tx` or `snapshot`.
  */
-export type Store = {
+type Store = {
 	commit(change: (tx: Tx) => Promise<undefined>, context: Context): Promise<void>;
 	readonly snapshot: DocumentReader["snapshot"];
 	conversation(id: ConversationId, context: Context): Promise<Conversation | undefined>;
@@ -151,7 +151,7 @@ type Cut = {
 type TurnState = "busy" | "idle" | "error";
 
 /** The state of a child: the state of its turns, or `ended` from its end until its next input. */
-export type State = TurnState | "ended";
+type State = TurnState | "ended";
 
 /** Input to a child, at most once per request ID. */
 export type Input = InputSubmissionDraft & { readonly requestId: string };
@@ -412,6 +412,7 @@ function makeChild(place: Place, id: ConversationId, childLineage: Lineage, conv
 
 		// A repeat of an older request does not move the last one back.
 		if (last === undefined || last.id <= submission) doc.lastRequest = input.requestId;
+
 		// A repeated request keeps its ask.
 		if (fresh) await setAsk(tx, id, input.requestId, submission, schema);
 	};
@@ -735,6 +736,7 @@ async function open(
 			return create(tx, anchor);
 		}, context);
 	} else {
+		// oxlint-disable-next-line local/no-outer-read-in-commit -- `create` is a function, and it reads through `tx`.
 		await place.store.commit((tx) => create(tx, owner.taskId), context);
 	}
 

@@ -261,6 +261,7 @@ function cutAnswer(text: string): string {
 	const encoded = Buffer.from(text, "utf8");
 
 	if (encoded.length <= MAX_TEXT.bytes) return text;
+
 	// A stream leaves out the character that the cut splits.
 	const kept = new TextDecoder("utf-8", { ignoreBOM: true }).decode(encoded.subarray(0, MAX_TEXT.bytes), {
 		stream: true,

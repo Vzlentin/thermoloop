@@ -177,6 +177,7 @@ describe("two hosts with one repository", () => {
 
 	onHost("give one run for starts of one key that overlap", async (host) => {
 		await repository(host.cwd);
+
 		const views = await Promise.all(
 			Array.from({ length: 12 }, async (_, index) => {
 				await new Promise((resolve) => setTimeout(resolve, index * 25));
@@ -215,6 +216,7 @@ describe("a kill before Git makes the worktree", () => {
 		await host.start({ key: "fix-1", workflow: "test", script: WORK, cwd: host.cwd });
 		await until(host, "fix-1", () => existsSync(join(folder, "adds")));
 		await host.kill();
+
 		const other = async () =>
 			ensureWorktree(
 				at,
@@ -267,6 +269,7 @@ describe("a run on a repository to clone", () => {
 		args: { repo: "someone/project", base },
 		cwd: host.cwd,
 	});
+
 	const clones = async () => (await readdir(join(folder, "clones"))).length;
 
 	const expectWork = async () => {

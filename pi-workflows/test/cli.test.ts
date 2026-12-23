@@ -55,15 +55,17 @@ beforeAll(async () => {
 		Object.entries(SCRIPTS).map(([name, text]) => write(join(host.cwd, `.workflows/scripts/${name}.js`), text)),
 	);
 });
+
 afterAll(() => host.close());
 
-function doorOf({ start, list, show, answer, stop }: BareHost): Door {
+function doorOf({ start, list, show, answer, stop, person }: BareHost): Door {
 	const verbs = {
 		start,
 		list: () => list(),
 		show: ({ key, wait }: { key: string; wait?: number }) => show(key, wait),
 		answer: ({ key, question, text }: { key: string; question: number; text: string }) => answer(key, question, text),
 		stop: ({ key }: { key: string }) => stop(key),
+		...person,
 	};
 
 	return {
@@ -185,7 +187,7 @@ describe("the arguments of a workflow", () => {
 
 		expect([code, out]).toEqual([2, []]);
 		expect(err[0]).toContain(message);
-		expect(err[1]).toMatch(/^usage: workflows/);
+		expect(err.at(-1)).toMatch(/^Run "workflows .*--help" for more\.$/);
 		expect((await host.list()).length).toBe(before);
 	});
 
@@ -221,22 +223,50 @@ describe("the arguments of a workflow", () => {
 		},
 	);
 
-	it("lists what can run, and shows the usage of one", async () => {
-		const { code, out } = await cli([]);
+	it.each([[[]], [["--help"]], [["-h"]], [["help"]]])("lists what a person can start and do for %j", async (args) => {
+		const { code, out, err } = await cli(args);
+		const row = (name: string) => out.find((line) => new RegExp(`^  ${name} `).test(line));
+
+		expect([code, err]).toEqual([0, []]);
+		expect(row("echo")).toContain("Gives its arguments");
+		expect(row("judge"), "without its parentheses").not.toContain("(");
+		expect(row("implement"), "a part of others").toBeUndefined();
+
+		for (const name of ["list", "show", "answer", "diff", "clean"]) expect(row(name)).toBeDefined();
+		expect(Math.max(...out.map((line) => line.length))).toBeLessThanOrEqual(100);
+	});
+
+	it("still lists the others when one script is wrong", async () => {
+		const file = join(host.cwd, ".workflows/scripts/wrong.js");
+
+		await write(file, "export const meta = 5;");
+
+		try {
+			const { code, out } = await cli(["--help"]);
+
+			expect(code).toBe(0);
+			expect(out.find((line) => line.startsWith("  wrong "))).toContain("cannot run");
+			expect(out.some((line) => line.startsWith("  echo "))).toBe(true);
+		} finally {
+			await rm(file);
+		}
+	});
+
+	it("gives the arguments of a workflow from its meta, and starts nothing", async () => {
+		const before = (await host.list()).length;
+		const { code, out } = await cli(["echo", "--help"]);
+		const text = out.join("\n");
 
 		expect(code).toBe(0);
-		expect(out).toContain("echo: Gives its arguments.");
-		expect(out).toContain("fails");
-		expect(out.some((line) => line.startsWith("judge: "))).toBe(true);
-		expect(await cli(["echo", "--help"])).toEqual({
-			code: 0,
-			out: [
-				"usage: workflows echo [--note <file.md | text>] [--rounds <n>] [--mode <value>] [--deep] [<item.md | text>] [--agents <role>=<provider>/<id>:<thinking>,...] [--detach] [--json]",
-				"Gives its arguments.",
-			],
-			err: [],
-		});
-		expect((await cli(["placed", "--help"])).out[0]).toContain("[--repo <repository>]");
+		expect(out[0]).toBe("Gives its arguments.");
+		expect(text).toContain("workflows echo WORK-ITEM [flags]");
+		expect(text).toMatch(/--rounds N .*default 3/);
+		expect(text).toMatch(/--note TEXT\|FILE\.md .*stdin, optional/);
+		expect(text).not.toContain("--repo");
+		expect((await cli(["placed", "-h"])).out.join("\n")).toContain("--repo REPO");
+		expect(await cli(["help", "echo"])).toEqual(await cli(["echo", "--help"]));
+		expect((await cli(["show", "--help"])).out.join("\n")).toContain("workflows show KEY");
+		expect((await host.list()).length).toBe(before);
 	});
 });
 
@@ -433,6 +463,7 @@ describe("attach", () => {
 		});
 		const key = await detached("staffed");
 		const agents = ({ steps }: RunDetail) => steps.filter(({ kind }) => kind === "agent");
+
 		const working = await until(
 			host,
 			key,
@@ -442,6 +473,7 @@ describe("attach", () => {
 						label === "implementer" && state === "running" && conversation !== undefined,
 				) && agents(detail).some(({ label, state }) => label === "reviewer" && state === "done"),
 		);
+
 		const implementer = agents(working).find(({ label }) => label === "implementer");
 
 		expect(await cli(["attach", key])).toEqual({ code: 0, out: [], err: [] });

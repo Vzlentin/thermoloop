@@ -57,6 +57,7 @@ it("starts a run in the project of the last one, and opens its page", async () =
 
 it("keeps the text when the start is refused, and says why", async () => {
 	let refused = false;
+
 	const on = await openForm({
 		answer: (method) => {
 			if (method !== "start" || refused) return undefined;
@@ -64,6 +65,7 @@ it("keeps the text when the start is refused, and says why", async () => {
 			throw invalid("args", "No model is available.");
 		},
 	});
+
 	const { user, screen } = on.page;
 	const form = within(screen.getByRole("dialog"));
 
@@ -98,6 +100,7 @@ it("says at once why nothing can start in a project", async () => {
 			return undefined;
 		},
 	});
+
 	const form = within(on.page.screen.getByRole("dialog"));
 
 	await form.findByText(/The machine is away/);

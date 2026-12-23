@@ -14,6 +14,7 @@ import { kill } from "./harness-host.ts";
 const PI = fileURLToPath(
 	new URL("../../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js", import.meta.url),
 );
+
 const TOOLS = fileURLToPath(new URL("fixtures/tools.ts", import.meta.url));
 
 type Line = { readonly type: string; readonly id?: string; readonly [field: string]: unknown };
@@ -56,6 +57,7 @@ async function loaded(): Promise<{ readonly names: string[]; readonly tools: str
 }
 
 beforeEach(setUp);
+
 afterEach(tearDown);
 
 it.each([[["pi-workflows"]], [["pi-workflows", "pi-agents"]], [["pi-agents", "pi-workflows"]]])(

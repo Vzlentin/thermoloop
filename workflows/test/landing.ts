@@ -267,10 +267,12 @@ export function expectRebasedOnto(t: Land, onto: string): string {
 }
 
 export const ON_PUSH = "on:\n  push:\njobs: {}\n";
+
 export const REFUSE_MAIN = `while read old new ref; do
 	if [ "$ref" = refs/heads/main ]; then echo "GH006: Protected branch update failed for refs/heads/main." >&2; exit 1; fi
 done
 `;
+
 export const PR_ONLY = "on:\n  pull_request:\njobs: {}\n";
 
 export async function poll(done: () => boolean): Promise<void> {

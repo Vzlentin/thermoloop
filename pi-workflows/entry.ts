@@ -6,7 +6,7 @@ import { obj, str } from "@earendil-works/pi-schema";
 import type { Entry, EntryHandles, EntryRequest } from "../harness/host/entries.ts";
 import { workflows } from "../workflows/index.ts";
 import { toJson } from "../workflows/text.ts";
-import { VERBS, type VerbName } from "../workflows/verbs.ts";
+import { ALL_VERBS, type AnyVerbName } from "../workflows/verbs.ts";
 import { agentTool } from "./agent.ts";
 import { CONFIG_DIR, KIT_DIR } from "./folders.ts";
 
@@ -28,9 +28,9 @@ export default function workflowsEntry(handles: EntryHandles): Entry {
 
 	const steps: Extension = { ...extension, tools: [...(extension.tools ?? []), agent] };
 
-	const requestOf = (verb: VerbName): EntryRequest => ({
+	const requestOf = (verb: AnyVerbName): EntryRequest => ({
 		type: `workflows.${verb}`,
-		schema: obj({ type: str(), input: VERBS[verb].input }),
+		schema: obj({ type: str(), input: ALL_VERBS[verb].input }),
 		passive: () => false,
 		handle: async ({ input }, { signal }) =>
 			toJson(
@@ -41,8 +41,8 @@ export default function workflowsEntry(handles: EntryHandles): Entry {
 
 	return {
 		extensions: [steps],
-		// SAFETY: the keys of `VERBS` are the names of the verbs.
-		requests: (Object.keys(VERBS) as VerbName[]).map(requestOf),
+		// SAFETY: the keys of `ALL_VERBS` are the names of the verbs.
+		requests: (Object.keys(ALL_VERBS) as AnyVerbName[]).map(requestOf),
 		async open({ harness }) {
 			// A new agent of the host copies the selection of the root conversation, so it does not see the steps. The
 			// conversation of a run belongs to nobody and copies nothing.

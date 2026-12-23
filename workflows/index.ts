@@ -4,6 +4,7 @@ import { agentWrap } from "./agent.ts";
 import { shTool } from "./command.ts";
 import { runTool } from "./engine.ts";
 import type { Host, Question } from "./host.ts";
+import { leftOf } from "./left.ts";
 import { machineWraps } from "./machine-tools.ts";
 import { endQuestion, inputTool } from "./question.ts";
 import { defineRecords } from "./record.ts";
@@ -31,7 +32,7 @@ export function workflows(host: Host): Workflows {
 			tools: [runTool(host, records), shTool(host, records), sleepTool(host), inputTool(host, records)],
 			wraps: [agentWrap(host, records), ...machineWraps(host, records)],
 		}),
-		verbs: verbsOf(host, records),
+		verbs: { ...verbsOf(host, records), ...leftOf(host, records) },
 		failQuestion: (question, why, harness, context) => endQuestion(records, harness, question, { error: why }, context),
 	};
 }

@@ -2,8 +2,8 @@
 export const meta = {
 	description: "Build one piece of work on a new branch, then review and judge it.",
 	args: {
-		item: { type: "text", positional: true, required: true, label: "work item" },
-		rounds: { type: "number", default: 3 },
+		item: { type: "text", description: "What to build", positional: true, required: true, label: "work item" },
+		rounds: { type: "number", description: "At most this many rounds of review", default: 3 },
 	},
 	worktree: true,
 	exit: { done: 0, rejected: 1, blocked: 1, stopped: 1, escalated: 1 },

@@ -122,6 +122,7 @@ export function defineRecords({ defineDoc, defineDocFamily, defineSignal }: type
 		}),
 	};
 }
+
 export type Records = ReturnType<typeof defineRecords>;
 
 /** Adds a run to the store, unless its key has one. `owner` makes the task that owns it, in the same commit. */
@@ -180,6 +181,7 @@ export async function viewOf(
 	context: Context,
 ): Promise<RunView> {
 	const { workflow, title, folder, cwd, startedAt, parent, phase, phaseNumber, next, question, end } = record;
+
 	const base = {
 		key,
 		workflow,
@@ -226,6 +228,7 @@ async function machineAwayOf(
 	for (const { run, state } of steps) {
 		const child =
 			run === undefined || state !== "running" ? undefined : await harness.snapshot(records.Run, run, context);
+
 		const machine = child === undefined ? undefined : await machineAwayOf(records, harness, child, context);
 
 		if (machine !== undefined) return machine;

@@ -23,7 +23,7 @@ export interface TranscriptMessage {
 }
 
 /** One tool call of the round in progress. */
-export interface ActiveTool {
+interface ActiveTool {
 	readonly callId: string;
 	readonly name: string;
 	readonly status: string;
@@ -32,7 +32,7 @@ export interface ActiveTool {
 }
 
 /** Where the agent runs: its folder, its model and effort, and the tokens of its last context. */
-export interface AgentPlace {
+interface AgentPlace {
 	readonly cwd?: string;
 	readonly model?: string;
 	readonly effort?: string;
@@ -116,6 +116,7 @@ function messagesOf(view: ConversationView) {
 				command: toolCommand(calls.get(message.toolCallId)),
 				callId: message.toolCallId,
 			};
+
 			messages.push({ role: "tool", markdown, tool, ...(message.isError ? { isError: true } : {}) });
 		} else if (markdown.length > 0 || thinking.length > 0) {
 			messages.push({ role: message.role, markdown, ...(thinking.length > 0 ? { thinking } : {}) });
@@ -128,14 +129,18 @@ function messagesOf(view: ConversationView) {
 /** What the screen shows of `view`: its messages, its live turn, its queue and the place of its agent. */
 export function shownOf(view: ConversationView): Shown {
 	const { messages, calls, last } = messagesOf(view);
-	// SAFETY: pi-durable keeps these documents in the shapes of its types.
+	// SAFETY: pi-durable keeps these documents in the shapes of its types, here and below.
 	const live = view.docs["pi.live"] as LiveState | undefined;
+	// SAFETY: as above.
 	const agent = view.docs["pi.agent"] as AgentState | undefined;
+	// SAFETY: as above.
 	const inbox = view.docs["pi.inbox"] as InboxState | undefined;
+	// SAFETY: the live message has the content of a message.
 	const partial = textOf(live?.generation?.message?.content as Message["content"] | undefined);
 	const model = agent?.model?.modelId ?? last?.model;
 
 	const queued = (inbox?.items ?? []).flatMap((item) => {
+		// SAFETY: an input has the content of a message.
 		const text = item.mode === "write" ? "" : textOf(item.content as Message["content"]).markdown;
 
 		return text.length === 0 ? [] : [text];

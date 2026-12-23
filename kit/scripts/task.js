@@ -1,7 +1,7 @@
 // One turn of one agent, in the folder where the run starts. It needs no Git repository.
 export const meta = {
 	description: "One agent does it in the folder itself and answers. No branch, no review.",
-	args: { task: { type: "text", positional: true, required: true, label: "task" } },
+	args: { task: { type: "text", description: "What to do", positional: true, required: true, label: "task" } },
 	exit: { done: 0 },
 };
 

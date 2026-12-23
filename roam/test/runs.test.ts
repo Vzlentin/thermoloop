@@ -82,6 +82,7 @@ it("lists the machine that a run waits for, while it is away", () =>
 
 		await studio.cut();
 		await host.answer("far", run.question?.id ?? 0, "yes");
+
 		const away = await eventually(
 			() => runRow(host, "far"),
 			({ waitsFor }) => waitsFor !== undefined,

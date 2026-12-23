@@ -53,6 +53,7 @@ it("does not say that a run is landed when its land stops", () =>
 it("starts one land for two presses, lands again after a stop, and deletes the lands with their run", () =>
 	onRoam(async (host) => {
 		const { project, landEnds, lands } = await repositoryOf(host);
+
 		const landEnded = (count: number) =>
 			eventually(
 				() => runRow(host, "twice"),
@@ -93,6 +94,7 @@ it("starts one land for two presses, lands again after a stop, and deletes the l
 it("leaves no land without its run when Land and Delete come at once, in either order", () =>
 	onRoam(async (host) => {
 		const { project, landEnds } = await repositoryOf(host);
+
 		const refused = async (press: Promise<unknown>) =>
 			press.then(
 				() => undefined,
@@ -110,6 +112,7 @@ it("leaves no land without its run when Land and Delete come at once, in either 
 			refused(landRun(host, "land-first")),
 			refused(removeRun(host, "land-first")),
 		]);
+
 		const [removeFirst, landLate] = await Promise.all([
 			refused(removeRun(host, "delete-first")),
 			refused(landRun(host, "delete-first")),
@@ -128,6 +131,7 @@ it("leaves no land without its run when Land and Delete come at once, in either 
 
 		await eventually(host.list, (runs) => runs.every(({ endedAt }) => endedAt !== undefined));
 		const rows = await runRows(host);
+
 		const kept = [
 			...(remove === undefined ? [] : ["land-first"]),
 			...(removeFirst === undefined ? [] : ["delete-first"]),

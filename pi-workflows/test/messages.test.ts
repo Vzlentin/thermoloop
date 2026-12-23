@@ -49,6 +49,7 @@ describe("the messages of a run", () => {
 			await chat.session.prompt("start k-shown asks");
 			await vi.waitFor(() => expect(about(chat, "k-shown")).toHaveLength(1), WAIT);
 			const [content = ""] = about(chat, "k-shown");
+
 			const message = chat.session.messages.findLast(
 				(each) => each.role === "custom" && each.customType === "workflow",
 			);
@@ -58,9 +59,11 @@ describe("the messages of a run", () => {
 			const shown = rowsOf(renderer?.(message, { expanded: false, outputPad: 0 } as never, PLAIN)).join("\n");
 
 			expect(shown).toContain("Which color?");
+
 			for (const line of content.split("\n").filter((each) => each.trim() !== "" && !each.includes("Which color?"))) {
 				expect(shown).not.toContain(line.trim());
 			}
+
 			expect(content).toContain("Which color?");
 			expect(content).toMatch(/\banswer\b/i);
 		});
@@ -107,6 +110,7 @@ describe("the messages of a run", () => {
 				if (result?.role !== "toolResult") throw new Error("no result of the workflow tool");
 				expect(JSON.parse(textOf(result))).toMatchObject({ key: "k-words" });
 				const tool = chat.session.getToolDefinition("workflow");
+
 				const context = {
 					args,
 					toolCallId: "call-1",
@@ -121,7 +125,9 @@ describe("the messages of a run", () => {
 					showImages: false,
 					isError: false,
 				} as never;
+
 				const call = rowsOf(tool?.renderCall?.(args, PLAIN, context));
+
 				const shown = rowsOf(
 					tool?.renderResult?.(
 						{ content: result.content, details: result.details },
@@ -135,6 +141,7 @@ describe("the messages of a run", () => {
 					expect(rows).toHaveLength(1);
 					expect(rows[0]).not.toContain("{");
 				}
+
 				for (const text of [...chat.messages(), ...chat.shown, ...chat.turns.map(({ text }) => text)]) {
 					expect(text).not.toMatch(COMMAND);
 				}

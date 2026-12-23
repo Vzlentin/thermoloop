@@ -42,6 +42,7 @@ async function copyWith(chat: Chat, copied: string[], keys: readonly string[]): 
 describe("Visual Copy", () => {
 	it("opens on /vc and copies the selected block to the clipboard", async () => {
 		const copied: string[] = [];
+
 		const chat = showChat(view([user(1, "Explain"), assistant(2, FIRST)]), {
 			copyText: async (copy) => void copied.push(copy),
 		});
@@ -100,6 +101,7 @@ describe("Visual Copy", () => {
 		const paragraphs = Array.from({ length: 20 }, (_, index) => `paragraph ${index + 1}`);
 		const code = Array.from({ length: 30 }, (_, index) => `line ${index + 1}`);
 		const answer = [...paragraphs, `\`\`\`\n${code.join("\n")}\n\`\`\``].join("\n\n");
+
 		const chat = showChat(view([user(1, "Explain"), assistant(2, answer)]), {
 			terminal: { rows: 20 },
 			copyText: async (copy) => void copied.push(copy),

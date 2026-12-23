@@ -82,6 +82,11 @@ export function onHarness(name: string, run: (host: HarnessHost) => Promise<void
 				show: (key, wait) => harnessDoor.call("show", wait === undefined ? { key } : { key, wait }),
 				answer: (key, question, given) => harnessDoor.call("answer", { key, question, text: given }),
 				stop: (key) => harnessDoor.call("stop", { key }),
+				person: {
+					asked: (input) => harnessDoor.call("asked", input),
+					change: (input) => harnessDoor.call("change", input),
+					patch: (input) => harnessDoor.call("patch", input),
+				},
 				idle: async () => (await requestEntry({ type: "fake.idle" }, { start: true })) === true,
 				async restart() {
 					await kill();
@@ -103,6 +108,7 @@ export async function kill(): Promise<void> {
 
 	if (client === undefined) return;
 	process.kill(client.pid, "SIGKILL");
+
 	while (runs(client.pid)) await new Promise((resolve) => setTimeout(resolve, 10));
 }
 

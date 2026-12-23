@@ -37,6 +37,7 @@ it("says that a run without a commit changed nothing, also after main moved", ()
 
 return { status: "done", report: ["Nothing to do."] };
 `;
+
 		const repository = await repositoryOf(host, { ship });
 		const { cwd, project } = repository;
 		const nothing = { kind: "change", title: "", text: "", files: [] };
@@ -133,6 +134,7 @@ it("asks gh for the pull request of the branch when origin is on GitHub, and onl
 	onRoam(async (host) => {
 		const url = "https://github.com/o/r/pull/3";
 		const pull = { state: "OPEN", headRefOid: "", isCrossRepository: false };
+
 		const pulls = [
 			{ ...pull, url: "https://github.com/o/r/pull/9", isCrossRepository: true },
 			{ ...pull, url: "https://github.com/o/r/pull/8", state: "CLOSED" },

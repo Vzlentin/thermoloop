@@ -12,10 +12,10 @@ import { found, reach, realFolder } from "./machine.ts";
 import { endQuestion } from "./question.ts";
 import { addRun, detailOf, type Records, type RunRecord, readRun, taskOf, viewOf } from "./record.ts";
 import { toObject } from "./text.ts";
-import type { StartRequest, Verbs } from "./verbs.ts";
+import type { StartRequest, VerbName, Verbs } from "./verbs.ts";
 import { discardClone } from "./worktree.ts";
 
-export function verbsOf(host: Host, records: Records): Verbs {
+export function verbsOf(host: Host, records: Records): Pick<Verbs, VerbName> {
 	const view = async (harness: Harness, key: string, context: Context) =>
 		viewOf(records, harness, key, await readRun(records, harness, key, context), context);
 

@@ -35,6 +35,7 @@ export const PI = ids.workspace("pi");
 export const HOME = ids.workspace("home");
 export const WORK = ids.workspace("work");
 export const ROOM = ids.workspace("room");
+
 /** The session of the run of the test, in `ROOM`. */
 export const RUN_SESSION = ids.session("run-session");
 
@@ -226,6 +227,7 @@ function Page() {
 export async function openApp(options: AppOptions): Promise<App> {
 	const { detail, row, others = [], cards = [], projects = 1, viewport = DESKTOP } = options;
 	const shown = new Shown(detail);
+
 	const rowsNow = (now: RunDetail, more = row) =>
 		[
 			rowOf(now.run, more),
@@ -233,10 +235,12 @@ export async function openApp(options: AppOptions): Promise<App> {
 				.filter(({ run }) => run.parent === undefined && !more?.lands?.some(({ key }) => key === run.key))
 				.map(({ run }) => rowOf(run, { session: ids.session(run.key) })),
 		] as never;
+
 	const rows = standInValue<JsonValue>(rowsNow(detail));
 	const runs = runsKind();
 	const pages = pageKinds();
 	const board = pages.find((kind) => kind !== runs);
+
 	const session = {
 		kind: SessionWorkspace.name,
 		facts: { summary: { run: "idle", busy: 0, answeredAt: 0, main: "1" } },
@@ -335,7 +339,7 @@ export const IN_APP = { kind: "app", app: CodingApp } as const;
 
 /** Adds the styles of the plugin, which the stand-ins leave out. They decide what a person sees. */
 function addStyles(): void {
-	const folder = new URL("../", import.meta.url);
+	const folder = new URL("../page/", import.meta.url);
 
 	for (const file of readdirSync(folder).filter((name) => name.endsWith(".module.css"))) {
 		const style = document.createElement("style");

@@ -564,6 +564,7 @@ async function stayingIn(tx: Tx, all: readonly Pending[]): Promise<Pending[]> {
 /** The queued delivery `queued`. Its own key is unique only for its target. */
 function waitingDelivery({ key, to, text, steers }: QueuedDelivery): Waiting {
 	const requestId = `delivery:${key}`;
+
 	const pending: Pending = {
 		key: `${requestId} to ${to}`,
 		requestId,

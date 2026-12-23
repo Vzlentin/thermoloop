@@ -51,6 +51,7 @@ for (let i = 0, sum = 0; i < 30000000; i++) sum += i % 7;
 await made;
 return refused;`,
 			);
+
 			const made = () =>
 				readFile(join(host.cwd, "made"), "utf8").then(
 					() => true,
@@ -142,6 +143,7 @@ const child = await message(run("asks"));
 const first = input("One?");
 return [child, await message(input("Two?")), await message(input(" ")), await first];`,
 		);
+
 		const { run } = await until(
 			host,
 			"asks",
@@ -163,11 +165,13 @@ return [child, await message(input("Two?")), await message(input(" ")), await fi
 	onHost("stops while it waits, with its child run, and takes no answer after", async (host) => {
 		await write(join(host.cwd, ".workflows/scripts/slow.js"), `await sleep(60000);`);
 		await start(host, "stopped", `await parallel([() => input("Go?"), () => run("slow")]);`);
+
 		const { run } = await until(
 			host,
 			"stopped",
 			(detail) => detail.run.state === "waiting" && detail.steps[1]?.run === "stopped.2",
 		);
+
 		await until(host, "stopped.2", ({ steps }) => steps.length === 1);
 
 		await host.stop("stopped");

@@ -18,10 +18,10 @@
 export const meta = {
 	description: "Review a change (a PR number, a branch, a ref or a range A..B, else the current branch), and fix it in rounds until the reviewer answers SHIP.",
 	args: {
-		change: { type: "string", positional: true },
-		item: { type: "text", label: "work item" },
-		base: { type: "string", default: "main" },
-		rounds: { type: "number", default: 3 },
+		change: { type: "string", description: "A pull request, a branch, a ref or a range A..B", positional: true },
+		item: { type: "text", description: "What the change was asked to do", label: "work item" },
+		base: { type: "string", description: "The branch that the change starts from", default: "main" },
+		rounds: { type: "number", description: "At most this many rounds of review", default: 3 },
 	},
 	repo: true,
 	exit: { approved: 0, blocked: 1, stopped: 1, escalated: 1 },

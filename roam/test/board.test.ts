@@ -68,6 +68,7 @@ it("keeps a card without a project, and starts it once it has one", () =>
 		assert.deepEqual(await host.list(), []);
 
 		const { project } = await repositoryOf(host);
+
 		const edit = (text: { project?: typeof project }) =>
 			onBoard(host, (board, ctx) => board.edit({ id: card.id, title: "Fix it", text: "", ...text }, ctx));
 
@@ -123,10 +124,12 @@ it("lets an agent add a card, and nothing else on the board", () =>
 		const work = await makeProject(host, undefined, "Work");
 		const chat = await makeSession(host, home);
 		const prompts: string[] = [];
+
 		// The five verbs, and the tools that Pi Roam makes for the switches of a place.
 		const known = ["start", "list", "show", "answer", "stop", "make", "config", "switch"].map((name) =>
 			`${TOOLS}__${name}`.replace("tools.", ""),
 		);
+
 		const text = { title: "Read units", text: "3 km is one number." };
 
 		host.turns(({ prompt }) => {
@@ -164,6 +167,7 @@ return "ADDED";`,
 		assert.equal(card.text, text.text);
 
 		const { id } = card;
+
 		const asAgent = (call: Parameters<typeof onBoardAsAgent>[2]) =>
 			assert.rejects(async () => onBoardAsAgent(host, chat, call, context));
 
@@ -190,6 +194,7 @@ it("offers the workflows of the kit and of the project that take a text, ship fi
 			apart: meta(`description: "Takes its text by name.",`, "text", false),
 			bare: "return 1;",
 		});
+
 		const names = (await onBoard(host, (board, ctx) => board.workflows({ project }, ctx))).map(({ name }) => name);
 
 		assert.deepEqual(names, ["ship", "task", "campaign", "polish"]);
@@ -362,6 +367,7 @@ it("starts on the first model on offer when neither the config nor the project h
 			ship: `export const meta = { description: "Build.", ${ITEM} };
 return agent("Work.");`,
 		});
+
 		const models: (string | undefined)[] = [];
 
 		await rm(join(host.configDir, "config.json"));
@@ -383,6 +389,7 @@ it("says what to set when no model is on offer, and starts nothing", () =>
 		await rm(join(host.configDir, "config.json"));
 		await removeModels(host);
 		const card = await addCard(host, repository);
+
 		const said = await start(host, card).then(
 			() => toldOn(host),
 			(error: unknown) => String(error),

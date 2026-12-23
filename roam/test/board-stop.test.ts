@@ -63,12 +63,14 @@ async function endUnheard(host: RoamHost): Promise<void> {
 		async () => existsSync(join(host.cwd, "began")),
 		(began) => began,
 	);
+
 	const workers = Object.values(await host.server.workers(context)).flatMap((worker) =>
 		"pid" in worker ? [worker.pid] : [],
 	);
 
 	await writeFile(join(host.cwd, "go"), "");
 	freeze(3_000);
+
 	for (const pid of workers) process.kill(pid, "SIGKILL");
 	assert.ok(
 		(await host.list()).some(({ state }) => state === "running"),
@@ -93,6 +95,7 @@ it("takes the card out of Doing when the server stops between the end of its run
 it("moves the card to Done when the server stops between the end of its land and the report of it", () =>
 	onRoam(async (host) => {
 		const exit = 'repo: true, exit: { merged: 0 }, args: { branch: { type: "string", positional: true } }';
+
 		const repository = await repositoryOf(host, {
 			ship: `export const meta = { description: "Build.", worktree: true, exit: { done: 0 }, ${ITEM} };
 await sh("echo done > work.txt && git add work.txt && git commit -q -m 'feat: do the work'");

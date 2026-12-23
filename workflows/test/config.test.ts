@@ -16,6 +16,7 @@ beforeEach(async () => {
 	global = await mkdtemp(join(tmpdir(), "config-"));
 	project = join(global, "project");
 });
+
 afterEach(() => rm(global, { recursive: true, force: true }));
 
 const save = (folder: string, value: unknown) => write(join(folder, "config.json"), JSON.stringify(value));

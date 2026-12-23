@@ -43,6 +43,7 @@ export const move = (host: RoamHost, { id }: Card, column: Column) =>
 /** Answers the question of the run of the card. */
 export async function answer(host: RoamHost, { run: key }: Card, text: string): Promise<void> {
 	assert.ok(key, "the card has no run");
+
 	const { run } = await eventually(
 		() => host.show(key),
 		(detail) => detail.run.state === "waiting",

@@ -110,6 +110,7 @@ it("says that a run is landed when its land stopped after the merge, lands again
 
 		const landed = async (count: number) => {
 			await landRun(host, "twice");
+
 			const { lands = [] } = await eventually(
 				() => runRow(host, "twice"),
 				({ lands: all = [] }) => all.length === count && all.every(({ endedAt }) => endedAt !== undefined),

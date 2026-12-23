@@ -23,8 +23,12 @@ const ArgSpec = obj({
 	default: opt(union([str(), num(), bool()])),
 	required: opt(bool()),
 	positional: opt(bool()),
+	/** What it is, in one or two words. */
 	label: opt(str()),
+	/** What it does, for the help of a command. */
+	description: opt(str()),
 });
+
 export type ArgSpec = Static<typeof ArgSpec>;
 
 /** The values of each argument type. */
@@ -58,6 +62,7 @@ const Literal = obj({
 	exit: opt(map(int({ minimum: 0, maximum: 255 }))),
 	outline: opt(arr(OutlineStep)),
 });
+
 const literal = compile(Literal);
 
 /** `here`: the caller's folder. `repo`: the checkout of the argument `repo`. `worktree`: a new worktree. */
@@ -165,6 +170,7 @@ function checkSpecs(args: Readonly<Record<string, ArgSpec>>, placement: Placemen
 		...PLACEMENT_ARGS[placement],
 		...(placement === "worktree" ? ["start"] : []),
 	]);
+
 	const specs = Object.entries(args);
 
 	for (const [arg, spec] of specs) {

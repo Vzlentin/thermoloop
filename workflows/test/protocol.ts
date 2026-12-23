@@ -1,9 +1,10 @@
 import type { Static } from "@earendil-works/pi-schema";
 import type { Question } from "../host.ts";
-import type { VERBS, VerbName } from "../verbs.ts";
+import type { ALL_VERBS, AnyVerbName } from "../verbs.ts";
 import type { FakeAnswer, FakeTurn } from "./conformance.ts";
 
 export const PROVIDER = "fake";
+
 /** The models of the fake provider, the default one first. */
 export const MODELS = ["usual", "other"] as const;
 
@@ -27,13 +28,13 @@ export const SWITCHES = {
 /** What the test process answers to a turn. `bash` is a call of the bash tool. */
 export type BareAnswer = FakeAnswer | { readonly bash: string };
 
-type Input<V extends VerbName> = Static<(typeof VERBS)[V]["input"]>;
+type Input<V extends AnyVerbName> = Static<(typeof ALL_VERBS)[V]["input"]>;
 
 /** What the test process sends to the process of the bare host. */
 export type ToHost =
 	| {
-			[V in VerbName]: { readonly kind: "call"; readonly id: number; readonly verb: V; readonly input: Input<V> };
-	  }[VerbName]
+			[V in AnyVerbName]: { readonly kind: "call"; readonly id: number; readonly verb: V; readonly input: Input<V> };
+	  }[AnyVerbName]
 	| { readonly kind: "idle"; readonly id: number }
 	| { readonly kind: "answer"; readonly id: number; readonly answer: BareAnswer };
 

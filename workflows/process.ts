@@ -4,6 +4,7 @@ import { tailOf } from "./text.ts";
 
 /** What a program that ran gave. */
 export const Ran = obj({ code: int(), stdout: str(), stderr: str() });
+
 export type Ran = Static<typeof Ran>;
 
 /**

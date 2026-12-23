@@ -28,8 +28,6 @@ import {
 import { machineAnswer, machineAvailable } from "@earendil-works/pi-roam/v1/server/environments";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
-import { again } from "./again.ts";
-import { BoardWork, serveBoardWork } from "./board.ts";
 import {
 	BoardKind,
 	type Card,
@@ -43,11 +41,13 @@ import {
 	VERB_SWITCHES,
 	WorkflowsKind,
 } from "./contract.ts";
-import { RunHomes, serveRunHomes } from "./homes.ts";
 import { thermoloopPlugin } from "./plugin.ts";
 import type { Principal, RootCtx } from "./principal.ts";
-import { listOf } from "./run-list.ts";
-import { RunStore, serveRunStore } from "./store.ts";
+import { again } from "./server/again.ts";
+import { BoardWork, serveBoardWork } from "./server/board.ts";
+import { RunHomes, serveRunHomes } from "./server/homes.ts";
+import { listOf } from "./server/run-list.ts";
+import { RunStore, serveRunStore } from "./server/store.ts";
 
 const Switches = thermoloopPlugin.thingValue(WorkflowsKind, "switches", switchesValue(VERB_SWITCHES));
 

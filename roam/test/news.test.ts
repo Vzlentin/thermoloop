@@ -1,15 +1,35 @@
 // What the chat whose agent started a run hears of it, and the agents that start and answer runs.
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { BACKGROUND_CONTEXT as context, ChordError } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, ChordError, type SessionId } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import type { RunView } from "../../workflows/verbs.ts";
 import { RunEntry, Runs } from "../contract.ts";
-import { tell } from "../news.ts";
+import { tell } from "../server/news.ts";
 import { countIn, entriesIn, go, kindsIn, makeProject, makeSession, TOOLS, withoutBash } from "./chats.ts";
 import { sessionsIn } from "./doors.ts";
 import { eventually, onRoam, type RoamHost } from "./roam-host.ts";
 
 const inline = ({ cwd }: RoamHost, key: string, script: string) => ({ key, workflow: "test", script, cwd });
+
+const END = [{ what: "end" }] as const;
+
+/** A run that ended with THE NEWS, in the session `session`. */
+const ended = (session: SessionId) => {
+	const run: RunView = {
+		key: "told",
+		workflow: "test",
+		title: "A run",
+		folder: "/work",
+		cwd: "/work",
+		state: "completed",
+		startedAt: 1,
+		endedAt: 2,
+		result: "THE NEWS",
+	};
+
+	return { session, run };
+};
 
 it("lets an agent start a run on its model and read the result", () =>
 	onRoam(async (host) => {
@@ -32,6 +52,7 @@ return (await ${TOOLS}__show({ key: "from-agent", wait: 60000 })).run.result;`,
 		});
 
 		await go(host, chat);
+
 		// The message of the end of the run also comes to the chat: the result here is the one of the script.
 		const [read] = await eventually(
 			async () => prompts.filter((prompt) => prompt.includes("Script completed")),
@@ -80,6 +101,7 @@ return (await ${TOOLS}__show({ key: "helper", wait: 60000 })).run.result;`,
 			({ steps }) => steps.filter(({ kind, state }) => kind === "agent" && state === "done").length === 3,
 		);
 		await go(host, chat);
+
 		const { run } = await eventually(
 			() => host.show("outer"),
 			(detail) => detail.run.state !== "waiting" && detail.run.state !== "running",
@@ -131,12 +153,14 @@ it("brings the question and the end of a run to the chat whose agent started it,
 	onRoam(async (host) => {
 		const chat = await makeSession(host, await makeProject(host));
 		const prompts: string[] = [];
+
 		// The script builds its question and its result, so that the start in the chat does not contain them.
 		const request = inline(
 			host,
 			"comes-back",
 			`const colour = await input("Which " + "colour?"); return "THE " + colour;`,
 		);
+
 		const question = "Which colour?";
 		const result = "THE blue";
 
@@ -148,6 +172,7 @@ it("brings the question and the end of a run to the chat whose agent started it,
 				: { text: "Noted." };
 		});
 		await go(host, chat);
+
 		const [asked] = await eventually(
 			async () => prompts.filter((prompt) => prompt.includes(question)),
 			(found) => found.length === 1,
@@ -191,6 +216,7 @@ it("sends no message to any session for a run that a person starts", () =>
 			["from-chat", chat],
 		] as const) {
 			await host.start(inline(host, key, `return "THE " + await input("Which one?");`), from);
+
 			const { run } = await eventually(
 				() => host.show(key),
 				(detail) => detail.run.state === "waiting",
@@ -221,6 +247,7 @@ it("sends no message for a run that an agent of a run starts", () =>
 				: { text: "Noted." };
 		});
 		await host.start(inline(host, "outer", `await agent("start the inner"); return "OUTER";`));
+
 		const asked = await eventually(
 			() => host.show("inner").catch(() => undefined),
 			(detail) => detail?.run.state === "waiting",
@@ -240,7 +267,7 @@ it("places a message once when the server sends it again", () =>
 	onRoam(async (host) => {
 		const chat = await makeSession(host, await makeProject(host));
 		const prompts: string[] = [];
-		const news = [{ id: "thermoloop:again", text: "THE NEWS", shown: { title: "A run", what: "end" } }] as const;
+		const { session, run } = ended(chat);
 
 		host.turns(({ prompt }) => {
 			prompts.push(prompt);
@@ -250,8 +277,8 @@ it("places a message once when the server sends it again", () =>
 		const runtime = await host.server.host.registry(ServerRuntime, context);
 
 		// What a crash between the message and the write of the run sends again.
-		await host.server.host.root((ctx) => tell(runtime, chat, news, ctx), context);
-		await host.server.host.root((ctx) => tell(runtime, chat, news, ctx), context);
+		await tell(runtime, chat, session, run, END, context);
+		await tell(runtime, chat, session, run, END, context);
 		await eventually(host.idle, (idle) => idle);
 		assert.equal(await countIn(host, chat, "THE NEWS"), 1);
 		assert.equal(prompts.filter((prompt) => prompt.includes("THE NEWS")).length, 1);
@@ -260,11 +287,12 @@ it("places a message once when the server sends it again", () =>
 it("sends a message again, and places it once, when the link to the chat closes before the answer", () =>
 	onRoam(async (host) => {
 		const chat = await makeSession(host, await makeProject(host));
-		const news = [{ id: "thermoloop:cut", text: "THE NEWS", shown: { title: "A run", what: "end" } }] as const;
+		const { session, run } = ended(chat);
 		const { host: server } = (await host.server.host.registry(ServerRuntime, context)).value;
 		let sent = 0;
 
 		host.turns(() => ({ text: "Noted." }));
+
 		const root: typeof server.root = async (...args) => {
 			const answer = await server.root(...args);
 
@@ -272,9 +300,10 @@ it("sends a message again, and places it once, when the link to the chat closes 
 
 			return answer;
 		};
+
 		const cut = { value: { host: Object.assign(Object.create(server), { root }) } };
 
-		await server.root((ctx) => tell(cut, chat, news, ctx), context);
+		await tell(cut, chat, session, run, END, context);
 		await eventually(host.idle, (idle) => idle);
 		assert.equal(sent, 2);
 		assert.equal(await countIn(host, chat, "THE NEWS"), 1);

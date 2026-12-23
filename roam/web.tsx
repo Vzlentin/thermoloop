@@ -12,7 +12,6 @@ import {
 import { CodingRailRows, CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { entryRenderer, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
-import { BOARD_READ, BoardScreen } from "./board.tsx";
 import {
 	BoardKind,
 	BoardView,
@@ -25,14 +24,16 @@ import {
 	VERB_SWITCHES,
 	WorkflowsKind,
 } from "./contract.ts";
-import { PathIcon } from "./icons.tsx";
 import { messages } from "./messages.ts";
-import { runRoute, runsRoute, ToRunPage } from "./pages.ts";
-import { QuestionForm, QuestionTitle } from "./question-form.tsx";
-import { HIDDEN_ROWS, HiddenIcon, RAIL_BUTTONS } from "./rail.tsx";
-import { NewsEntryView, RunEntryView } from "./run-card.tsx";
-import { RunPane, RunPaneName, RUNS_READ, RunsScreen } from "./run-page.tsx";
-import { RunPart } from "./web-parts.ts";
+import { BoardScreen } from "./page/board.tsx";
+import { BOARD_READ } from "./page/card.tsx";
+import { PathIcon } from "./page/icons.tsx";
+import { runRoute, runsRoute, ToRunPage } from "./page/pages.ts";
+import { QuestionForm, QuestionTitle } from "./page/question-form.tsx";
+import { HIDDEN_ROWS, HiddenIcon, RAIL_BUTTONS } from "./page/rail.tsx";
+import { NewsEntryView, RunEntryView } from "./page/run-card.tsx";
+import { RunPane, RunPaneName, RUNS_READ, RunsScreen } from "./page/runs-page.tsx";
+import { RunPart } from "./page/web-parts.ts";
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);

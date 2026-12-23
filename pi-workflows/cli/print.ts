@@ -1,26 +1,29 @@
+import { outcomeOf } from "../../workflows/outcome.ts";
 // The lines that the command prints of a run.
 import { countOf } from "../../workflows/phases.ts";
-import { checkResult } from "../../workflows/result.ts";
-import { isObject, toJson } from "../../workflows/text.ts";
-import type { RunDetail, RunView, StepView } from "../../workflows/verbs.ts";
+import type { RunChange, RunDetail, RunView, StepView } from "../../workflows/verbs.ts";
 
 const ERROR_LINES = 5;
 const MARKS = { running: "◉", done: "✓", failed: "✗" } as const;
 const TO_COME = "○";
 
-/** What a run that is no longer running says: its output, a note about it, and the exit code of the command. */
-export type Outcome = { readonly output: readonly string[]; readonly note: readonly string[]; readonly code: number };
+/** What the command prints of a run that is no longer running: its output, a note about it, and its exit code. */
+export type Ending = { readonly output: readonly string[]; readonly note: readonly string[]; readonly code: number };
 
-export function outcomeOf(run: RunView): Outcome {
-	const { key, title, state, question, error, exit = 0 } = run;
+export function endingOf(run: RunView): Ending {
+	const { key, title, question, exit = 0 } = run;
+	const { kind, report, error } = outcomeOf(run);
 
-	switch (state) {
-		case "running":
+	if (question !== undefined) {
+		return { output: [question.text], note: [`answer with: workflows answer ${key} <text>`], code: 3 };
+	}
+
+	switch (kind) {
+		case "open":
 			return { output: [], note: [`run ${key} still runs`], code: 0 };
-		case "waiting":
-			return { output: [question?.text ?? ""], note: [`answer with: workflows answer ${key} <text>`], code: 3 };
-		case "completed":
-			return { output: reportOf(run), note: [], code: exit };
+		case "good":
+		case "short":
+			return { output: report, note: [], code: exit };
 		case "failed":
 			return { output: [], note: [`failed ${title}: ${error ?? "no reason"}`], code: 1 };
 		case "stopped":
@@ -28,30 +31,37 @@ export function outcomeOf(run: RunView): Outcome {
 	}
 }
 
-/** The `report` of the result, else the result: a string as it is, any other value as JSON. */
-export function reportOf(run: RunView): readonly string[] {
-	const result = checkResult(toJson(run.result));
+const MOST_FILES = 12;
 
-	if (result === null) return [];
+/** What a run changed: the first line of its message, then its files with the lines that it added and removed. */
+export function changeLines(change: RunChange): string[] {
+	if (change.kind === "away") return [`the machine ${change.machine} does not answer`];
 
-	if (isObject(result) && result.report !== undefined) return result.report;
+	if (change.kind === "gone") return ["the run left no change, or its branch is gone"];
+	const { title, files, pull } = change;
+	const width = Math.max(0, ...files.map(({ path }) => path.length));
 
-	return [typeof result === "string" ? result : JSON.stringify(result)];
+	const rows = files.slice(0, MOST_FILES).map(({ path, added, removed, binary }) => {
+		return `  ${path.padEnd(width)}  ${binary === true ? "binary" : `+${added} -${removed}`}`;
+	});
+
+	const more = files.length - rows.length;
+
+	return [
+		title === "" ? "no changes" : title,
+		...rows,
+		...(more > 0 ? [`  and ${more} more files`] : []),
+		...(pull === undefined ? [] : [pull]),
+	];
 }
 
 /** `<key> <workflow> <state> <title>`. */
 export function runLine(run: RunView): string {
 	const { key, workflow, state, title, exit } = run;
-	const status = statusOf(run);
+	const { status } = outcomeOf(run);
 	const result = status === undefined ? "" : `result ${status} `;
 
 	return `${key} ${workflow} ${state}${exit === undefined ? "" : `, ${result}exit ${exit}`} ${title}`;
-}
-
-function statusOf({ result }: RunView): string | undefined {
-	const value = checkResult(toJson(result));
-
-	return isObject(value) ? value.status : undefined;
 }
 
 /** `Step 4 of 6` of a run whose rest is known. */
@@ -63,7 +73,7 @@ export function countText(run: RunView): string | undefined {
 
 /** The lines of `stepLines`, then the outcome of the run. */
 export function showLines(detail: RunDetail): string[] {
-	const { output, note } = outcomeOf(detail.run);
+	const { output, note } = endingOf(detail.run);
 
 	return [...stepLines(detail), ...output, ...note];
 }
@@ -118,7 +128,7 @@ export async function logLines(
 	lines.push(...log.map((line) => at(undefined, line)));
 
 	if (run.state === "running") return lines;
-	const end = `${statusOf(run) ?? run.state}${durationOf(run)}`;
+	const end = `${outcomeOf(run).status ?? run.state}${durationOf(run)}`;
 
 	return [...lines, at(run.endedAt, end), ...errorLines(run.error).map((line) => at(run.endedAt, line))];
 }
@@ -132,7 +142,7 @@ function errorLines(error: string | undefined): string[] {
 	return (error?.trimEnd().split("\n") ?? []).slice(-ERROR_LINES).map((line) => `| ${line}`);
 }
 
-function durationOf({ startedAt, endedAt }: Pick<RunView, "startedAt" | "endedAt">): string {
+export function durationOf({ startedAt, endedAt }: Pick<RunView, "startedAt" | "endedAt">): string {
 	if (endedAt === undefined) return "";
 	const seconds = Math.round((endedAt - startedAt) / 1000);
 	const [hours, minutes] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60];

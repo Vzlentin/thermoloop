@@ -26,7 +26,7 @@ export function runCall({ host, records, key, run, bundle, api, context }: Calle
 
 			const record = await createRun(await reach(host, run.cwd, context), bundle, {
 				key: child,
-				workflow: String(workflow),
+				workflow: typeof workflow === "string" ? workflow : JSON.stringify(workflow),
 				args: isObject(args) ? args : {},
 				cwd: run.cwd,
 				startedAt: api.now(),

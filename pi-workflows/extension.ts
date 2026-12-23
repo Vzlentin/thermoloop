@@ -1,14 +1,15 @@
 import { realpath } from "node:fs/promises";
-import { setTimeout as sleep } from "node:timers/promises";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { arr, compile, obj, opt, type Static, str } from "@earendil-works/pi-schema";
+import { compile, obj, opt, type Static } from "@earendil-works/pi-schema";
 import { Box, Text } from "@earendil-works/pi-tui";
 import { inheritedModel } from "../pi-agents/index.ts";
 import { openConversation } from "../pi-agents/open.ts";
 import { Typing } from "../pi-agents/typing.ts";
+import { headOf } from "../workflows/news.ts";
 import { type RunDetail, type RunView, type StartRequest, VERBS, type VerbName } from "../workflows/verbs.ts";
+import { ChatRuns, endLines, GIVEN, Given } from "./chat-runs.ts";
 import { agentsOf } from "./cli/agents.ts";
-import { countText, reportOf, runLine, stepLines } from "./cli/print.ts";
+import { runLine, stepLines } from "./cli/print.ts";
 import { harnessDoor } from "./door.ts";
 
 /** One optional field for each verb, with the input schema of that verb. A call gives exactly one. */
@@ -31,39 +32,11 @@ const DESCRIPTION = `Start and follow workflow runs of this project. Give exactl
 - answer: the open question of a run, with the words of the person.
 - stop: ends a run.`;
 
-/** The entry that records a run that this chat started. */
-const STARTED = "workflow-run";
-const Started = compile(obj({ key: str() }));
-
-/**
- * The custom message that gives the end or a question of a run. `given` is `end`, or the id of the question, and
- * `shown` is what the person sees of it.
- */
-const GIVEN = "workflow";
-const Given = compile(obj({ key: str(), given: str(), shown: opt(arr(str())) }));
-
-/** How long a `show` waits for the end or a question of a run: the most that the status line is late. */
-const POLL_MS = 5000;
-
-/** A step that runs for longer than this gets its time on the status line. */
-const LONG_MS = 10 * 60_000;
-
-/** How often the held messages look whether the person still types. */
-const WAKE_MS = 1000;
-
-/** The state of a run in words, after `<workflow> <key>`. */
-const STATES: Readonly<Record<RunView["state"], string>> = {
-	running: "runs",
-	waiting: "asks a question",
-	completed: "is done",
-	failed: "failed",
-	stopped: "was stopped",
-};
-
 /** The Pi extension of the workflows: the `workflow` tool, `/workflows`, and the runs that come back to their chat. */
 export default function workflowsExtension(pi: ExtensionAPI): void {
 	let chat: ChatRuns | undefined;
 	const typing = new Typing();
+
 	const end = (): void => {
 		chat?.close();
 		chat = undefined;
@@ -121,6 +94,7 @@ export default function workflowsExtension(pi: ExtensionAPI): void {
 		description: "Show the workflow runs of this project, and open an agent of one",
 		async handler(_args, ctx) {
 			const here = await realpath(ctx.cwd);
+
 			const runs = (await harnessDoor.call("list", {})).filter(
 				({ parent, folder }) => parent === undefined && folder === here,
 			);
@@ -139,7 +113,7 @@ export default function workflowsExtension(pi: ExtensionAPI): void {
 			const detail = await harnessDoor.call("show", { key });
 			const agents = await agentsOf(harnessDoor, detail);
 
-			ctx.ui.notify([...stepLines(detail), ...outcomeLines(detail.run)].join("\n"), "info");
+			ctx.ui.notify([...stepLines(detail), ...(await endLines(detail.run))].join("\n"), "info");
 
 			if (agents.length === 0) return;
 
@@ -175,121 +149,13 @@ function callLine(params: Static<typeof Parameters>): string {
 
 /** What the tool gave, in words: `ship slug-truncate runs`. */
 function resultLine(verb: VerbName, details: unknown): string {
-	// SAFETY: the details of a call are the output of its verb.
-	if (verb === "list") return `${(details as RunView[]).length} workflow runs`;
+	if (verb === "list") {
+		// SAFETY: the details of a call are the output of its verb.
+		return `${(details as RunView[]).length} workflow runs`;
+	}
+
 	// SAFETY: as above.
-	const run = verb === "show" ? (details as RunDetail).run : (details as RunView);
-
-	return `${run.workflow} ${run.key} ${STATES[run.state]}`;
-}
-
-/** The runs that one chat started: it follows them, posts their ends and questions once, and shows the open ones. */
-class ChatRuns {
-	readonly #pi: ExtensionAPI;
-	readonly #ctx: ExtensionContext;
-	readonly #closed = new AbortController();
-	/** `<key> <given>` of each message that the chat has. */
-	readonly #given = new Set<string>();
-	readonly #followed = new Set<string>();
-	/** The last view of each open run. */
-	readonly #open = new Map<string, RunDetail>();
-	readonly #typing: Typing;
-
-	constructor(pi: ExtensionAPI, ctx: ExtensionContext, typing: Typing) {
-		this.#pi = pi;
-		this.#ctx = ctx;
-		this.#typing = typing;
-		const timer = setInterval(() => typing.wake(), WAKE_MS);
-
-		timer.unref();
-		this.#closed.signal.addEventListener("abort", () => clearInterval(timer), { once: true });
-		const started: string[] = [];
-
-		for (const entry of ctx.sessionManager.getEntries()) {
-			if (entry.type === "custom_message" && entry.customType === GIVEN && Given.check(entry.details)) {
-				this.#given.add(`${entry.details.key} ${entry.details.given}`);
-			}
-
-			if (entry.type === "custom" && entry.customType === STARTED && Started.check(entry.data)) {
-				started.push(entry.data.key);
-			}
-		}
-
-		for (const key of started) if (!this.#given.has(`${key} end`)) void this.#follow(key);
-	}
-
-	start(key: string): void {
-		if (this.#followed.has(key)) return;
-		this.#pi.appendEntry(STARTED, { key });
-		void this.#follow(key);
-	}
-
-	close(): void {
-		this.#closed.abort();
-	}
-
-	async #follow(key: string): Promise<void> {
-		const { signal } = this.#closed;
-
-		if (this.#followed.has(key)) return;
-		this.#followed.add(key);
-
-		while (!signal.aborted) {
-			const detail = await harnessDoor.call("show", { key, wait: POLL_MS }).catch(() => undefined);
-
-			if (signal.aborted) return;
-
-			if (detail === undefined) {
-				await pause(signal);
-				continue;
-			}
-
-			const { run } = detail;
-
-			if (run.question !== undefined) {
-				const { id, text } = run.question;
-
-				void this.#give(key, String(id), questionText(run, id, text), [`${run.workflow} ${key} asks`, text]);
-			}
-
-			if (run.state !== "running" && run.state !== "waiting") {
-				this.#open.delete(key);
-				this.#showStatus();
-				const lines = outcomeLines(run);
-
-				void this.#give(key, "end", lines.join("\n"), lines);
-
-				return;
-			}
-
-			this.#open.set(key, detail);
-			this.#showStatus();
-
-			// A `show` of a run that waits for an answer does not wait.
-			if (run.state === "waiting") await pause(signal);
-		}
-	}
-
-	/**
-	 * Posts `text` as a message that starts a turn, unless the chat has it, once the person does not type. The person
-	 * sees `shown`.
-	 */
-	async #give(key: string, given: string, text: string, shown: readonly string[]): Promise<void> {
-		if (this.#given.has(`${key} ${given}`)) return;
-		this.#given.add(`${key} ${given}`);
-
-		if (!(await this.#typing.hold([])) || this.#closed.signal.aborted) return;
-		this.#pi.sendMessage(
-			{ customType: GIVEN, content: text, display: true, details: { key, given, shown: [...shown] } },
-			{ triggerTurn: true, deliverAs: "followUp" },
-		);
-	}
-
-	#showStatus(): void {
-		const runs = [...this.#open.values()].map(statusOf);
-
-		this.#ctx.ui.setStatus("workflows", runs.length === 0 ? undefined : runs.join(" · "));
-	}
+	return headOf(verb === "show" ? (details as RunDetail).run : (details as RunView));
 }
 
 /** `start` with the model and thinking level of the chat as its caller, in place of a caller that the agent gave. */
@@ -299,46 +165,4 @@ function startOf({ caller: _given, ...start }: StartRequest, pi: ExtensionAPI, c
 	return provider === undefined || model === undefined
 		? start
 		: { ...start, caller: { model: `${provider}/${model}`, thinking } };
-}
-
-function questionText(run: RunView, id: number, text: string): string {
-	const answer = JSON.stringify({ answer: { key: run.key, question: id, text: "<the words of the person>" } });
-
-	return `Workflow run ${run.key} (${run.workflow}) asks question ${id}:\n${text}\n\nShow the question to the person. Answer it with his words: workflow ${answer}`;
-}
-
-/** What came out of a run: its state in words, then its question, its error or its report. */
-function outcomeLines(run: RunView): string[] {
-	const { key, workflow, state, question, error } = run;
-	const head = `${workflow} ${key} ${STATES[state]}`;
-
-	if (state === "waiting") return [head, question?.text ?? ""];
-
-	if (state === "failed") return [`${head}: ${error ?? "no reason"}`];
-
-	return state === "completed" ? [head, ...reportOf(run)] : [head];
-}
-
-/**
- * `<workflow> <phase>`, with `Step 4 of 6:` before the phase when the rest is known, and how long the newest running step
- * has run, when that is long.
- */
-function statusOf({ run, steps }: RunDetail): string {
-	const count = countText(run);
-	const words = [
-		run.workflow,
-		...(count === undefined ? [] : [`${count}:`]),
-		...(run.phase === undefined ? [] : [run.phase]),
-	];
-
-	if (run.state === "waiting") return [...words, "asks a question"].join(" ");
-	const newest = steps.filter(({ state }) => state === "running").at(-1);
-	const ran = newest === undefined ? 0 : Date.now() - newest.startedAt;
-
-	return ran > LONG_MS ? [...words, `running for ${Math.floor(ran / 60_000)}m`].join(" ") : words.join(" ");
-}
-
-/** Waits for the next look at a run. */
-async function pause(signal: AbortSignal): Promise<void> {
-	await sleep(POLL_MS, undefined, { signal }).catch(() => {});
 }

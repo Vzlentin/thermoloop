@@ -46,6 +46,7 @@ it("hides the place in the choice of the project of a new chat", async () => {
 	const page = await opened();
 
 	for (const place of [HOME, ROOM]) page.behavior.setMakes(place, [SessionWorkspace.name]);
+
 	const choice = await waitFor(() => {
 		const found = document.querySelector<HTMLElement>(`button[data-coding-where="${HOME}"]`);
 
@@ -55,6 +56,7 @@ it("hides the place in the choice of the project of a new chat", async () => {
 	});
 
 	await page.user.click(choice);
+
 	const item = await waitFor(() => {
 		const found = document.querySelector('[data-command-row="The room of the runs"]');
 

@@ -9,7 +9,7 @@ import { resolveFrame } from "./density.ts";
 import { fitWidth, ink, muted, type Pen } from "./pen.ts";
 
 /** The commands of the composer, which the `/` autocomplete offers. */
-export const COMMANDS = [
+const COMMANDS = [
 	{ name: "expand", description: "Toggle thinking and tool call details" },
 	{ name: "abort", description: "Abort the active turn" },
 	{ name: "vc", description: "Select and copy a block of the transcript" },

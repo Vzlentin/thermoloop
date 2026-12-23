@@ -1,5 +1,5 @@
 import type { RunDetail } from "../../workflows/verbs.ts";
-import { outcomeOf } from "./print.ts";
+import { endingOf } from "./print.ts";
 import { INTERRUPTED, type Shell } from "./shell.ts";
 
 /** How long the host keeps a `show` of a run that goes on: the most that a new line is late. */
@@ -42,11 +42,12 @@ export async function follow(shell: Shell, key: string, json: boolean, progress 
 		if (!json) for (const line of progress.next(detail)) shell.stderr(line);
 
 		if (run.state === "running") continue;
-		const { output, note, code } = outcomeOf(run);
+		const { output, note, code } = endingOf(run);
 
 		if (json) shell.stdout(JSON.stringify(run));
 		else {
 			for (const line of output) shell.stdout(line);
+
 			for (const line of note) shell.stderr(line);
 		}
 

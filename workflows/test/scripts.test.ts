@@ -26,6 +26,7 @@ const at = () => ({
 beforeEach(async () => {
 	folder = await mkdtemp(join(tmpdir(), "scripts-"));
 });
+
 afterEach(() => rm(folder, { recursive: true, force: true }));
 
 describe("loadBundle", () => {

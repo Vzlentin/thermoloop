@@ -172,6 +172,7 @@ class ComposerSlot implements Component {
 /** A short notice of what a copy put on the clipboard. */
 function copiedNotice(text: string): string {
 	const lines = text.split("\n");
+
 	const preview =
 		lines
 			.find((line) => line.trim())

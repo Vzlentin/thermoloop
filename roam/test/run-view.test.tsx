@@ -174,6 +174,7 @@ it("shows what was asked once the person opens it", async () => {
 
 it("opens an agent beside the steps", async () => {
 	const { page: on } = await opened(DETAIL);
+
 	const conversations = () =>
 		on.frames.holds().filter((hold) => hold.contract === AgentConversation.name && hold.params.includes('"17"'));
 
@@ -302,6 +303,7 @@ it("still says that a branch is landed when a later land stopped before it could
 
 it("asks the question of a land on the page of its run, and the answer goes to the land", async () => {
 	const { endedAt: _ended, ...waits } = withLand({ state: "waiting", says: "Land without CI?" }).lands![0]!;
+
 	const land: RunDetail = {
 		run: {
 			...RUN,
@@ -313,6 +315,7 @@ it("asks the question of a land on the page of its run, and the answer goes to t
 		steps: [],
 		log: [],
 	};
+
 	const { page: on } = await opened(ENDED, { branch: "feat/x", lands: [waits] }, [land]);
 
 	await waitFor(() => assert.equal(seen(main(), "Land without CI?"), 1));
@@ -463,16 +466,19 @@ it("draws the phases as a list, each with its state in words, and those to come 
 	const names = ["check the goal", "write the page", "review the branch", "judge"];
 
 	await waitFor(() => assert.equal(phases().length, names.length));
+
 	for (const [index, name] of names.entries()) assert.ok(said(phases()[index]!).includes(name), name);
 	const [ended, current, ...toCome] = phases().map(said);
 
 	assert.match(ended!, /done/i);
 	assert.match(ended!, /8m/);
 	assert.match(current!, /works now/i);
+
 	for (const line of toCome) {
 		assert.match(line, /to come/i);
 		assert.doesNotMatch(line, /\d+(s|m|h)\b/);
 	}
+
 	for (const item of phases().slice(2)) assert.equal(item.querySelectorAll("button, time").length, 0);
 
 	itemOf(phases()[0]!, "planner");
@@ -505,6 +511,7 @@ it("draws a phase that began and has no step yet as the one that works", async (
 
 it("draws the rounds of a child review as branches with their agents, below its phase", async () => {
 	const [first, second] = ["review, round 1", "review, round 2"];
+
 	const review: RunDetail = {
 		run: { ...TREE.run, key: "loop", title: "The review", parent: KEY, state: "completed", endedAt: T0 + 9 * MINUTE },
 		steps: [
@@ -514,11 +521,13 @@ it("draws the rounds of a child review as branches with their agents, below its 
 		],
 		log: [],
 	};
+
 	const steps = [
 		childStep(1, "thermoloop", "review the branch", "loop"),
 		agentStep(2, "critic", "review the branch", 9, 10),
 		agentStep(3, "judge", "judge the branch", 10),
 	];
+
 	const run = { ...TREE.run, phase: "judge the branch", next: [] };
 	const { page: on } = await opened({ run, steps, log: [] }, undefined, [review]);
 
@@ -539,11 +548,14 @@ it("says why a child run failed when none of its agents did, with what it did be
 		steps: [agentStep(1, "reviewer", "review, round 1", 0, 3)],
 		log: [],
 	};
+
 	const step = childStep(1, "thermoloop", "review the branch", "loop");
+
 	const steps = [
 		{ ...step, state: "failed", error: "child run loop failed: git fell over" } as const,
 		agentStep(2, "implementer", "write the page", 9),
 	];
+
 	const { page: on } = await opened({ ...TREE, steps }, undefined, [failed]);
 
 	await waitFor(() => itemOf(phases()[0]!, "reviewer"));
@@ -562,6 +574,7 @@ it("shows two turns of one conversation in one phase as one line, and what a rev
 		// The findings come in a turn of their own, which has no short answer.
 		{ ...agentStep(id + 1, "reviewer", phase, 1, 2), conversation: phase },
 	];
+
 	const { page: on } = await opened({
 		...TREE,
 		steps: [
@@ -602,6 +615,7 @@ it("shows what a judge said, from the status of its child run", async () => {
 		steps: [agentStep(1, "judge", "judge", 0, 9)],
 		log: [],
 	});
+
 	const { page: on } = await opened(
 		{
 			...TREE,
@@ -615,6 +629,7 @@ it("shows what a judge said, from the status of its child run", async () => {
 		undefined,
 		[judge("judge-1", "rejected"), judge("judge-2", "judged")],
 	);
+
 	const words = (index: number) => phases()[index]?.textContent ?? "";
 
 	await waitFor(() => assert.match(words(0), /asked for changes/));
@@ -632,6 +647,7 @@ it("shows what a judge said, from the status of its child run", async () => {
 
 it("opens a small tree whole, and folds and unfolds a phase that ended, also with the keyboard", async () => {
 	const { page: on } = await opened(TREE);
+
 	const isOpen = (open: boolean) =>
 		waitFor(() => {
 			const [ended, current] = phases();
@@ -660,10 +676,12 @@ it("opens a large tree with only the current phase open", async () => {
 			agentStep(phase * 4 + index + 1, label, `part ${phase}`, phase, phase + 1),
 		),
 	);
+
 	const { page: on } = await opened({
 		...TREE,
 		steps: [...ended.flat(), agentStep(41, "implementer", "write the page", 10)],
 	});
+
 	const open = () =>
 		phases()
 			.filter((item) => below(item).length > 0)
@@ -734,7 +752,7 @@ it("says that the run waits for a machine that is away, by its name", async () =
 });
 
 it("says the result of a run that ends, and no more Stop", async () => {
-	const { page: on, shown, setRun } = await opened(RUNNING);
+	const { page: on, setRun } = await opened(RUNNING);
 
 	await on.screen.findByRole("button", { name: /stop/i });
 	setRun({
@@ -863,6 +881,7 @@ it("says above the result what the run changed, with its files and their counts"
 
 	assert.match(units.textContent ?? "", /\b12\b.*\b3\b/);
 	assert.match(guide.textContent ?? "", /\b45\b.*\b67\b/);
+
 	for (const [first, second] of [
 		[heading, subject],
 		[subject, text],
@@ -920,7 +939,9 @@ it("marks the added and the removed lines of a file, and not the names of the fi
 			cut: false,
 		},
 	};
+
 	const { page: on } = await opened(ENDED, { branch: "feat/x" }, undefined, { change: CHANGED, patches });
+
 	const marked = (change: string) =>
 		[...main().querySelectorAll(`pre [data-change="${change}"]`)].map((line) => line.textContent?.trimEnd());
 
@@ -1011,11 +1032,13 @@ it("says in the last phase of a land that stopped that it did not pass, and why"
 	const says = "The check fell over: fix the branch.";
 	const row = withLand({ short: "stopped", says });
 	const sh = DETAIL.steps[0]!;
+
 	// The error that the engine records for a check of the land.
 	const failed = (check: string, ...stderr: string[]) => ({
 		state: "failed" as const,
 		error: ["sh exited with 1: # " + check, "cd '/work' || exit", check, ...stderr].join("\n"),
 	});
+
 	const land: RunDetail = {
 		run: {
 			...goingOn,
@@ -1039,6 +1062,7 @@ it("says in the last phase of a land that stopped that it did not pass, and why"
 		],
 		log: [],
 	};
+
 	const { page: on } = await opened(ENDED, row, [land]);
 
 	await on.user.click(within(main()).getByRole("button", { name: "Open the landing" }));
@@ -1061,12 +1085,14 @@ it("says in the last phase of a land that stopped that it did not pass, and why"
 	assert.match(lineOf("npm test"), /failed/i);
 	assert.ok(within(phases()[1]!).getByText("exited with 1"), "without the text of the script");
 	assert.match(lineOf("npm run e2e"), /failed.*exited with 1: one test is red/i);
+
 	for (const name of ["npm test", "npm run e2e"]) assert.doesNotMatch(lineOf(name), /done|cd '/i);
 	assert.deepEqual(errorsOf(on), []);
 });
 
 it("marks the phase that the result names as failed, and not the last one", async () => {
 	const red = "The CI of main at 1234567 is red (https://github.com/o/r/runs/1): fix main, since land reverts nothing.";
+
 	const land: RunDetail = {
 		run: {
 			...goingOn,
@@ -1083,11 +1109,13 @@ it("marks the phase that the result names as failed, and not the last one", asyn
 		),
 		log: [],
 	};
+
 	const { page: on } = await opened(land);
 	const [merge, ci, cleanup] = phases().map(said);
 
 	assert.match(ci!, /Did not pass/);
 	assert.ok(ci!.includes(red), "with the reason");
+
 	for (const line of [merge!, cleanup!]) assert.doesNotMatch(line, /Did not pass/);
 	assert.deepEqual(errorsOf(on), []);
 });
@@ -1095,6 +1123,7 @@ it("marks the phase that the result names as failed, and not the last one", asyn
 it("marks both the phase that the result names and the last one, when a land stopped in its cleanup", async () => {
 	const red = "The CI of main at 1234567 is red (https://github.com/o/r/runs/1): fix main, since land reverts nothing.";
 	const away = "land failed at cleanup: git ls-remote failed: no route to host. Fix the cause, then land again.";
+
 	const land: RunDetail = {
 		run: {
 			...goingOn,
@@ -1109,6 +1138,7 @@ it("marks both the phase that the result names and the last one, when a land sto
 		steps: ["merge", "CI of main", "cleanup"].map((phase, index) => agentStep(index + 1, `a${index}`, phase, 0, 1)),
 		log: [],
 	};
+
 	const { page: on } = await opened(land);
 	const [merge, ci, cleanup] = phases().map(said);
 
@@ -1120,6 +1150,7 @@ it("marks both the phase that the result names and the last one, when a land sto
 		assert.ok(line.includes(own), "with its reason");
 		assert.ok(!line.includes(other), "with the reason of the other phase");
 	}
+
 	assert.match(merge!, /done/i);
 	assert.doesNotMatch(merge!, /Did not pass/);
 	assert.deepEqual(errorsOf(on), []);
@@ -1127,6 +1158,7 @@ it("marks both the phase that the result names and the last one, when a land sto
 
 it("shows a command of Git only when it failed and is the reason that its phase failed", async () => {
 	const sh = { ...DETAIL.steps[0]!, phase: "check the goal", state: "failed" } as const;
+
 	const { page: on } = await opened({
 		run: { ...TREE.run, state: "failed", endedAt: T0 + MINUTE, error: "git push failed: no route to host" },
 		steps: [
@@ -1169,12 +1201,14 @@ it("keeps a question that was answered as a folded line between the steps, which
 		startedAt: T0 + 8 * MINUTE,
 		endedAt: T0 + 9 * MINUTE,
 	};
+
 	const steps = [
 		agentStep(2, "planner", "check the goal", 0, 8),
 		question,
 		agentStep(4, "critic", "check the goal", 9, 10),
 		agentStep(5, "implementer", "write the page", 10),
 	];
+
 	const { page: on } = await opened({ ...TREE, steps });
 
 	await waitFor(() => assert.equal(below(phases()[0]!).length, 3));
@@ -1273,12 +1307,15 @@ for (const error of [
 
 it("calls a child review by a word that a person knows, also while it loads", async () => {
 	const read = Promise.withResolvers<void>();
+
 	const review: RunDetail = {
 		run: { ...CHILD.run, key: "loop", workflow: "thermoloop", title: "The review" },
 		steps: [agentStep(1, "reviewer", "round 1", 0)],
 		log: [],
 	};
+
 	const { endedAt: _ended, ...step } = childStep(1, "thermoloop", "check the branch", "loop");
+
 	const detail: RunDetail = {
 		run: { ...TREE.run, phase: "check the branch", next: [] },
 		steps: [{ ...step, state: "running" }],
@@ -1304,6 +1341,7 @@ it("has no line and no count for a command that only reads the current commit", 
 	const sh = DETAIL.steps[0]!;
 	const head = "git rev-parse HEAD";
 	const { endedAt: _ended, ...running } = sh;
+
 	const { page: on } = await opened({
 		...TREE,
 		steps: [

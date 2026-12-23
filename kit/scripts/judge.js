@@ -11,9 +11,9 @@
 export const meta = {
 	description: "Judge a change (a PR number, a branch, a ref or a range A..B, else the current branch) against its intent with the fixed rubric.",
 	args: {
-		change: { type: "string", positional: true },
-		item: { type: "text", label: "work item" },
-		base: { type: "string", default: "main" },
+		change: { type: "string", description: "A pull request, a branch, a ref or a range A..B", positional: true },
+		item: { type: "text", description: "What the change was asked to do", label: "work item" },
+		base: { type: "string", description: "The branch that the change starts from", default: "main" },
 	},
 	repo: true,
 	exit: { judged: 0, rejected: 1 },
