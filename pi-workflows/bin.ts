@@ -11,6 +11,12 @@ const interrupt = new AbortController();
 // Once: a second Ctrl+C ends the process.
 process.once("SIGINT", () => interrupt.abort());
 
+// The reader can go first, as with `| head`.
+process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+	if (error.code !== "EPIPE") throw error;
+	process.exit();
+});
+
 process.exitCode = await main(process.argv.slice(2), {
 	// The client of the host and the terminal view load only for a command that needs them.
 	door: { call: async (verb, input) => (await import("./door.ts")).harnessDoor.call(verb, input) },
