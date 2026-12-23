@@ -1,27 +1,20 @@
-// The view of a run on Pi Roam's page stand-ins, drawn by the renderer that the page of the plugin registers for the
-// entry of a run. `Runs` is a stand-in of the test, whose `show` answers what the test sets.
+// The page of a run, which the person opens from Runs in the left bar.
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
-import { allow, BACKGROUND_CONTEXT as context, constant, invalid } from "@earendil-works/pi-roam/v1";
-import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
-import { type PageStandIns, pageStandIns, type StandIn } from "@earendil-works/pi-roam/v1/testing/page";
-import { useRegistry } from "@earendil-works/pi-roam/v1/web";
-import { EntryRenderers, OpenConversationProvider } from "@earendil-works/pi-roam/v1/web/transcript";
+import type { PageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
 import { waitFor, within } from "@testing-library/dom";
 import type { RunDetail, RunView } from "../../workflows/verbs.ts";
-import { NewsEntry, RunEntry, Runs } from "../contract.ts";
-import roamWeb from "../web.tsx";
+import type { RunRow } from "./doors.ts";
+import { type App, ASKED, errorsOf, main, openApp, pressInBar, seen } from "./page.tsx";
 
-const session = ids.session("run-session");
 const KEY = "judge-12";
-/** The key of a run whose session was removed. */
-const GONE = "gone";
 const T0 = Date.UTC(2025, 0, 1, 9, 0, 0);
 
 const RUN: RunView = {
 	key: KEY,
-	workflow: "judge",
+	workflow: "ship",
 	title: "Judge calibre#12",
 	folder: "/work/project",
 	cwd: "/work",
@@ -49,7 +42,7 @@ const DETAIL: RunDetail = {
 			label: "Review the diff",
 			phase: "review",
 			state: "done",
-			conversation: "conv-review",
+			conversation: "17",
 			startedAt: T0 + 1_000,
 			endedAt: T0 + 126_000,
 		},
@@ -70,209 +63,277 @@ const DETAIL: RunDetail = {
 
 /** A judge that a run started, while its agent works. */
 const CHILD: RunDetail = {
-	run: { ...RUN, key: "judge-child", phase: "judge" },
+	run: { ...RUN, key: "judge-child", title: "A child", parent: KEY, phase: "judge" },
 	steps: [
 		{ ...DETAIL.steps[0]!, phase: "judge" },
-		{ id: 2, kind: "agent", label: "judge", phase: "judge", state: "running", conversation: "conv", startedAt: T0 },
+		{ id: 2, kind: "agent", label: "judge", phase: "judge", state: "running", conversation: "18", startedAt: T0 },
 	],
 	log: [],
 };
 
-/** What `show` answers now. A `show` with `wait` of a running run waits for the next change, as the verb waits. */
-class Shown {
-	#detail: RunDetail;
-	#waiting = new Set<() => void>();
+/** The child run of the third step. */
+const LANDED: RunDetail = {
+	run: { ...RUN, key: "land-12", title: "land calibre#12", parent: KEY },
+	steps: [],
+	log: [],
+};
 
-	constructor(detail: RunDetail) {
-		this.#detail = detail;
-	}
+const { question: _asked, ...goingOn } = RUN;
+const RUNNING: RunDetail = { ...DETAIL, run: { ...goingOn, state: "running" }, steps: DETAIL.steps.slice(0, 3) };
 
-	get detail(): RunDetail {
-		return this.#detail;
-	}
-
-	set(next: RunDetail): void {
-		this.#detail = next;
-		this.release();
-	}
-
-	async next(wait: number | undefined): Promise<RunDetail> {
-		if (wait !== undefined && this.#detail.run.state === "running") {
-			await new Promise<void>((resolve) => this.#waiting.add(resolve));
-		}
-
-		return this.#detail;
-	}
-
-	/** Answers every `show` that waits. */
-	release(): void {
-		for (const resolve of this.#waiting) resolve();
-		this.#waiting.clear();
-	}
-}
-
-/** `Runs` at every place, as the server serves it to an owner. */
-function runsStandIn(shown: Shown): StandIn {
-	return {
-		serve: (host, calls) =>
-			host.serve(
-				Runs,
-				({ workspace }) => {
-					const call = (method: string, args: unknown) => ({
-						contract: Runs.name,
-						params: { workspace },
-						method,
-						args,
-					});
-
-					return {
-						show: async (input) => {
-							calls.record(call("show", input));
-
-							if (input.key === GONE) throw invalid("args", `no run ${input.key}`);
-
-							return input.key === CHILD.run.key ? CHILD : shown.next(input.wait);
-						},
-						stop: async (input) => {
-							calls.record(call("stop", input));
-							shown.set({ ...shown.detail, run: { ...shown.detail.run, state: "stopped", endedAt: T0 + 200_000 } });
-
-							return shown.detail.run;
-						},
-						start: (input, ctx) => calls.answer(call("start", input), ctx),
-						list: (input, ctx) => calls.answer(call("list", input), ctx),
-						answer: (input, ctx) => calls.answer(call("answer", input), ctx),
-						sessionOf: (input, ctx) => calls.answer(call("sessionOf", input), ctx),
-					};
-				},
-				{ admit: () => constant(allow({})) },
-			),
-	};
-}
-
-let page: PageStandIns | undefined;
-let shown: Shown | undefined;
+let app: App | undefined;
 
 afterEach(async () => {
-	shown?.release();
-	await page?.close(context);
-	page = undefined;
-	shown = undefined;
+	await app?.close();
+	app = undefined;
 });
 
-/** An entry, as a transcript draws it. */
-function Entry({ kind, data }: { readonly kind: string; readonly data: Record<string, string> }) {
-	const Render = useRegistry(EntryRenderers)?.get(kind)?.value.component;
-
-	return Render === undefined ? null : (
-		<Render entry={{ kind, data }} committed={undefined} session={session} conversation={"main" as ConversationKey} />
-	);
-}
-
-/** The page with an entry, whose `show` answers `detail` first. `opened` gets each conversation opened. */
+/** The page of the run, whose `show` answers `detail` first. `row` is what the list of runs has beside the view. */
 async function opened(
 	detail: RunDetail,
-	opened: string[] = [],
-	entry: Parameters<typeof Entry>[0] = { kind: RunEntry.kind, data: { key: KEY } },
-): Promise<{ page: PageStandIns; shown: Shown }> {
-	shown = new Shown(detail);
-	page = await pageStandIns(
-		{
-			serve: [runsStandIn(shown)],
-			builtIns: ["things", "transcript", "preferences"],
-			facets: [{ name: "vzlentin.thermoloop", facet: roamWeb }],
-		},
-		context,
-	);
-	page.render(
-		<OpenConversationProvider value={(conversation) => opened.push(conversation)}>
-			<Entry {...entry} />
-		</OpenConversationProvider>,
-	);
+	row?: Parameters<App["setRun"]>[1],
+	others: readonly RunDetail[] = [CHILD, LANDED],
+): Promise<App> {
+	app = await openApp({ detail, others, ...(row === undefined ? {} : { row }) });
+	const { page } = app;
 
-	return { page, shown };
+	await pressInBar(page, "Runs");
+	await page.user.click(await page.screen.findByRole("link", { name: new RegExp(`^${detail.run.title}`) }));
+	await page.screen.findByRole("heading", { name: detail.run.title });
+	await page.screen.findByRole("heading", { name: "Steps" });
+
+	return app;
 }
 
-const bodyText = () => document.body.textContent ?? "";
+const text = () => main().textContent ?? "";
 
-/** The button or link whose name contains `label`. */
-function control(on: PageStandIns, label: string) {
-	const named = new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+/** The buttons of the page of the run with the name `name`. */
+const buttons = (name: string) => within(main()).queryAllByRole("button", { name });
 
-	return on.screen.queryByRole("button", { name: named }) ?? on.screen.queryByRole("link", { name: named });
+/** The keys of the runs for which the page called a method whose name has `word`. */
+const called = (on: PageStandIns, word: RegExp) =>
+	on.log.calls.filter(({ method }) => word.test(method)).map(({ args }) => (args as { key: string }).key);
+
+/** Presses `name` in the question that a press on it opens. */
+async function confirm(on: PageStandIns, name: string): Promise<string> {
+	const dialog = await on.screen.findByRole("dialog");
+	const asked = dialog.textContent ?? "";
+
+	await on.user.click(within(dialog).getByRole("button", { name }));
+
+	return asked;
 }
 
-it("says that the run needs an answer, and leaves the question and its commands to others", async () => {
+it("says how the run is, with its question, and the answer goes to the run", async () => {
 	const { page: on } = await opened(DETAIL);
 
-	await on.screen.findByText(RUN.title);
-	const text = bodyText();
+	assert.match(text(), /needs your answer/i, "the state");
+	assert.match(text(), /Home/, "the project");
+	assert.match(text(), /ship/, "the workflow");
+	assert.match(text(), /\d+h \d+m/, "the time");
+	assert.match(text(), /Review the diff\s*2m 5s/, "the agent and its time");
+	assert.ok(text().includes("May I merge?"), "the question");
+	assert.ok(!text().includes("git fetch origin"), "no command that is done");
+	assert.equal(buttons("Stop").length, 1);
 
-	assert.match(text, /needs your answer/i, "the state");
-	assert.match(text, /review/, "the phase that works");
-	assert.match(text, /Review the diff\s*2m 5s/, "the agent and its time");
-	assert.ok(!text.includes("May I merge?"), "the card shows the question");
-	assert.ok(!text.includes("git fetch origin"), "no command that is done");
-	assert.deepEqual(on.errors, []);
-});
-
-it("opens an agent and a child run", async () => {
-	const conversations: string[] = [];
-	const { page: on } = await opened(DETAIL, conversations);
-
-	await on.user.click(await on.screen.findByRole("button", { name: /Review the diff/ }));
-	assert.deepEqual(conversations, ["conv-review"]);
-
-	await on.user.click(on.screen.getByRole("button", { name: /land calibre#12/ }));
+	await on.user.type(within(main()).getByRole("textbox"), "Yes, merge it");
+	await on.user.click(within(main()).getByRole("button", { name: "Answer" }));
 	await waitFor(() =>
-		assert.ok(
-			on.log.calls.some(({ method, args }) => method === "show" && (args as { key: string }).key === "land-12"),
+		assert.deepEqual(
+			on.log.calls.filter(({ method }) => method === "answer").map(({ args }) => args),
+			[{ key: KEY, question: 1, text: "Yes, merge it" }],
 		),
 	);
-	assert.deepEqual(on.errors, []);
+	assert.deepEqual(errorsOf(on), []);
 });
 
-it("leads to the session of the run from another chat, which cannot open its agents", async () => {
-	const conversations: string[] = [];
-	const { page: on } = await opened(DETAIL, conversations, {
-		kind: RunEntry.kind,
-		data: { key: KEY, session: "another-session" },
-	});
-	const title = await on.screen.findByRole("link", { name: RUN.title });
+it("declines the question, and shows none once the run goes on", async () => {
+	const { page: on, setRun } = await opened(DETAIL);
 
-	assert.match(title.getAttribute("href") ?? "", /another-session/);
-	assert.match(bodyText(), /Review the diff/);
-	assert.ok(on.screen.queryByRole("button", { name: /Review the diff/ }) === null);
-	assert.deepEqual(on.errors, []);
+	await on.user.click(within(main()).getByRole("button", { name: "Decline" }));
+	await waitFor(() => assert.equal(on.log.calls.filter(({ method }) => /decline/.test(method)).length, 1));
+	setRun(RUNNING);
+	await waitFor(() => assert.ok(!text().includes("May I merge?")));
+	assert.equal(buttons("Decline").length + buttons("Answer").length, 0);
+	assert.deepEqual(errorsOf(on), []);
 });
 
-it("says that a run is gone when the server does not know it", async () => {
-	const { page: on } = await opened(DETAIL, [], { kind: RunEntry.kind, data: { key: GONE, session: "removed" } });
+it("shows what was asked once the person opens it", async () => {
+	const { page: on } = await opened(RUNNING);
+	const fold = await within(main()).findByRole("button", { name: /asked/i });
 
-	await on.screen.findByText(/gone/);
-	assert.ok(!bodyText().includes("Trying again"));
-	assert.deepEqual(on.errors, []);
+	assert.equal(seen(main(), ASKED), 0);
+	await on.user.click(fold);
+	await waitFor(() => assert.equal(seen(main(), ASKED), 1));
+	assert.deepEqual(errorsOf(on), []);
 });
 
-it("says in one line what a message about a run is", async () => {
-	const { page: on } = await opened(DETAIL, [], { kind: NewsEntry.kind, data: { title: RUN.title, what: "end" } });
+it("opens an agent beside the steps", async () => {
+	const { page: on } = await opened(DETAIL);
+	const conversations = () =>
+		on.frames.holds().filter((hold) => hold.contract === AgentConversation.name && hold.params.includes('"17"'));
 
-	await on.screen.findByText(/Judge calibre#12.*ended/);
-	assert.deepEqual(on.errors, []);
+	assert.equal(conversations().length, 0);
+	await on.user.click(within(main()).getByRole("button", { name: /Review the diff/ }));
+	await waitFor(() => assert.ok(conversations().length > 0, "the page reads the conversation of the agent"));
+	assert.ok(conversations()[0]?.params.includes("run-session"), "in the session of the run");
+	// The width of the page decides whether both show, and a stand-in has no width.
+	const hidden = true;
+
+	assert.equal(within(main()).getAllByRole("heading", { name: RUN.title, hidden }).length, 1, "the run stays");
+	assert.ok(within(main()).queryByRole("button", { name: /Review the diff/, hidden }) !== null, "its steps stay");
+});
+
+it("opens a child run in its place", async () => {
+	const { page: on } = await opened(DETAIL);
+
+	await on.user.click(within(main()).getByRole("button", { name: /land calibre#12/ }));
+	await waitFor(() => assert.ok(called(on, /^show$/).includes("land-12")));
+	assert.deepEqual(errorsOf(on), []);
+});
+
+const ENDED: RunDetail = {
+	...DETAIL,
+	run: {
+		...goingOn,
+		state: "completed",
+		endedAt: T0 + 200_000,
+		exit: 0,
+		result: { status: "done", report: ["Ready to merge."], change: { repository: "/work/project", branch: "feat/x" } },
+	},
+	steps: DETAIL.steps.slice(0, 3),
+};
+
+it("offers neither Land nor Delete while the run goes on", async () => {
+	await opened(RUNNING);
+	assert.deepEqual([buttons("Stop").length, buttons("Land").length, buttons("Delete").length], [1, 0, 0]);
+});
+
+it("lands the branch that a run left, and then says that it is landed", async () => {
+	const { page: on, setRun } = await opened(ENDED, { branch: "feat/x" });
+
+	assert.deepEqual([buttons("Stop").length, buttons("Delete").length], [0, 1]);
+	assert.doesNotMatch(text(), /landed/i);
+	await on.user.click(within(main()).getByRole("button", { name: "Land" }));
+	await waitFor(() => assert.deepEqual(called(on, /land/i), [KEY]));
+
+	setRun(ENDED, { branch: "feat/x", landed: true });
+	await waitFor(() => assert.match(text(), /landed/i));
+	assert.deepEqual([buttons("Land").length, buttons("Delete").length], [0, 1]);
+	assert.deepEqual(errorsOf(on), []);
+});
+
+/** What the list has of `ENDED`, whose branch the run `land-1` lands. */
+const withLand = (land: Partial<RunRow>, more: Partial<RunRow> = {}): Partial<RunRow> => ({
+	branch: "feat/x",
+	lands: [
+		{
+			key: "land-1",
+			workflow: "land",
+			title: "land feat/x",
+			state: "completed",
+			startedAt: T0 + 210_000,
+			endedAt: T0 + 220_000,
+			session: ids.session("land-session"),
+			folder: "/work/project",
+			...land,
+		},
+	],
+	...more,
+});
+
+it("says why a land stopped, and lands again", async () => {
+	const says = "The check fell over: fix the branch.";
+	const { page: on } = await opened(ENDED, withLand({ short: "stopped", says }));
+
+	assert.equal(seen(main(), says), 1);
+	assert.doesNotMatch(text(), /landed on main/i);
+	assert.equal(buttons("Land").length, 0);
+	await on.user.click(within(main()).getByRole("button", { name: "Land again" }));
+	await waitFor(() => assert.deepEqual(called(on, /^land$/), [KEY]));
+	assert.deepEqual(errorsOf(on), []);
+});
+
+it("shows the pull request of a land that is ready, and does not say that the branch is landed", async () => {
+	const url = "https://github.com/o/r/pull/7";
+	const { page: on } = await opened(ENDED, withLand({ says: `The pull request ${url} is ready.` }));
+
+	assert.match(text(), /The pull request .* is ready\./);
+	assert.equal(within(main()).getByRole("link", { name: url }).getAttribute("href"), url);
+	assert.doesNotMatch(text(), /landed on main/i);
+	assert.deepEqual(errorsOf(on), []);
+});
+
+it("says that a branch is landed and what is wrong, when main is red after the land", async () => {
+	const says = "The CI of main failed after the merge.";
+	const land = { short: "landed-red", says, landed: true };
+	const { page: on } = await opened(ENDED, withLand(land, { landed: true }));
+
+	assert.match(text(), /landed on main/i);
+	assert.equal(seen(main(), says), 1);
+	assert.equal(buttons("Land").length + buttons("Land again").length, 0);
+	assert.deepEqual(errorsOf(on), []);
+});
+
+it("asks the question of a land on the page of its run, and the answer goes to the land", async () => {
+	const { endedAt: _ended, ...waits } = withLand({ state: "waiting", says: "Land without CI?" }).lands![0]!;
+	const land: RunDetail = {
+		run: {
+			...RUN,
+			key: "land-1",
+			workflow: "land",
+			title: "land feat/x",
+			question: { id: 3, text: "Land without CI?" },
+		},
+		steps: [],
+		log: [],
+	};
+	const { page: on } = await opened(ENDED, { branch: "feat/x", lands: [waits] }, [land]);
+
+	await waitFor(() => assert.equal(seen(main(), "Land without CI?"), 1));
+	assert.deepEqual(
+		["Land", "Land again", "Delete"].map((name) => buttons(name).length),
+		[0, 0, 0],
+	);
+	await on.user.type(within(main()).getByRole("textbox"), "yes");
+	await on.user.click(within(main()).getByRole("button", { name: "Answer" }));
+	await waitFor(() =>
+		assert.deepEqual(
+			on.log.calls.filter(({ method }) => method === "answer").map(({ args }) => args),
+			[{ key: "land-1", question: 3, text: "yes" }],
+		),
+	);
+	assert.deepEqual(errorsOf(on), []);
+});
+
+it("offers no Land for a run that left no branch", async () => {
+	const { change: _change, ...result } = ENDED.run.result as { change: unknown };
+
+	await opened({ ...ENDED, run: { ...ENDED.run, result } });
+	assert.deepEqual([buttons("Land").length, buttons("Delete").length], [0, 1]);
+});
+
+it("asks before it deletes a run, and says what goes", async () => {
+	const { page: on } = await opened(ENDED, { branch: "feat/x" });
+
+	await on.user.click(within(main()).getByRole("button", { name: "Delete" }));
+	assert.deepEqual(called(on, /remove|delete/i), [], "Delete asks first");
+	assert.match(await confirm(on, "Delete"), /worktree/i);
+	await waitFor(() => assert.deepEqual(called(on, /remove|delete/i), [KEY]));
+	assert.deepEqual(errorsOf(on), []);
 });
 
 it("leaves a command that failed to the commands, while the run goes on and after", async () => {
 	const failed = { ...DETAIL.steps[0]!, state: "failed", error: "no pull request" } as const;
-	const { page: on, shown: run } = await opened({ ...RUNNING, steps: [failed, ...DETAIL.steps.slice(1, 3)] });
+	const { page: on, shown, setRun } = await opened({ ...RUNNING, steps: [failed, ...DETAIL.steps.slice(1, 3)] });
 
 	await on.screen.findByText(/Review the diff/);
-	assert.ok(!bodyText().includes("no pull request"));
-	run.set({ ...run.detail, run: { ...run.detail.run, state: "completed", endedAt: T0 } });
-	await on.user.click(await on.screen.findByRole("button", { name: /Steps/ }));
+	assert.ok(!text().includes("no pull request"));
+	setRun({ ...shown.detail, run: { ...shown.detail.run, state: "completed", endedAt: T0 } });
 	await on.user.click(await on.screen.findByRole("button", { name: /review/ }));
 	await on.user.click(await on.screen.findByRole("button", { name: /1 command/ }));
 	await on.screen.findByText(/no pull request/);
-	assert.deepEqual(on.errors, []);
+	assert.deepEqual(errorsOf(on), []);
 });
 
 it("shows each phase that is done as one line, which opens on its steps", async () => {
@@ -285,53 +346,44 @@ it("shows each phase that is done as one line, which opens on its steps", async 
 	});
 	const phase = await on.screen.findByRole("button", { name: /review/ });
 
-	assert.ok(bodyText().includes("Fix it"), "the phase that works is open");
-	assert.ok(!bodyText().includes("Review the diff"), "a phase that is done is closed");
+	assert.ok(text().includes("Fix it"), "the phase that works is open");
+	assert.ok(!text().includes("Review the diff"), "a phase that is done is closed");
 	await on.user.click(phase);
 	await on.screen.findByText(/Review the diff/);
 	await on.user.click(on.screen.getByRole("button", { name: /1 command/ }));
 	await on.screen.findByText(/git fetch origin/);
-	assert.deepEqual(on.errors, []);
+	assert.deepEqual(errorsOf(on), []);
 });
-
-const { question: _asked, ...goingOn } = RUN;
-const RUNNING: RunDetail = { ...DETAIL, run: { ...goingOn, state: "running" }, steps: DETAIL.steps.slice(0, 3) };
 
 it("shows a phase, a child run and an agent of one name as one line, until there is more to show", async () => {
 	const judge = { id: 7, kind: "run", label: "judge", phase: "judge", run: "judge-child", startedAt: T0 } as const;
 	const steps = [{ ...DETAIL.steps[0]!, phase: "judge" }, { ...judge, state: "running" } as const];
-	const { page: on, shown: run } = await opened({ ...RUNNING, steps });
+	const { page: on, setRun } = await opened({ ...RUNNING, steps });
 	const lines = () => on.screen.getAllByText("judge", { exact: true });
 
 	await on.screen.findByRole("button", { name: /^judge/ });
 	assert.equal(lines().length, 1);
-	run.set({ ...RUNNING, steps: [...steps, { ...DETAIL.steps[1]!, phase: "judge" }] });
+	setRun({ ...RUNNING, steps: [...steps, { ...DETAIL.steps[1]!, phase: "judge" }] });
 	await on.screen.findByText("Review the diff");
 	await waitFor(() => assert.equal(lines().length, 2, "the phase and the agent"));
-	assert.deepEqual(on.errors, []);
+	assert.deepEqual(errorsOf(on), []);
 });
 
 it("follows the run live, and stops it while it goes on", async () => {
-	const { page: on, shown: run } = await opened(RUNNING);
+	const { page: on, shown, setRun } = await opened(RUNNING);
 
 	await on.screen.findByText(RUN.title);
-	run.set({ ...RUNNING, steps: [{ ...DETAIL.steps[1]!, phase: "fix the findings" }] });
+	setRun({ ...RUNNING, steps: [{ ...DETAIL.steps[1]!, phase: "fix the findings" }] });
 	await on.screen.findByText(/fix the findings/);
 
 	await on.user.click(await on.screen.findByRole("button", { name: "Stop" }));
-	assert.ok(!on.log.calls.some(({ method }) => method === "stop"), "Stop asks first");
-	const question = within(await on.screen.findByRole("dialog"));
-
-	await on.user.click(question.getByRole("button", { name: "Stop" }));
-	await waitFor(() =>
-		assert.ok(
-			on.log.calls.some(({ method, args }) => method === "stop" && (args as { key: string }).key === KEY),
-			"Stop calls stop",
-		),
-	);
+	assert.deepEqual(called(on, /stop/), [], "Stop asks first");
+	await confirm(on, "Stop");
+	await waitFor(() => assert.deepEqual(called(on, /stop/), [KEY]));
+	setRun(shown.detail);
 	await on.screen.findByText(/stopped/i);
 	await waitFor(() => assert.ok(on.screen.queryByRole("button", { name: /stop/i }) === null, "no Stop after the end"));
-	assert.deepEqual(on.errors, []);
+	assert.deepEqual(errorsOf(on), []);
 });
 
 it("says that the run waits for a machine that is away, by its name", async () => {
@@ -339,38 +391,38 @@ it("says that the run waits for a machine that is away, by its name", async () =
 	const { page: on } = await opened({ ...RUNNING, run });
 
 	await on.screen.findByText(RUN.title);
-	assert.match(bodyText(), /wait(s|ing) for Studio/i);
-	assert.doesNotMatch(bodyText(), /needs your answer/i);
+	assert.match(text(), /wait(s|ing) for Studio/i);
+	assert.doesNotMatch(text(), /needs your answer/i);
 	assert.ok(on.screen.queryByRole("button", { name: "Stop" }) !== null, "a run that waits can be stopped");
-	assert.deepEqual(on.errors, []);
+	assert.deepEqual(errorsOf(on), []);
 });
 
 it("says the result of a run that ends, and no more Stop", async () => {
-	const { page: on, shown: run } = await opened(RUNNING);
+	const { page: on, shown, setRun } = await opened(RUNNING);
 
 	await on.screen.findByRole("button", { name: /stop/i });
-	run.set({
+	setRun({
 		...RUNNING,
 		run: { ...RUNNING.run, state: "completed", endedAt: T0 + 300_000, result: "Merged calibre#12" },
 	});
 	await on.screen.findByText(/Merged calibre#12/);
 	await waitFor(() => assert.ok(on.screen.queryByRole("button", { name: /stop/i }) === null, "no Stop after the end"));
-	assert.deepEqual(on.errors, []);
+	assert.deepEqual(errorsOf(on), []);
 });
 
 it("says the report of a result, with its list", async () => {
 	const result = { status: "done", report: ["judge 0.71", "  the first finding", "  the second one", "branch feat/x"] };
 	const { page: on } = await opened({ ...RUNNING, run: { ...RUNNING.run, state: "completed", endedAt: T0, result } });
 
-	await waitFor(() => assert.equal(document.querySelectorAll("li").length, 2));
+	await waitFor(() => assert.equal(main().querySelectorAll("li").length, 2));
 	assert.deepEqual(
-		[...document.querySelectorAll("li")].map(({ textContent }) => textContent?.trim()),
+		[...main().querySelectorAll("li")].map(({ textContent }) => textContent?.trim()),
 		["the first finding", "the second one"],
 	);
-	assert.match(bodyText(), /Done/);
-	assert.match(bodyText(), /branch feat\/x/);
-	assert.ok(!bodyText().includes('"status"'), "the report, not the JSON of the result");
-	assert.deepEqual(on.errors, []);
+	assert.match(text(), /Done/);
+	assert.match(text(), /branch feat\/x/);
+	assert.ok(!text().includes('"status"'), "the report, not the JSON of the result");
+	assert.deepEqual(errorsOf(on), []);
 });
 
 it("does not say Done when the exit code of the result says no", async () => {
@@ -379,8 +431,8 @@ it("does not say Done when the exit code of the result says no", async () => {
 	const { page: on } = await opened({ ...RUNNING, run });
 
 	await on.screen.findByText("Rejected");
-	assert.ok(!bodyText().includes("Done"));
-	assert.deepEqual(on.errors, []);
+	assert.ok(!text().includes("Done"));
+	assert.deepEqual(errorsOf(on), []);
 });
 
 it("says the error of a run that failed, without Stop", async () => {
@@ -389,7 +441,7 @@ it("says the error of a run that failed, without Stop", async () => {
 		run: { ...RUNNING.run, state: "failed", endedAt: T0 + 300_000, error: "the checks failed" },
 	});
 
-	await waitFor(() => assert.match(bodyText(), /Failed.*the checks failed/));
+	await waitFor(() => assert.match(text(), /Failed.*the checks failed/));
 	assert.ok(on.screen.queryByRole("button", { name: /stop/i }) === null, "no Stop after a failure");
-	assert.deepEqual(on.errors, []);
+	assert.deepEqual(errorsOf(on), []);
 });

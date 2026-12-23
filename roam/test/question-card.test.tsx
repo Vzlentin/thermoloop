@@ -23,6 +23,7 @@ import { RequestCard } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
 import { RunQuestion } from "../contract.ts";
 import roamWeb from "../web.tsx";
+import { BUILT_INS, errorsOf } from "./page.tsx";
 
 const person = ids.person("anna");
 const session = ids.session("run-session");
@@ -158,7 +159,7 @@ async function opened(view = OPEN): Promise<{ page: PageStandIns; read: Read; re
 		{
 			as: { person, name: "Anna" },
 			serve: [requestStandIns(read, revision)],
-			builtIns: ["things", "transcript", "preferences"],
+			builtIns: BUILT_INS,
 			facets: [{ name: "vzlentin.thermoloop", facet: roamWeb }],
 			// An answer of the stand-in is a call that the test answers.
 			answers: () => null,
@@ -185,7 +186,7 @@ it("renders the Markdown of the question as text, under a short title", async ()
 		[...document.querySelectorAll("h1, h2, h3, h4, h5, h6")].map((heading) => heading.textContent),
 		["Question"],
 	);
-	assert.deepEqual(on.errors, []);
+	assert.deepEqual(errorsOf(on), []);
 });
 
 it("shows a question of one line once", async () => {
@@ -194,7 +195,7 @@ it("shows a question of one line once", async () => {
 
 	await waitFor(() => assert.ok(field() !== null, "the card with its field"));
 	assert.equal(occurrences(text), 1);
-	assert.deepEqual(on.errors, []);
+	assert.deepEqual(errorsOf(on), []);
 });
 
 it("shows the answer of a resolved card once", async () => {
@@ -208,7 +209,7 @@ it("shows the answer of a resolved card once", async () => {
 	assert.equal(occurrences("keeps the old parser"), 0, "the long question is folded");
 	await on.user.click(on.screen.getByRole("button", { name: "What it asked" }));
 	await waitFor(() => assert.equal(occurrences("keeps the old parser"), 1));
-	assert.deepEqual(on.errors, []);
+	assert.deepEqual(errorsOf(on), []);
 });
 
 it("keeps the words and the focus of the field while the card reads the request again", async () => {
@@ -233,5 +234,5 @@ it("keeps the words and the focus of the field while the card reads the request 
 	await waitFor(() => assert.ok(reads.served > served, "the read is back"));
 	assert.ok(document.activeElement === field(), "the field keeps the focus after the read");
 	assert.equal(field()?.value, "The blue one");
-	assert.deepEqual(on.errors, []);
+	assert.deepEqual(errorsOf(on), []);
 });

@@ -27,10 +27,11 @@ export const TOOLS = "tools.vzlentin__thermoloop__workflows";
 export async function makeProject(
 	{ server, owner, pi, cwd }: RoamHost,
 	input: { readonly folder: FolderPath; readonly machine?: MachineId } = { folder: cwd },
+	name = "Home",
 ): Promise<WorkspaceId> {
 	return server.host.root(async (ctx) => {
 		const by = { kind: "person", person: owner.person } as const;
-		const asked = { workspace: pi, name: "Home", input, by };
+		const asked = { workspace: pi, name, input, by };
 
 		return (await makeWorkspace(await ctx.get(Things, {}), Project, asked, ctx)).workspace;
 	}, context);
@@ -45,11 +46,11 @@ export async function makeSession({ server, owner, model }: RoamHost, workspace:
 	}, context);
 }
 
-/** Takes bash from the agents of a session. */
-export async function withoutBash({ server, owner }: RoamHost, session: SessionId): Promise<void> {
+/** Takes bash from the agents of a session, or of a place. */
+export async function withoutBash({ server, owner }: RoamHost, workspace: WorkspaceId): Promise<void> {
 	await server.host.root(async (ctx) => {
 		const by = { kind: "person", person: owner.person } as const;
-		const off = { workspace: session, name: "Coding tools", input: { disabled: ["bash" as const] }, by };
+		const off = { workspace, name: "Coding tools", input: { disabled: ["bash" as const] }, by };
 
 		await makeThing(await ctx.get(Things, {}), CodingToolsKind, off, ctx);
 	}, context);

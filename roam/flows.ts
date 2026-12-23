@@ -2,7 +2,7 @@
 // the questions of this host.
 import { dirname, join } from "node:path";
 import { pluginFile } from "@earendil-works/chord/plugins";
-import { awaitWithContext, type Context, until, withCancel } from "@earendil-works/pi-roam/v1";
+import { awaitWithContext, type Context, type RequestId, until, withCancel } from "@earendil-works/pi-roam/v1";
 import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import * as Durable from "@earendil-works/pi-roam/v1/worker";
 import { type Host, type Machine, MachineAway, type Question } from "../workflows/host.ts";
@@ -10,13 +10,11 @@ import { workflows } from "../workflows/index.ts";
 import { messageOf } from "../workflows/text.ts";
 import type { VerbName } from "../workflows/verbs.ts";
 import { AGENT_TOOL, agentTool, TaskEnd } from "./agent.ts";
-import type { VerbInput, VerbOutput } from "./contract.ts";
+import { LOOK_MS, type VerbInput, type VerbOutput } from "./contract.ts";
 import type { RootCtx } from "./principal.ts";
 import { questionsOf } from "./questions.ts";
+import { recordsOf } from "./records.ts";
 import { type Sources, settingsOf } from "./sources.ts";
-
-/** How long a look at a machine waits for its answer. A new connection can take longer, and the next look then has it. */
-const LOOK_MS = 15_000;
 
 /** The coding tools of Pi Roam, which work on the machine of the agent. */
 const MACHINE_TOOLS = ["bash", "read", "edit", "write"];
@@ -41,6 +39,16 @@ export type SharedFlows = {
 export type Flows = Pick<SharedFlows, "extension" | "verbs"> & {
 	/** Raises the open questions again that lost their requests while the session was in the archive. */
 	recheckQuestions(harness: Durable.Harness, ctx: RootCtx): Promise<void>;
+	/** The open request of a question, or null. */
+	requestOf(
+		question: Pick<Question, "run" | "id">,
+		harness: Durable.Harness,
+		context: Context,
+	): Promise<RequestId | null>;
+	/** What the run `key` was asked, as Markdown. */
+	asked(key: string, harness: Durable.Harness, context: Context): Promise<string>;
+	/** Removes the worktrees of the run `key`, which ended or never started, except those with uncommitted changes. */
+	clean(key: string, harness: Durable.Harness, context: Context): Promise<null>;
 };
 
 export function flowsOf(sources: Sources): Flows {
@@ -61,10 +69,13 @@ export function flowsOf(sources: Sources): Flows {
 	// marks of the two copies apart, and the module that runs is the one of Pi Roam on both sides.
 	const shared = workflows(host as unknown as Host) as unknown as SharedFlows;
 	const { extension, verbs } = shared;
+	const records = recordsOf((folder, context) => machineOf(sources, folder, context));
 
 	return {
 		verbs,
 		recheckQuestions: questions.recheck,
+		requestOf: questions.requestOf,
+		...records,
 		extension: {
 			...extension,
 			tools: [...(extension.tools ?? []), agentTool(sources)],

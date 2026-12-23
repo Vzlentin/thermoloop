@@ -66,14 +66,16 @@ Each host has its own store. pi-agents and pi-workflows never use the store of P
 
 | Step | In Pi | In Pi Roam |
 | --- | --- | --- |
-| **You start it** | `workflows ship plan.md`, or you ask the agent in chat | You ask the agent in chat, or use the CLI |
-| **It gets a home** | The harness host of the project | A new session in the project |
+| **You start it** | `workflows ship plan.md`, or you ask the agent in chat | Start on a card of the board, or you ask the agent in chat, or use the CLI |
+| **It gets a home** | The harness host of the project | A new session in the project, which nobody sees |
 | **The engine runs the script** | The same | The same |
 | **A step needs an agent** | The host starts a conversation | The plugin starts a subagent |
-| **You watch** | `/workflows` or `workflows attach <key>` opens an agent of the run in the TUI | The session of the run, on any device. It has the title of the run as its name, and an entry at the top of its chat shows the run live: its state, its result, its phases and a Stop button. The same entry is in the chat whose agent started it. The main agent of the session knows the run and answers questions about it |
-| **It asks you something** | The chat that started it, or the CLI | The Inbox, also on the phone, and a message to the chat whose agent started it |
+| **You watch** | `/workflows` or `workflows attach <key>` opens an agent of the run in the TUI | Runs in the left bar, on any device: all runs, and a page for each one with its state, its question, its result and its steps. An agent opens beside them. The chat whose agent started a run has one live line of it, which opens the same page beside the chat |
+| **It asks you something** | The chat that started it, or the CLI | The page of the run, the Inbox, also on the phone, and a message to the chat whose agent started it |
 | **It waits** | No process | No process |
-| **It ends** | The result comes back to the chat that started it | A message with the result comes to the chat whose agent started it |
+| **It ends** | The result comes back to the chat that started it | The page of the run has the result, and a message with it comes to the chat whose agent started it |
+| **It left a branch** | You ask the agent to land it, or `workflows land` | Land on the page of the run or on its card, or you ask the agent |
+| **You want it gone** | Nothing removes it | Delete on the page of the run |
 
 In Pi, the extension of the chat that started a run follows it with the verbs `show` and `wait`. It posts the end of the run and each question as a message in the chat, once each. Those messages in the session mark what the chat has, so a reload of Pi gives nothing twice, and a run that ended while Pi was closed comes back when the session starts. A message waits while the person types, by the same rule as the answers of subagents (`pi-agents/typing.ts`). The person sees only the question, or the end: the state of the run and its report. The agent also gets how to answer.
 
@@ -133,6 +135,7 @@ The functions that a script can call (`agent`, `session`, `sh`, `ok`, `input`, `
 | The verbs and their schemas | workflows | a door |
 | The config: its shape and its reading | workflows | a host |
 | What `ship` or `land` does | kit | anywhere else |
+| Which run a land belongs to | the Pi Roam plugin, on the server | a page, the verbs |
 | What a person reads of a result | the `report` of its script | a host, which only shows it |
 | What a workflow is for, and its arguments | the `meta` of its script. A start with an unknown workflow lists them, and one with a wrong argument gives those of its workflow. A script without a description is a part of others, and is not in the list | a door, a skill |
 | How an agent runs on a machine with Pi | harness, for `/subagent` and for the workflows | workflows |
@@ -227,13 +230,18 @@ A remote that is not on GitHub lands by a direct push of `main`, with no CI wait
 
 ## 8. The board
 
-A board in Pi Roam, for Val and not for the agents.
+A board in Pi Roam, for Val and not for the agents. It is one board for all projects, with a filter by project.
 
-- A card has a title, a text and a column. Val writes it and moves it.
-- "Start" on a card runs a workflow with its text. The card then shows its runs and whether one waits for him.
+- A card has a title, a text, a project and a column: To do, Doing, To review or Done. Val writes, edits, moves and deletes it.
+- Start runs a workflow in the folder of the project, on its machine. The choice comes from the `meta` of the scripts of the kit and of the project: those with a description whose positional argument is a `text`, `ship` first. The workflow gets `# title`, an empty line and the text of the card.
+- The card follows its run. It is in Doing while the run goes on, and in To review when the run ends in any way, with the reason and Start again.
+- Land on a card is the land of its run, so Land on the page of the run moves the card too. When the branch is on `main`, the card goes to Done, also when the CI of `main` is red. Else it stays in To review, with the link of the pull request, or with what to do next.
+- A card that Val moves stays where he puts it until its run changes state.
+- A run that is deleted leaves its card without a run, and the card can start again.
+- A start that is refused puts the card back with the reason. One reason is that neither `"*"` in the roles of the config nor the project has a model. Land is refused in the same way, before a run starts, when its agent gets no model.
 - Nothing about the board goes into a prompt: no digest, no rules, no catch-up.
 - No contract, no parley, and no second copy of the work: the card's text is the text.
-- An agent can add a card when Val asks for it, in Pi Roam only. It cannot edit, move or remove one.
+- An agent has one tool of the board, which adds a card when Val asks for it. It cannot edit, move, delete, start or land one.
 
 Pi without Pi Roam has no board. There, a run takes a text or a file.
 
@@ -295,8 +303,13 @@ Not proven: a run of many hours, the CLI over Tailscale, a machine that sleeps, 
 Known:
 
 - A Pi Roam plugin may import a sibling folder of its repository by a relative path, and refuses a package linked from outside `node_modules`. So the folders import each other by relative paths, and `roam/` needs no build step.
-- How a run looks in Pi Roam: the start writes one entry of the run in the main conversation of its session, and the `start` tool writes one in the main conversation of the session that calls it. The entry holds only the key, and in the second place the session to open, and the page draws it from the verb `show`, live, for an owner of the Pi, with Stop. A write entry starts no turn and adds nothing to the context of the model. The coding app draws a session as its own transcript, so a view of the session or a header item does not show there, and the entry does. The message of a question or an end is for the agent: it is an entry of its own kind, which the page draws as one line.
-- What the main agent of the session of a run knows: a section of its prompt with the key, the title, the arguments and the folders, from the record of the run at each request. It holds no state, and names `show`. The section looks at the conversation that asks, so the agents of the run do not get it.
+- How a run looks in Pi Roam: a thing of Pi, `run-list`, holds the list of the runs, made live from the index on the server. Its page is the list, and each run has an address in it. The page takes the steps from the verb `show`. The `start` tool writes an entry with the key in the main conversation of the session that calls it, and the page draws it as one line. An entry that is written starts no turn and adds nothing to the context of the model.
+- The message of a question or an end is for the agent. Pi Roam draws the sender and the bubble of each input that starts a turn, also when its renderer draws nothing, so the person sees one short line of it.
+- Nobody sees the session of a run. Pi Roam has no way to leave a place out of its lists. So the sessions are in a place of their own in each project, `run-room`, and the settings of the project come down to it. The icon of that place carries a style rule that hides its item in the left bar and in the choice of the project of a new chat (`roam/rail.module.css`, with a page test on the real lists). A person who types the name of the place in that choice can still pick it with Enter. A session that no list shows cannot be pinned. An address in the session of a run, as from the search or the Inbox, goes on to the page of the run.
+- A land that a person starts from the page of a run is a run of its own. One table on the server links it to that run, and the list shows it as a part of that run. The keys of the lands grow with time, and a land that has not ended is started again under its key, so two presses give one land. Land and Delete of one run go one after the other, so no land outlives its run. A server stop can leave a land with a session and no run: Land starts it again under its key, and Delete removes it.
+- The index of the runs keeps the cards, so the new state of a run and the move of its card are one transaction. Only a new state moves a card, not a repeated report.
+- A card gets the key of its run before the run starts, and keeps it until the index has the run. So a second press, a press after a refusal and a server that starts again all give the same run. When the server starts, it ends the starts that a stop cut off. It also asks the sessions of the runs and lands of cards that still go on in the index, because a session can stop before it reports an end.
+- Delete removes the session of a run and those of its lands. The worker of the session removes the worktree first, from the record of the run, with a plain `git worktree remove`, which keeps a worktree with changes that are not committed. Delete is refused while the machine of that worktree does not answer, and when the work is only in a clone that goes with the session.
 
 ## 15. Open
 

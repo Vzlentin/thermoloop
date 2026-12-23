@@ -1,21 +1,27 @@
 // The names that the facets of the plugin share: the tools kind, the question of a run, and the remote objects.
 import {
+	admin,
 	arr,
 	bool,
+	checkValue,
 	int,
 	lit,
 	method,
 	nul,
 	obj,
+	oneOf,
 	opt,
 	participant,
+	type RequestId,
 	type Schema,
 	Server,
 	Session,
 	SessionId,
+	type Static,
 	str,
 	union,
 	unknown,
+	viewer,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { ModelChoice, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
@@ -56,6 +62,135 @@ export const VERB_SWITCHES = ["start", "list", "show", "answer", "stop"] as cons
 /** The agent tools: one switch per verb. */
 export const WorkflowsKind = thermoloopPlugin.thing("workflows", toolSwitches(VERB_SWITCHES, "Workflows"));
 
+/** A run on one line, from the index of the runs. */
+const Line = {
+	key: str(),
+	workflow: str(),
+	title: str(),
+	state: oneOf("running", "waiting", "completed", "failed", "stopped"),
+	/** The status of a completed run that did not do what it was asked for. */
+	short: opt(str()),
+	phase: opt(str()),
+	/** The machine that the run waits for. */
+	waitsFor: opt(str()),
+	/** The question, the error or the report. */
+	says: opt(str()),
+	startedAt: int(),
+	endedAt: opt(int()),
+	session: SessionId,
+	folder: str(),
+	/** The branch that the run left. */
+	branch: opt(str()),
+	/** Whether that branch, or the one that a land got, is on main. */
+	landed: opt(bool()),
+};
+export const RunLine = obj(Line);
+export type RunLine = Static<typeof RunLine>;
+
+/** A run that a person started, or an agent for him. */
+export const RunRow = obj({
+	...Line,
+	/** The project of the run, or Pi. */
+	place: opt(WorkspaceId),
+	/** The runs that land its branch, the newest last. They have no line of their own. */
+	lands: opt(arr(RunLine)),
+});
+export type RunRow = Static<typeof RunRow>;
+
+/** The page of all runs, and of each one. One thing in Pi, so it has an address that the coding app shows. */
+export const RunsKind = thermoloopPlugin.thing("run-list", {
+	version: 1,
+	/** The newest first. */
+	state: { runs: arr(RunRow) },
+	ticks: { read: { label: messages.message("tickRuns"), for: "people", gives: ["runs"], atLeast: admin } },
+	seed: { name: "Runs", input: {} },
+});
+
+export const RunsView = thermoloopPlugin.view("runs");
+
+/**
+ * The place of the sessions of runs, one in each project, which the page hides. The settings of the project come down to
+ * it. Only the plugin makes one.
+ */
+export const RunRoom = thermoloopPlugin.workspace("run-room", { leaf: false, input: obj({}) });
+
+export const COLUMNS = ["todo", "doing", "review", "done"] as const;
+export const Column = oneOf(...COLUMNS);
+export type Column = Static<typeof Column>;
+
+/** The most characters of a card. */
+export const CARD_CHARS = { title: 200, text: 20_000 } as const;
+
+const CardText = {
+	title: str({ min: 1, max: CARD_CHARS.title }),
+	text: str({ max: CARD_CHARS.text }),
+	project: WorkspaceId,
+};
+const CardId = { id: str() };
+
+/** A card of the board, whose text is what its run is asked. */
+export const Card = obj({
+	...CardId,
+	...CardText,
+	column: Column,
+	order: int(),
+	/** The key of its run. */
+	run: opt(str()),
+	/** The run has its key, and the index does not have it yet. */
+	starting: opt(bool()),
+	/** Why the last start started nothing. */
+	refused: opt(str()),
+});
+export type Card = Static<typeof Card>;
+
+/** What changes a card alone, and reaches nothing else. */
+export const CARD_CHANGES = {
+	add: method(obj(CardText)),
+	edit: method(obj({ ...CardId, ...CardText })),
+	/** Puts the card in `column`, above the card `before`, or last. */
+	move: method(obj({ ...CardId, column: Column, before: opt(str()) })),
+	remove: method(obj(CardId)),
+} as const;
+
+/** The arguments of the agent tool that adds a card. */
+export const NewCard = obj(CardText);
+
+/** The workflow that a card starts when the person chooses no other one. */
+export const FIRST_WORKFLOW = "ship";
+
+/** A workflow that a card can start. */
+export const Offer = obj({ name: str(), description: str() });
+export type Offer = Static<typeof Offer>;
+
+/** The board: one for all projects. An agent can only add a card. */
+export const BoardKind = thermoloopPlugin.thing("board", {
+	version: 1,
+	state: { cards: arr(Card) },
+	methods: {
+		...CARD_CHANGES,
+		/** The workflows that a card of `project` can start, in the order of the choice. */
+		workflows: method(obj({ project: WorkspaceId }), arr(Offer)),
+		start: method(obj({ ...CardId, workflow: str() })),
+		/** Lands the branch of the run of the card. */
+		land: method(obj(CardId)),
+	},
+	ticks: {
+		read: { label: messages.message("tickBoard"), for: "people", gives: ["cards", "workflows"], atLeast: admin },
+		write: {
+			label: messages.message("tickBoardWrite"),
+			for: "people",
+			gives: ["read", "add", "edit", "move", "remove", "start", "land"],
+			atLeast: admin,
+		},
+		addCard: { label: messages.message("tickBoardAdd"), for: "agents", gives: ["add"], atLeast: viewer },
+	},
+	seed: { name: "Board", input: {} },
+});
+
+export const BoardView = thermoloopPlugin.view("board");
+
+const RunKey = obj({ key: str() });
+
 /** The runs, for the agents of a session (`workspace` is the session) and for an owner at any place. */
 export const Runs = thermoloopPlugin.remote("runs", {
 	version: 1,
@@ -73,8 +208,15 @@ export const Runs = thermoloopPlugin.remote("runs", {
 		show: verbMethod("show"),
 		answer: verbMethod("answer"),
 		stop: verbMethod("stop"),
-		/** The session of the run `key`. */
-		sessionOf: method(obj({ key: str() }), union([SessionId, nul()])),
+		// For people alone:
+		/** Lands the branch that the run left, on the machine of the run. A land that goes on is not started twice. */
+		land: method(RunKey),
+		/** Removes a run that ended, with its lands, its session, and its worktree unless that has uncommitted changes. */
+		remove: method(RunKey),
+		/** Declines the request of the open question, as on its card. */
+		decline: method(obj({ key: str(), question: int() })),
+		/** What the run was asked, as Markdown. */
+		asked: method(RunKey, str()),
 	},
 });
 
@@ -93,6 +235,11 @@ export const SessionRuns = thermoloopPlugin.remote("session-runs", {
 		show: verbMethod("show"),
 		answer: verbMethod("answer"),
 		stop: verbMethod("stop"),
+		asked: method(RunKey, str()),
+		/** The request of an open question. */
+		requestOf: method(obj({ key: str(), question: int() }), union([str<RequestId>(), nul()])),
+		/** Removes the worktrees of the run, except those with uncommitted changes. Refused while the run goes on. */
+		clean: method(RunKey),
 	},
 });
 
@@ -105,13 +252,16 @@ export const RunIndex = thermoloopPlugin.remote("run-index", {
 	methods: { report: method(obj({ runs: arr(View) }), nul()) },
 });
 
-/** The entry that shows a run live to people. `session` is the one of the run, when the entry is in another one. */
-export const RunEntry = thermoloopPlugin.entry<{ key: string; session?: SessionId }>("run");
+/** The line of a run in the chat whose agent started it. */
+export const RunEntry = thermoloopPlugin.entry<{ key: string }>("run");
 
-/** What people see of a message about a run, which is for the agent. The entry of the run has the rest. */
+/** What people see of a message about a run, which is for the agent. */
 export type Headline = { readonly title: string; readonly what: "question" | "end" };
 
 export const NewsEntry = thermoloopPlugin.entry<Headline>("news");
+
+/** How long a look at a machine waits for its answer. A new connection can take longer, and the next look then has it. */
+export const LOOK_MS = 15_000;
 
 const DAY_MS = 86_400_000;
 
@@ -130,6 +280,22 @@ export const RunQuestion = thermoloopPlugin.request("question", {
 	// For agents. The page shows `QuestionTitle` in its place.
 	describe: ({ text }) => text,
 });
+
+export function goesOn({ state }: { readonly state: unknown }): boolean {
+	return state === "running" || state === "waiting";
+}
+
+/** Why a run failed, without the keys of the child runs that it failed in. */
+export function whyOf(error: string): string {
+	return error.replace(/^(child run \S+ failed: )+/, "");
+}
+
+const Changed = obj({ change: obj({ repository: str(), branch: str() }) }, { open: true });
+
+/** The branch that a run left, and its repository, from the result. */
+export function changeOf(result: unknown): Static<typeof Changed>["change"] | undefined {
+	return checkValue(Changed, result) === undefined ? (result as Static<typeof Changed>).change : undefined;
+}
 
 /** The `report` of a completed run's result, else the result: a string as it is, any other value as JSON. */
 export function reportOf(result: unknown): readonly string[] {

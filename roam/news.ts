@@ -3,7 +3,7 @@ import { agentTool, type SessionId, Workspace, type WorkspaceId } from "@earendi
 import type { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { RunView } from "../workflows/verbs.ts";
-import { type Headline, NewsEntry, reportOf, WorkflowsKind } from "./contract.ts";
+import { goesOn, type Headline, NewsEntry, reportOf, WorkflowsKind } from "./contract.ts";
 import { thermoloopPlugin } from "./plugin.ts";
 import type { RootCtx } from "./principal.ts";
 
@@ -15,8 +15,6 @@ export type News = {
 	/** For people. */
 	readonly shown: Headline;
 };
-
-const ENDED: readonly RunView["state"][] = ["completed", "failed", "stopped"];
 
 /** What changed from `before` to `run` that the chat must know. `session` is the session of the run. */
 export function newsOf(session: SessionId, before: RunView | undefined, run: RunView): News[] {
@@ -31,7 +29,7 @@ export function newsOf(session: SessionId, before: RunView | undefined, run: Run
 		});
 	}
 
-	if (ENDED.includes(run.state) && (before === undefined || !ENDED.includes(before.state))) {
+	if (!goesOn(run) && (before === undefined || goesOn(before))) {
 		news.push({
 			id: `thermoloop:${session}:${run.key}:end`,
 			text: endText(run),
@@ -72,11 +70,11 @@ export async function tell(
 function questionText({ key, workflow }: RunView, { id, text }: { id: number; text: string }): string {
 	const call = `${agentTool(WorkflowsKind.name, "answer")}(${JSON.stringify({ key, question: id, text: "<the words of the person>" })})`;
 
-	return `Workflow run ${key} (${workflow}) asks question ${id}:\n${text}\n\nShow the question to the person. The person can also answer it on its card in the Inbox. Give the words of the person with: ${call}`;
+	return `Workflow run ${key} (${workflow}) asks question ${id}:\n${text}\n\nShow the question to the person. The person can also answer it on the page of the run, and in the Inbox. Give the words of the person with: ${call}`;
 }
 
 const SEEN =
-	"The person sees this result in the chat. Do not repeat it: say in a sentence or two what it means for what they asked, and what comes next.";
+	"This chat shows the person one line of the run, which opens its page with this result. Do not repeat the result: say in a sentence or two what it means for what they asked, and what comes next.";
 
 function endText(run: RunView): string {
 	const { key, workflow, state, title, exit, error } = run;

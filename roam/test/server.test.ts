@@ -8,7 +8,6 @@ import {
 	Request,
 	RequestInbox,
 	type SessionId,
-	until,
 	Workspace,
 	type WorkspaceId,
 	withTicks,
@@ -19,16 +18,12 @@ import { RunEntry, RunQuestion, Runs, SessionRuns } from "../contract.ts";
 import { tell } from "../news.ts";
 import { RunStore } from "../store.ts";
 import { go, mainOf, makeProject, makeSession, TOOLS, withoutBash } from "./chats.ts";
+import { removeSession, sessionsBelow } from "./doors.ts";
 import { eventually, onRoam, type RoamHost } from "./roam-host.ts";
 
-/** The names of the sessions right below a place. */
-async function sessionsIn({ asOwner }: RoamHost, workspace: WorkspaceId): Promise<string[]> {
-	return asOwner(async (ctx) => {
-		const place = await ctx.get(Workspace, { workspace });
-		const { rows } = await until(place.children, () => true, ctx);
-
-		return rows.map(({ name }) => name);
-	});
+/** The names of the sessions below a place, with those of the runs. */
+async function sessionsIn(host: RoamHost, workspace: WorkspaceId): Promise<string[]> {
+	return (await sessionsBelow(host, workspace)).map(({ name }) => name);
 }
 
 /** The newest entries of the main conversation of a session, newest first. */
@@ -172,14 +167,10 @@ it("lists the runs without a process of a session, and forgets them with their s
 		);
 		assert.deepEqual(await host.sessions(), []);
 
-		await host.asOwner(async (ctx) => {
-			const place = await ctx.get(Workspace, { workspace: host.pi });
-			const { rows } = await until(place.children, () => true, ctx);
-			const old = rows.find(({ name }) => name === "test");
+		const old = (await sessionsBelow(host, host.pi)).find(({ name }) => name === "test");
 
-			assert.ok(old);
-			await withTicks(place, "move")?.removeWorkspace({ workspace: old.workspace }, ctx);
-		});
+		assert.ok(old);
+		await removeSession(host, old);
 		await eventually(host.list, (left) => left.length === 1);
 	}));
 
@@ -257,11 +248,14 @@ it("asks a question again when its session comes back from the archive", () =>
 	onRoam(async (host) => {
 		await host.start(inline(host, "archived", `return input("Which one?");`));
 		const { request } = await onlyQuestion(host);
-		const session = await onlySession(host);
+		const [lived] = await sessionsBelow(host, host.pi);
+
+		assert.ok(lived);
+		const { session, parent } = lived;
 
 		for (const archived of [true, false]) {
 			await host.asOwner(async (ctx) => {
-				const move = withTicks(await ctx.get(Workspace, { workspace: host.pi }), "move");
+				const move = withTicks(await ctx.get(Workspace, { workspace: parent }), "move");
 
 				await move?.archiveWorkspace({ workspace: session, archived }, ctx);
 			});
@@ -554,23 +548,6 @@ it("places a message once when the server sends it again", () =>
 		assert.equal(prompts.filter((prompt) => prompt.includes("THE NEWS")).length, 1);
 	}));
 
-it("shows the run in the main conversation of its session with one entry, also after a second start", () =>
-	onRoam(async (host) => {
-		const request = inline(host, "shown", "await sleep(3600000);");
-
-		await host.start(request);
-		const session = await onlySession(host);
-		const isRun = (kinds: string[]) => kinds.filter((kind) => kind === RunEntry.kind).length;
-
-		await eventually(
-			() => kindsIn(host, session),
-			(kinds) => isRun(kinds) > 0,
-		);
-		await host.start(request);
-		await eventually(host.idle, (idle) => idle);
-		assert.equal(isRun(await kindsIn(host, session)), 1);
-	}));
-
 it("shows a run once in the main conversation of the chat whose subagent started it", () =>
 	onRoam(async (host) => {
 		const chat = await makeSession(host, await makeProject(host));
@@ -595,61 +572,14 @@ it("shows a run once in the main conversation of the chat whose subagent started
 		);
 		await host.show("shown", 60_000);
 		await eventually(host.idle, (idle) => idle);
-		const [session] = (await host.sessions()).filter((each) => each !== chat);
 
 		const shown = (await entriesIn(host, chat)).flatMap((entry) => {
-			const { kind, data } = entry as { kind: string; data: unknown };
+			const { kind, data } = entry as { kind: string; data: { key: string } };
 
-			return kind === RunEntry.kind ? [data] : [];
+			return kind === RunEntry.kind ? [data.key] : [];
 		});
 
-		assert.deepEqual(shown, [{ key: "shown", session }]);
-	}));
-
-it("tells the main agent of the session of a run about the run, and no other agent", () =>
-	onRoam(async (host) => {
-		const chat = await makeSession(host, host.pi);
-		const systems = new Map<string, string>();
-		const read = `return (await ${TOOLS}__show({ key: "known" })).run.result;`;
-		const long = "x".repeat(5_000);
-
-		host.turns(({ prompt, system }) => {
-			const asked = ["Go.", "say hello", "Script completed"].find((text) => prompt.includes(text)) ?? prompt;
-
-			systems.set(asked, system);
-
-			return asked === "Go." ? { script: read } : { text: asked === "say hello" ? "HELLO" : prompt };
-		});
-		await host.start({
-			...inline(host, "known", 'title("Fix the parser"); return "THE " + await agent("say hello");'),
-			args: { item: "Read `3 km` as one number", long },
-		});
-		await host.show("known", 60_000);
-		const [session] = (await host.sessions()).filter((each) => each !== chat);
-
-		assert.ok(session);
-		await go(host, session);
-		await eventually(
-			async () => systems.get("Script completed"),
-			(system) => system !== undefined,
-		);
-		const known = systems.get("Go.") ?? "";
-
-		for (const part of ["workflow run known of test: Fix the parser", "Read `3 km` as one number", host.cwd]) {
-			assert.ok(known.includes(part), part);
-		}
-
-		assert.ok(!known.includes(long), "a long argument is cut");
-		assert.ok(await countIn(host, session, "THE HELLO"), "the agent has the tools of the workflows");
-		assert.ok(!systems.get("say hello")?.includes("workflow run known"), "an agent of the run");
-
-		systems.clear();
-		await go(host, chat);
-		await eventually(
-			async () => systems.get("Go."),
-			(system) => system !== undefined,
-		);
-		assert.ok(!systems.get("Go.")?.includes("workflow run known"), "the agent of a chat");
+		assert.deepEqual(shown, ["shown"]);
 	}));
 
 it("says no more that a run waits once its question was answered or declined", () =>

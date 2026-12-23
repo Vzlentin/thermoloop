@@ -3,7 +3,7 @@
 	"name": "vzlentin.thermoloop",
 	"version": "0.1.0",
 	"title": "Thermoloop",
-	"description": "Workflows whose steps are agents, commands and questions. Each run has a session of its own, and it goes on after a restart.",
+	"description": "Workflows whose steps are agents, commands and questions. Runs in the left bar has them all, Board starts them from cards, and each one goes on after a restart.",
 	"icon": "steps",
-	"requires": ["pi.harness", "pi.sessions", "pi.subagents"]
+	"requires": ["pi.coding", "pi.harness", "pi.sessions", "pi.subagents", "pi.transcript"]
 }

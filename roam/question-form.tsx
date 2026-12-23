@@ -1,4 +1,4 @@
-// The form of a question: on the card in the session, and in the Inbox.
+// The form of a question: on the page of its run, and in the Inbox.
 import { Markdown } from "@earendil-works/elanor-markdown/react";
 import { Button, Field, Form, ProgressiveDisclosure, Stack, TextArea } from "@earendil-works/elanor-react";
 import type { Static } from "@earendil-works/pi-roam/v1";
@@ -6,7 +6,20 @@ import { ErrorLine, type RequestFormProps, useMessages } from "@earendil-works/p
 import type { RunQuestion } from "./contract.ts";
 import { messages } from "./messages.ts";
 
-type Props = RequestFormProps<Static<typeof RunQuestion.input>, Static<typeof RunQuestion.answer>>;
+type Props = Pick<
+	RequestFormProps<Static<typeof RunQuestion.input>, Static<typeof RunQuestion.answer>>,
+	| "input"
+	| "compact"
+	| "status"
+	| "draft"
+	| "setDraft"
+	| "canAnswer"
+	| "answer"
+	| "decline"
+	| "pending"
+	| "failed"
+	| "refreshing"
+>;
 
 /** The short title of a question, in the Inbox and over its card. The text of the question is in the form. */
 export function QuestionTitle() {
@@ -17,7 +30,7 @@ export function QuestionTitle() {
 
 /**
  * The question as Markdown, and the field while it is open. A decline fails the step that asks, so it needs no text. A
- * long question that is settled is folded, so that the run above its card stays in sight.
+ * long question that is settled is folded.
  */
 export function QuestionForm({
 	input,

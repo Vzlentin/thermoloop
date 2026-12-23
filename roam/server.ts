@@ -1,14 +1,16 @@
-// The plugin on the server: a session for each run, the index of the runs, and the verbs, which go to the session of
-// the run.
+// The plugin on the server: a session for each run, the index of the runs, the board, and the verbs, which go to the
+// session of the run.
 import {
 	allow,
 	checkValue,
 	constant,
+	contribute,
 	defineFacet,
 	deny,
 	forbidden,
 	invalid,
 	type Reference,
+	Request,
 	type Source,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
@@ -20,23 +22,96 @@ import {
 	ServerRuntime,
 	serveRequestTypes,
 	Things,
+	thingServer,
+	workspaceServer,
 } from "@earendil-works/pi-roam/v1/server";
 import { machineAnswer, machineAvailable } from "@earendil-works/pi-roam/v1/server/environments";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
-import { RunIndex, RunQuestion, Runs, SessionRuns, schemasOf, VERB_SWITCHES, WorkflowsKind } from "./contract.ts";
+import { BoardWork, serveBoardWork } from "./board.ts";
+import {
+	BoardKind,
+	RunIndex,
+	RunQuestion,
+	RunRoom,
+	Runs,
+	RunsKind,
+	SessionRuns,
+	schemasOf,
+	VERB_SWITCHES,
+	WorkflowsKind,
+} from "./contract.ts";
 import { RunHomes, serveRunHomes } from "./homes.ts";
 import { thermoloopPlugin } from "./plugin.ts";
 import type { Principal, RootCtx } from "./principal.ts";
+import { listOf } from "./run-list.ts";
 import { RunStore, serveRunStore } from "./store.ts";
 
 const Switches = thermoloopPlugin.thingValue(WorkflowsKind, "switches", switchesValue(VERB_SWITCHES));
+
+/** The rows of a live query, all of them. */
+const ALL = { first: 100_000 };
 
 export default defineFacet((host, self) => {
 	serveToolSwitches(host, WorkflowsKind, VERB_SWITCHES, Switches);
 	serveRequestTypes(self, [RunQuestion]);
 	serveRunStore(host);
 	serveRunHomes(host);
+	serveBoardWork(host);
+	workspaceServer(host, RunRoom, {});
+	thingServer(host, RunsKind, {
+		implement: ({ self: thing }) => ({
+			runs: () => {
+				const { lines, homes, landings } = thing.get(RunStore, {});
+
+				return thing.derive(
+					[
+						thing.liveQuery(lines.newest, {}, ALL),
+						thing.liveQuery(homes.all, {}, ALL),
+						thing.liveQuery(landings.all, {}, ALL),
+					],
+					([runs, places, lands]) =>
+						listOf(
+							runs.rows.filter((line) => line !== null),
+							places.rows,
+							lands.rows,
+						),
+				);
+			},
+		}),
+	});
+
+	thingServer(host, BoardKind, {
+		implement: ({ self: thing }) => {
+			const store = thing.get(RunStore, {});
+			const work = thing.get(BoardWork, {});
+
+			return {
+				cards: () => thing.derive([thing.liveQuery(store.cards.all, {}, ALL)], ([{ rows }]) => rows),
+				add: async (input, ctx) => {
+					await work.checkProject({ project: input.project }, ctx);
+
+					return store.add(input, ctx);
+				},
+				edit: async (input, ctx) => {
+					await work.checkProject({ project: input.project }, ctx);
+
+					return store.edit(input, ctx);
+				},
+				move: (input, ctx) => store.move(input, ctx),
+				remove: (input, ctx) => store.remove(input, ctx),
+				workflows: (input, ctx) => work.workflows(input, ctx),
+				start: (input, ctx) => work.start(input, ctx),
+				land: (input, ctx) => work.land(input, ctx),
+			};
+		},
+	});
+
+	contribute(host, thermoloopPlugin.id("settle"), (part) => {
+		part.onLive(async (ctx) => {
+			await (await ctx.get(BoardWork, {})).settle({}, ctx);
+		});
+	});
 
 	self.contribute(SessionRemoved, async (session, ctx) => {
 		await (await ctx.get(RunStore, {})).forget({ session }, ctx);
@@ -79,6 +154,12 @@ export default defineFacet((host, self) => {
 				return runtime.value.host.root(async (root) => call(await root.get(SessionRuns, { session }), root), ctx);
 			};
 
+			/** A person alone decides these: an agent can ask him, or give his answer with the verb. */
+			const forPeople = () => {
+				if (principal.kind === "worker")
+					throw forbidden("thermoloop: only a person can do this, on the page of the run");
+			};
+
 			return {
 				start: async ({ request, model, shell }, ctx) => {
 					const problem = checkValue(schemasOf("start").input, request);
@@ -111,7 +192,33 @@ export default defineFacet((host, self) => {
 					return inSession(input.key, (runs, root) => runs.answer(input, root), ctx);
 				},
 				stop: (input, ctx) => inSession(input.key, (runs, root) => runs.stop(input, root), ctx),
-				sessionOf: (input, ctx) => store.sessionOf(input, ctx),
+				land: async ({ key }, ctx) => {
+					forPeople();
+
+					return homes.land({ key, by: makerOf(principal) }, ctx);
+				},
+				remove: async (input, ctx) => {
+					forPeople();
+
+					return homes.remove(input, ctx);
+				},
+				decline: async (input, ctx) => {
+					forPeople();
+					const request = await inSession(input.key, (runs, root) => runs.requestOf(input, root), ctx);
+
+					if (request === null) throw invalid("args", "this question is not open");
+					const { decline } = await ctx.get(Request, { request });
+
+					if (decline === undefined) throw forbidden("you cannot decline this question");
+					await decline({}, ctx);
+
+					return null;
+				},
+				asked: async (input, ctx) => {
+					forPeople();
+
+					return inSession(input.key, (runs, root) => runs.asked(input, root), ctx);
+				},
 			};
 		},
 		{

@@ -1,5 +1,5 @@
-// The plugin on the worker of a session: the workflows in its harness, the agent tools, the verbs for the server, and
-// the reports for the index of the runs.
+// The plugin on the worker of a session: the workflows in its harness, the agent tools of the runs and of the board, the
+// verbs for the server, and the reports for the index of the runs.
 import {
 	allow,
 	type Context,
@@ -21,16 +21,15 @@ import {
 	SessionSettings,
 	switchedTools,
 	switchesTools,
+	thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import type { RunView } from "../workflows/verbs.ts";
-import { RunIndex, SessionRuns, VERB_SWITCHES, WorkflowsKind } from "./contract.ts";
+import { BoardKind, RunIndex, SessionRuns, VERB_SWITCHES, WorkflowsKind } from "./contract.ts";
 import { type Flows, flowsOf } from "./flows.ts";
 import { thermoloopPlugin } from "./plugin.ts";
 import { type Reports, reportRuns } from "./reports.ts";
-import { showRun } from "./run-entry.ts";
-import { runSection } from "./run-section.ts";
 import type { Sources } from "./sources.ts";
-import { DESCRIPTION, verbTools } from "./tools.ts";
+import { addsCard, DESCRIPTION, verbTools } from "./tools.ts";
 
 /** The workflows of this worker, and the reports of its open harness. */
 type Installed = { readonly flows: Flows; readonly reports: Reports; readonly open: OpenHarness };
@@ -42,6 +41,7 @@ const InstalledRuns = thermoloopPlugin.registry<Installed | undefined, Installed
 
 export default defineFacet((host, self) => {
 	switchesTools(self, WorkflowsKind, { description: DESCRIPTION, names: VERB_SWITCHES, seed: "Workflows" });
+	thingHarness(self, BoardKind, ([board]) => addsCard(board));
 	host.serve(InstalledRuns, { compose: (table) => table[0]?.value });
 
 	contribute(host, thermoloopPlugin.id("runs"), (part) => {
@@ -56,7 +56,7 @@ export default defineFacet((host, self) => {
 		const flows = flowsOf(sources);
 		const installed = part.writable<Installed | undefined>(undefined);
 
-		part.contribute(HarnessPlugins, [flows.extension, runSection(sources.settings)]);
+		part.contribute(HarnessPlugins, [flows.extension]);
 		part.contribute(InstalledRuns, installed);
 		switchedTools(part, WorkflowsKind, verbTools(sources));
 
@@ -99,7 +99,6 @@ export default defineFacet((host, self) => {
 		SessionRuns,
 		(_params, _principal, _admitted, serving) => {
 			const runs = serving.registry(InstalledRuns);
-			const settings = serving.registry(SessionSettings);
 
 			const installed = async (ctx: Context): Promise<Installed> => {
 				const now = await until(runs, (value) => value !== undefined, ctx);
@@ -145,13 +144,15 @@ export default defineFacet((host, self) => {
 							return refused(error instanceof Error ? error.message : String(error));
 						}
 
-						await showRun(settings, open.durable, { key: run.key }, ctx);
-
 						return { kind: "started" as const, run };
 					}, ctx),
 				show: (input, ctx) => call(({ flows, open }) => flows.verbs.show(input, open.durable, ctx), ctx),
 				answer: (input, ctx) => call(({ flows, open }) => flows.verbs.answer(input, open.durable, ctx), ctx),
 				stop: (input, ctx) => call(({ flows, open }) => flows.verbs.stop(input, open.durable, ctx), ctx),
+				asked: ({ key }, ctx) => call(({ flows, open }) => flows.asked(key, open.durable, ctx), ctx),
+				requestOf: ({ key, question }, ctx) =>
+					call(({ flows, open }) => flows.requestOf({ run: key, id: question }, open.durable, ctx), ctx),
+				clean: ({ key }, ctx) => call(({ flows, open }) => flows.clean(key, open.durable, ctx), ctx),
 			};
 		},
 		{

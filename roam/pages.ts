@@ -1,0 +1,143 @@
+// Where the pages of the runs and of the board are, and the data that they share: the runs and the names of the projects.
+import { checkValue, type IdOf, PI_WORKSPACE, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { CodingApp, Project } from "@earendil-works/pi-roam/v1/coding";
+import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import {
+	type Destination,
+	type Hold,
+	type RouteShape,
+	type Target,
+	useLinks,
+	usePageView,
+	useRolePlaces,
+	useThing,
+	useThings,
+	useWorkspace,
+} from "@earendil-works/pi-roam/v1/web";
+import { useEffect, useMemo } from "react";
+import { BoardKind, goesOn, type RunLine, type RunRow, RunsKind } from "./contract.ts";
+
+/** One run, with one of its agents open. */
+export type RunSpot = { readonly key: string; readonly agent?: ConversationKey };
+
+export const runRoute: RouteShape<RunSpot> = {
+	parse: ([key, agent, ...inner]) => {
+		if (key === undefined) return undefined;
+
+		if (agent === undefined) return { value: { key }, inner };
+
+		return checkValue(ConversationKey, agent) === undefined
+			? { value: { key, agent: agent as ConversationKey }, inner }
+			: undefined;
+	},
+	format: ({ key, agent }) => (agent === undefined ? [key] : [key, agent]),
+};
+
+/** The list of the runs, or one run. */
+export const runsRoute: RouteShape<RunSpot | undefined> = {
+	parse: (piece) => (piece.length === 0 ? { value: undefined, inner: [] } : runRoute.parse(piece)),
+	format: (spot) => (spot === undefined ? [] : runRoute.format(spot)),
+};
+
+const INFO = ["info"] as const;
+const RUNS = ["runs"] as const;
+
+type Page = (Target & { readonly kind: "thing" }) | undefined;
+
+/** The page of the runs, or of the board. Undefined while it loads, or for a person who may not see it. */
+export const useRunsPage = (): Page => usePage(RunsKind);
+export const useBoardPage = (): Page => usePage(BoardKind);
+
+function usePage(kind: typeof RunsKind | typeof BoardKind): Page {
+	const pi = useWorkspace(PI_WORKSPACE, INFO);
+	const things = useThings(PI_WORKSPACE, { kind });
+	const thing = things.kind === "ready" ? things.rows[0]?.thing : undefined;
+	const workspace = pi.kind === "ready" ? pi.held.data.info.workspace : undefined;
+
+	return useMemo(
+		() => (thing === undefined || workspace === undefined ? undefined : { kind: "thing", workspace, thing }),
+		[thing, workspace],
+	);
+}
+
+/** The pages open in the coding app, also from another app. */
+export const IN_CODING = { kind: "app", app: CodingApp } as const satisfies Destination;
+
+/** Where a run opens. */
+export function runAt(spot: RunSpot | undefined): Destination {
+	return { ...IN_CODING, piece: runsRoute.format(spot) };
+}
+
+/** The address of the page of a run. */
+export function useRunHref(): (spot: RunSpot | undefined) => string | undefined {
+	const page = useRunsPage();
+	const links = useLinks();
+
+	return (spot) => (page === undefined ? undefined : links.href(page, runAt(spot)));
+}
+
+/** All runs, live. Undefined while they load, or for a person who may not see them. */
+export function useRuns(): readonly RunRow[] | undefined {
+	const page = useRunsPage();
+	const thing = page?.thing as IdOf<typeof RunsKind> | undefined;
+	const hold: Hold<(typeof RunsKind)["contract"], typeof RUNS> = useThing(
+		RunsKind,
+		page?.workspace ?? PI_WORKSPACE,
+		thing,
+		RUNS,
+	);
+
+	return hold.kind === "ready" ? hold.held.data.runs : undefined;
+}
+
+/** The last land of the branch of a run. */
+export function landOf({ lands }: RunRow): RunLine | undefined {
+	return lands?.at(-1);
+}
+
+/** What goes on for a run now: the land of its branch while that goes on, else the run itself. */
+export function nowOf(run: RunRow): RunLine {
+	const land = landOf(run);
+
+	return land !== undefined && goesOn(land) ? land : run;
+}
+
+/**
+ * Nobody needs the chat of the session of a run, or of a land. An address in one, as from the search and the Inbox, goes
+ * on to the page of the run.
+ */
+export function ToRunPage(): null {
+	const view = usePageView();
+	const page = useRunsPage();
+	const runs = useRuns();
+	const links = useLinks();
+	const at = view.kind === "app" || view.kind === "target" ? view.path.at(-1)?.workspace : undefined;
+	const key = runs?.find(({ session, lands = [] }) => session === at || lands.some((land) => land.session === at))?.key;
+
+	useEffect(() => {
+		if (page !== undefined && key !== undefined) links.replace(page, runAt({ key }));
+	}, [page, links, key]);
+
+	return null;
+}
+
+export type Projects = readonly { readonly project: WorkspaceId; readonly name: string }[];
+
+export function useProjects(): Projects {
+	const places = useRolePlaces(PI_WORKSPACE, { containers: true });
+
+	return useMemo(
+		() =>
+			places.kind === "ready"
+				? places.rows
+						.filter(({ kind }) => kind === Project.name)
+						.map(({ workspace, name }) => ({ project: workspace, name }))
+				: [],
+		[places],
+	);
+}
+
+/** The project of a run, or the name of its folder when it is in none. */
+export function placeName(projects: Projects, { place, folder }: Pick<RunRow, "place" | "folder">): string {
+	return projects.find(({ project }) => project === place)?.name ?? folder.split("/").at(-1) ?? folder;
+}

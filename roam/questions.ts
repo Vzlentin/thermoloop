@@ -48,7 +48,7 @@ const Asks = defineDoc<{ tasks: { [question: string]: TaskId } }>({
 	checkpointWhen: () => true,
 });
 
-const keyOf = ({ run, id }: Question) => `${run}/${id}`;
+const keyOf = ({ run, id }: Pick<Question, "run" | "id">) => `${run}/${id}`;
 
 export function questionsOf(sources: Sources, flows: () => SharedFlows) {
 	/** Raises the request that follows `after`, or finds it: a repeat gives the same request. */
@@ -224,7 +224,16 @@ export function questionsOf(sources: Sources, flows: () => SharedFlows) {
 		}
 	};
 
-	return { task, show, hide, recheck };
+	/** The open request of a question. */
+	const requestOf = async (question: Pick<Question, "run" | "id">, durable: Harness, context: Context) => {
+		const task = (await durable.snapshot(Asks, context))?.tasks[keyOf(question)];
+		const asked = task === undefined ? undefined : await durable.getTask(task, context);
+		const checkpoint = asked?.state.status === "terminal" ? undefined : (asked?.state.checkpoint as State | undefined);
+
+		return checkpoint?.phase === "asked" ? checkpoint.request : null;
+	};
+
+	return { task, show, hide, recheck, requestOf };
 }
 
 function end(runtime: Runtime, status: "completed" | "aborted", context: Context): Promise<void> {

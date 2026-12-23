@@ -1,5 +1,6 @@
 // The index of the runs: the session of each run, and how the run was when its session last reported it.
 import {
+	and,
 	arr,
 	bool,
 	BACKGROUND_CONTEXT,
@@ -7,12 +8,16 @@ import {
 	eq,
 	gt,
 	int,
+	invalid,
 	json,
 	method,
 	nul,
 	obj,
 	opt,
+	queries,
 	query,
+	isNull,
+	not,
 	reportError,
 	type Schema,
 	SessionId,
@@ -21,19 +26,29 @@ import {
 	type Tx,
 	union,
 	unknown,
+	uuidv7,
 	Workspace,
 	WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { RunView } from "../workflows/verbs.ts";
-import { schemasOf } from "./contract.ts";
+import { CARD_MEMBERS, followRun, forgetRuns, serveCards } from "./cards.ts";
+import { goesOn, RunLine, schemasOf } from "./contract.ts";
 import { type News, newsOf, tell } from "./news.ts";
 import { thermoloopPlugin } from "./plugin.ts";
 import type { ServerHost } from "./principal.ts";
+import { hasLanded, runLineOf } from "./run-list.ts";
 
 const View = RunView as unknown as Schema<RunView>;
 const Views = schemasOf("list").output;
+
+/** Where a run was put: the project of its session, or Pi, and the machine that it works on. */
+const Home = obj({ place: WorkspaceId, machine: MachineId });
+
+/** `land` lands the branch of `run`. */
+const Landing = obj({ land: str(), run: str() });
 
 export const RunStore = thermoloopPlugin.local("run-store", {
 	version: 1,
@@ -46,16 +61,30 @@ export const RunStore = thermoloopPlugin.local("run-store", {
 		 */
 		isWithin: method(obj({ key: str(), session: SessionId }), bool()),
 		/** Gives the run a session, unless it has one. `from` is the session of the agent that starts it, else a place. */
-		claim: method(obj({ key: str(), session: SessionId, from: WorkspaceId })),
+		claim: method(obj({ key: str(), session: SessionId, from: WorkspaceId, home: opt(Home) })),
+		/** The session of a run, how it was at its last report, and its machine. */
+		find: method(
+			obj({ key: str() }),
+			union([obj({ session: SessionId, view: opt(View), machine: opt(MachineId) }), nul()]),
+		),
+		/** The runs that are not child runs, the newest first, the lands among them. */
+		lines: queries(union([RunLine, nul()]), { newest: obj({}) }),
+		homes: queries(obj({ key: str(), place: WorkspaceId }), { all: obj({}) }),
+		landings: queries(Landing, { all: obj({}) }),
+		/** The key of the next land of `run`: the one of its last land until that has ended, so two starts give one land. */
+		nextLand: method(obj({ run: str() }), str()),
+		/** The lands of `run` that have a session. */
+		landsOf: method(obj({ run: str() }), arr(obj({ key: str(), session: SessionId }))),
 		/**
-		 * Keeps the runs, names the session after the title of its run, and tells the chat whose agent started a run when
-		 * that run asks a question or ends.
+		 * Keeps the runs with the moves of their cards, names the session after the title of its run, and tells the chat
+		 * whose agent started a run when that run asks a question or ends.
 		 */
 		report: method(obj({ session: SessionId, runs: arr(View) })),
 		/** The runs that a session reported, the newest first. */
 		list: method(obj({ limit: opt(int()) }), Views),
 		/** Forgets the runs of a session. */
 		forget: method(obj({ session: SessionId })),
+		...CARD_MEMBERS,
 	},
 });
 
@@ -78,10 +107,62 @@ const RunRows = thermoloopPlugin.table("runs", {
 	indexes: { by_session: ["session"], by_start: ["startedAt"] },
 });
 
+const RunHomeRows = thermoloopPlugin.table("run-homes", {
+	version: 1,
+	columns: { key: str(), place: WorkspaceId, machine: str<MachineId>() },
+	key: ["key"],
+});
+
+/** The one link between a run and the lands of its branch. The key of a later land is greater. */
+const LandRows = thermoloopPlugin.table("run-lands", {
+	version: 1,
+	columns: { land: str(), run: str() },
+	key: ["land"],
+	indexes: { by_run: ["run"] },
+});
+
+/** The view in a row, when it has the shape of this version. */
+function readView(view: unknown): RunView | undefined {
+	return checkValue(View, view) === undefined ? (view as RunView) : undefined;
+}
+
+/** The state in a view, also in one of another version. */
+function stateOf(view: unknown): unknown {
+	return (view as { state?: unknown } | null | undefined)?.state;
+}
+
 export function serveRunStore(host: ServerHost): void {
 	host.serve(RunStore, (_params, self) => {
 		const rows = self.table(RunRows);
+		const homes = self.table(RunHomeRows);
+		const lands = self.table(LandRows);
 		const runtime = self.registry(ServerRuntime);
+
+		/** The keys of the lands of `run`, the newest last. */
+		const landKeys = async (tx: Tx, run: string): Promise<string[]> => {
+			const keys: string[] = [];
+
+			// `by_run`.
+			for await (const { land } of tx.rows(
+				lands,
+				query(LandRows).where((row) => eq(row.run, run)),
+			)) {
+				keys.push(land);
+			}
+
+			return keys.sort();
+		};
+
+		/** The run, or its last land, that goes on. */
+		const openRunOf = async (tx: Tx, run: string): Promise<string | undefined> => {
+			for (const key of [run, ...(await landKeys(tx, run)).slice(-1)]) {
+				if (goesOn({ state: stateOf((await tx.get(rows, { key }))?.view) })) return key;
+			}
+
+			return undefined;
+		};
+
+		const { cards, members } = serveCards(self, openRunOf);
 
 		/** Whether a run lives in `session`. Its main agent works for no one, so it gets no news. */
 		const hasRuns = async (tx: Tx, session: SessionId): Promise<boolean> => {
@@ -120,6 +201,7 @@ export function serveRunStore(host: ServerHost): void {
 		};
 
 		return {
+			...members,
 			sessionOf: ({ key }, ctx) => self.tx(async (tx) => (await tx.get(rows, { key }))?.session ?? null, ctx),
 			isWithin: ({ key, session }, ctx) =>
 				self.tx(async (tx) => {
@@ -129,10 +211,84 @@ export function serveRunStore(host: ServerHost): void {
 
 					return (await lineOf(tx, asking)).includes(session) || (await lineOf(tx, session)).includes(asking);
 				}, ctx),
-			claim: ({ key, session, from }, ctx) =>
+			find: ({ key }, ctx) =>
+				self.tx(async (tx) => {
+					const row = await tx.get(rows, { key });
+
+					if (row === undefined) return null;
+					const view = readView(row.view);
+					const machine = (await tx.get(homes, { key }))?.machine;
+
+					return {
+						session: row.session,
+						...(view === undefined ? {} : { view }),
+						...(machine === undefined ? {} : { machine }),
+					};
+				}, ctx),
+			lines: self.queries(
+				rows,
+				{
+					reads: ["session", "view"],
+					map: ({ session, view }) => {
+						const known = readView(view);
+
+						return known === undefined ? null : runLineOf(session, known);
+					},
+				},
+				{
+					// `by_start`.
+					newest: (_args: Record<string, never>) =>
+						query(RunRows)
+							.where((row) => and(gt(row.startedAt, 0), not(isNull(row.from))))
+							.orderBy((row) => row.startedAt, "desc"),
+				},
+			),
+			homes: self.queries(
+				homes,
+				{ reads: ["key", "place"], map: ({ key, place }) => ({ key, place }) },
+				{ all: (_args: Record<string, never>) => query(RunHomeRows) },
+			),
+			landings: self.queries(
+				lands,
+				{ reads: ["land", "run"], map: ({ land, run }) => ({ land, run }) },
+				{ all: (_args: Record<string, never>) => query(LandRows) },
+			),
+			nextLand: ({ run }, ctx) =>
+				self.tx(async (tx) => {
+					const last = (await landKeys(tx, run)).at(-1);
+
+					if (last !== undefined) {
+						const view = readView((await tx.get(rows, { key: last }))?.view);
+
+						if (view === undefined || goesOn(view)) return last;
+
+						if (hasLanded(view)) throw invalid("args", "the branch of this run is on main already");
+					}
+
+					const land = `land-${uuidv7()}`;
+
+					tx.put(lands, { land, run });
+
+					return land;
+				}, ctx),
+			landsOf: ({ run }, ctx) =>
+				self.tx(async (tx) => {
+					const found: { key: string; session: SessionId }[] = [];
+
+					for (const key of await landKeys(tx, run)) {
+						const session = (await tx.get(rows, { key }))?.session;
+
+						if (session !== undefined) found.push({ key, session });
+					}
+
+					return found;
+				}, ctx),
+			claim: ({ key, session, from, home }, ctx) =>
 				self.tx(async (tx) => {
 					if ((await tx.get(rows, { key })) === undefined) {
 						tx.put(rows, { key, session, from, startedAt: 0, view: null });
+
+						if (home !== undefined) tx.put(homes, { key, ...home });
 					}
 
 					return null;
@@ -147,7 +303,7 @@ export function serveRunStore(host: ServerHost): void {
 						const known = await tx.get(rows, { key: run.key });
 
 						if (known?.session !== session || known.from === undefined) continue;
-						const before = checkValue(View, known.view) === undefined ? (known.view as RunView) : undefined;
+						const before = readView(known.view);
 						const news = newsOf(session, before, run);
 
 						if (run.title !== before?.title) titles.push(run.title);
@@ -186,6 +342,11 @@ export function serveRunStore(host: ServerHost): void {
 						if (known !== undefined && known.session !== session) continue;
 						const { from } = known ?? {};
 
+						// A repeated report moves no card, because the person can have moved it since.
+						if (stateOf(known?.view) !== run.state) {
+							await followRun(tx, cards, run, (await tx.get(lands, { land: run.key }))?.run);
+						}
+
 						tx.put(rows, {
 							key: run.key,
 							session,
@@ -209,16 +370,34 @@ export function serveRunStore(host: ServerHost): void {
 
 					for await (const { view } of tx.rows(rows, newest)) {
 						if (views.length >= limit) break;
+						const known = readView(view);
 
-						if (checkValue(View, view) === undefined) views.push(view as RunView);
+						if (known !== undefined) views.push(known);
 					}
 
 					return views;
 				}, ctx),
 			forget: ({ session }, ctx) =>
 				self.tx(async (tx) => {
+					const keys: string[] = [];
+
 					// `by_session`.
-					tx.deleteWhere(rows, (row) => eq(row.session, session));
+					for await (const { key } of tx.rows(
+						rows,
+						query(RunRows).where((run) => eq(run.session, session)),
+					)) {
+						keys.push(key);
+					}
+
+					await forgetRuns(tx, cards, keys);
+
+					for (const key of keys) {
+						tx.delete(rows, { key });
+						tx.delete(homes, { key });
+						tx.delete(lands, { land: key });
+						// `by_run`.
+						tx.deleteWhere(lands, (row) => eq(row.run, key));
+					}
 
 					return null;
 				}, ctx),

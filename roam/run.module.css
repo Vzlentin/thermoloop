@@ -1,0 +1,286 @@
+.column {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-large);
+	inline-size: 100%;
+	max-inline-size: 48rem;
+	margin-inline: auto;
+	padding-block-end: var(--semantic-dimension-space-padding-x-large);
+}
+
+.groupTitle,
+.blockTitle {
+	color: var(--semantic-color-text-secondary);
+}
+
+.groupTitle {
+	padding-inline: var(--semantic-dimension-space-padding-small);
+}
+
+.count {
+	font-weight: normal;
+}
+
+.rows {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.row,
+.card {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-medium);
+	box-sizing: border-box;
+	inline-size: 100%;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-primary);
+	text-align: start;
+	text-decoration: none;
+}
+
+.row {
+	padding: var(--semantic-dimension-space-padding-small);
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+.rows > li + li {
+	border-block-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+.card {
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-canvas);
+	cursor: pointer;
+}
+
+.card > svg {
+	flex: none;
+	inline-size: var(--semantic-dimension-size-icon);
+	block-size: var(--semantic-dimension-size-icon);
+	color: var(--semantic-color-icon-secondary);
+}
+
+.row:hover,
+.card:hover {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.row:focus-visible,
+.card:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+}
+
+.rowText {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-inline-size: 0;
+}
+
+.rowTitle,
+.rowLine,
+.rowSays {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.rowTitle {
+	font-weight: 500;
+}
+
+.rowLine,
+.rowTime {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.rowSays {
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.rowTime {
+	flex: none;
+	min-inline-size: 4.5em;
+	text-align: end;
+	font-variant-numeric: tabular-nums;
+}
+
+/* The page of a run fills what shows it, so the run and its agent scroll apart. */
+.frame {
+	container-type: inline-size;
+	display: flex;
+	flex: 1;
+	min-block-size: 0;
+	block-size: 100%;
+}
+
+.split {
+	display: grid;
+	flex: 1;
+	grid-template-columns: minmax(0, 1fr);
+	grid-template-rows: minmax(0, 1fr);
+	min-block-size: 0;
+}
+
+.run {
+	overflow: auto;
+	padding-inline: var(--semantic-dimension-space-padding-small);
+}
+
+.head {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.back {
+	align-self: flex-start;
+	margin-inline-start: calc(-1 * var(--semantic-dimension-space-padding-small));
+	margin-block-end: calc(var(--semantic-dimension-space-gap-small) - var(--semantic-dimension-space-gap-large));
+}
+
+.facts {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.fact {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.acts {
+	display: flex;
+	gap: var(--semantic-dimension-space-gap-small);
+	margin-inline-start: auto;
+}
+
+.block {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.question {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-medium);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-warning);
+	border-radius: var(--semantic-dimension-radius-medium);
+}
+
+.shownLine {
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+.agent {
+	display: flex;
+	flex-direction: column;
+	min-block-size: 0;
+	min-inline-size: 0;
+}
+
+.agentHead {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-small);
+	border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+.agentName {
+	flex: 1;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.transcript {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-block-size: 0;
+}
+
+.transcript[hidden] {
+	display: none;
+}
+
+.opened {
+	flex: 1;
+	min-block-size: 0;
+	overflow: auto;
+}
+
+/* No room for both: the agent stands in the place of the run. */
+.split[data-agent] > .run {
+	display: none;
+}
+
+.agentClose {
+	display: none;
+}
+
+@container (width >= 52rem) {
+	.split[data-agent] {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	}
+
+	.split[data-agent] > .run {
+		display: block;
+	}
+
+	.agent {
+		border-inline-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	}
+
+	.agentBack {
+		display: none;
+	}
+
+	.agentClose {
+		display: inline-flex;
+	}
+}
+
+@media (width < 48rem) {
+	/* The bar of the window names the page. */
+	.pageTitle {
+		position: absolute;
+		clip-path: inset(50%);
+	}
+
+	.rowTime {
+		margin-inline-start: auto;
+	}
+
+	/* A pane goes to the edges of a phone. */
+	.frame[data-pane] .run {
+		padding: var(--semantic-dimension-space-padding-x-large);
+	}
+
+	.row {
+		flex-wrap: wrap;
+		row-gap: var(--semantic-dimension-space-gap-x-small);
+	}
+
+	.row > .rowText {
+		flex-basis: 100%;
+	}
+
+	.rowTitle {
+		white-space: normal;
+	}
+}

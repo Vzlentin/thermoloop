@@ -5,11 +5,12 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
-import { BACKGROUND_CONTEXT as context, until, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
 import { ids, machineConnectorCases } from "@earendil-works/pi-roam/v1/testing";
 import type { RunView } from "../../workflows/verbs.ts";
 import { Runs } from "../contract.ts";
 import { go, makeSession, TOOLS, withoutBash } from "./chats.ts";
+import { sessionsBelow } from "./doors.ts";
 import { connector } from "./fake-machine/connector.ts";
 import { FOLDER, MARK } from "./fake-machine/contract.ts";
 import type { ModelAnswer } from "./fake-model/contract.ts";
@@ -230,13 +231,7 @@ it("refuses a start while the machine is away, and leaves no session", () =>
 		await studio.cut();
 		await assert.rejects(host.start(request, studio.project), /the machine Studio does not answer/);
 		await assert.rejects(host.show("too-far"), /no run too-far/);
-		const names = await host.asOwner(async (ctx) => {
-			const { children } = await ctx.get(Workspace, { workspace: studio.project });
-
-			return (await until(children, () => true, ctx)).rows.map(({ name }) => name);
-		});
-
-		assert.deepEqual(names, []);
+		assert.deepEqual(await sessionsBelow(host, studio.project), []);
 
 		await studio.restore();
 		await host.start(request, studio.project);

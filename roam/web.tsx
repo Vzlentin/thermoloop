@@ -1,19 +1,83 @@
-// The plugin on the page: the switches of the agent tools in Settings, the form of a question, and the views of a run
-// and of its news in a chat.
+// The plugin on the page: Runs and Board in the left bar with their pages, a run in a chat and beside it, the form of a question, and
+// the switches of the agent tools in Settings.
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { CheckRow, requestForm, StepsIcon } from "@earendil-works/pi-roam/v1/web";
+import {
+	CheckRow,
+	pageHold,
+	requestForm,
+	StepsIcon,
+	thingPage,
+	ViewColumn2Icon,
+	workspacePage,
+} from "@earendil-works/pi-roam/v1/web";
+import { CodingRailRows, CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
-import { entryRenderer } from "@earendil-works/pi-roam/v1/web/transcript";
-import { NewsEntry, RunEntry, RunQuestion, VERB_SWITCHES, WorkflowsKind } from "./contract.ts";
+import { entryRenderer, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
+import { BOARD_READ, BoardScreen } from "./board.tsx";
+import {
+	BoardKind,
+	BoardView,
+	NewsEntry,
+	RunEntry,
+	RunQuestion,
+	RunRoom,
+	RunsKind,
+	RunsView,
+	VERB_SWITCHES,
+	WorkflowsKind,
+} from "./contract.ts";
 import { messages } from "./messages.ts";
+import { runRoute, runsRoute, ToRunPage } from "./pages.ts";
 import { QuestionForm, QuestionTitle } from "./question-form.tsx";
-import { NewsEntryView, RunEntryView } from "./run-view.tsx";
+import { HIDDEN_ROWS, HiddenIcon, RAIL_BUTTONS } from "./rail.tsx";
+import { NewsEntryView, RunEntryView } from "./run-card.tsx";
+import { RunPane, RunPaneName, RUNS_READ, RunsScreen } from "./run-page.tsx";
+import { RunPart } from "./web-parts.ts";
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
 	requestForm(self, RunQuestion, QuestionForm, { description: QuestionTitle, keepDraft: true });
 	entryRenderer(self, RunEntry, RunEntryView);
 	entryRenderer(self, NewsEntry, NewsEntryView);
+	workspacePage(self, RunRoom, { title: messages.message("runs"), icon: HiddenIcon });
+	thingPage(self, RunsKind, {
+		title: messages.message("runs"),
+		icon: StepsIcon,
+		configuration: true,
+		views: [
+			{
+				id: RunsView,
+				title: messages.message("runs"),
+				area: "main",
+				component: RunsScreen,
+				read: RUNS_READ,
+				route: runsRoute,
+			},
+		],
+	});
+	thingPage(self, BoardKind, {
+		title: messages.message("board"),
+		icon: ViewColumn2Icon,
+		configuration: true,
+		views: [
+			{ id: BoardView, title: messages.message("board"), area: "main", component: BoardScreen, read: BOARD_READ },
+		],
+	});
+	pageHold(self, ToRunPage);
+	self.contribute(CodingRailSections, RAIL_BUTTONS);
+	self.contribute(CodingRailRows, HIDDEN_ROWS);
+	self.contribute(SessionParts, [
+		sidePart({
+			token: RunPart,
+			title: messages.message("runs"),
+			icon: StepsIcon,
+			component: RunPane,
+			tabName: RunPaneName,
+			route: runRoute,
+			opens: "open",
+			tabs: "each",
+		}),
+	]);
 	switchesPage(self, WorkflowsKind, {
 		makeRow: CheckRow,
 		title: messages.message("kindTitle"),

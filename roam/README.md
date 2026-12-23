@@ -7,33 +7,47 @@ A plugin source that is a folder needs `npm install` in that folder first.
 
 ## What it adds
 
-- **A session for each run.** It is in the project or place that the run starts from, and it works in the folder of the
-  request, on the machine of the agent that starts it. For a person, that is the machine that the sessions of the place
-  start on. The same key gives the same run and the same session. A start that is refused leaves no session.
-- **The run in its session.** The session has the title of the run as its name, and its chat starts with the run: its
-  state, its time, and its result or its error. While the run goes on, each phase that is done is one line, and the phase
-  that works now shows its agents. After the end, one line opens the phases. A press on an agent opens its subagent. Only
-  an owner of the Pi sees the run there, and can stop it.
-- **The run in the chat that started it.** The chat whose agent started a run shows the same view of it, where the agent
-  started it, with Stop. When a subagent started it, that is the main conversation of its session. The title opens the
-  session of the run, where its agents open. A run that a person started shows only in its session.
-- **An agent that knows the run.** A person who writes in the session of a run talks about the run. The prompt of the
-  main agent there says which run it is, what it was asked and where it works, and to read `show` before it answers. The
-  agents of the run do not get this.
-- **Agents as subagents.** Each agent of a run is in the Subagents bar of its session. A person can open it and write to
-  it.
-- **Questions as requests.** A question of a run is a card in its session and in the Inbox. The card shows the question
-  as Markdown under a short title, "Question", and the Inbox shows the title. The first answer goes to the run. A question that got its answer
-  elsewhere leaves the Inbox. When a person declines it, or when it expires after 90 days, its step fails with "the
-  question was declined" or "the question expired", and the script can catch that. It also fails, with "the question was
-  not shown", when Pi Roam takes no card for 5 minutes. When the session comes back from the archive, the question gets
+- **Runs, in the left bar.** Below Search, with the count of the runs that wait for a person. The list has what waits,
+  what works and what ended, of all runs that a person started, or an agent. A run that a run started shows in that run.
+  Only an owner of the Pi sees the runs.
+- **A page for each run.** It has the state, the project, the time and Stop, the question with its answer field, the
+  result, what was asked, and the steps. While the run goes on, each phase that is done is one line, and the phase that
+  works now shows its agents. A press on an agent opens it beside the steps.
+- **Land.** A run that left a branch has Land on its page. It starts the workflow `land` for that branch, on the machine
+  of the run, and the page shows how that goes: landed, ready with the link of its pull request, or stopped with what to
+  do next and Land again. The agents of a land use the models of the config, else the default of the project.
+- **Board, below Runs.** One board for all projects, with a filter when there is more than one: To do, Doing, To review
+  and Done. On a phone it shows one column at a time. A card has a title, a text and a project. Only an owner of the Pi
+  sees the board.
+- **Start on a card.** It runs `ship` with the text of the card, or another workflow of the project or of the kit that
+  has a description and takes a text by its place. The run works in the folder of the project, on its machine. The card
+  is in Doing while the run goes on, and in To review when it ends, with the reason when it did not do its work, and
+  Start again. A start that is refused puts the card back and says why. A press on the run opens its page.
+- **Land on a card.** The same as Land on the page of its run. A card whose branch is on main goes to Done. A card that a
+  person moves stays there until its run changes state.
+- **Delete.** On a run that ended. It removes the session of the run and those of its lands, and its worktree when
+  nothing in it is uncommitted. It keeps the branch. It is refused when the machine of the worktree does not answer, and
+  when the work is only in a clone that the run made for itself.
+- **The run in the chat that started it.** The chat whose agent started a run shows one live line of it, where the agent
+  started it. When a subagent started it, that is the main conversation of its session. A press opens the run beside the
+  chat, and on a desktop a new run opens there by itself, once.
+- **A session for each run,** which no list of Pi Roam shows. It is in a place of its own in the project that the run
+  starts from, so the settings of the project come down to it. It works in the folder of the request, on the machine of
+  the agent that starts it. For a person, that is the machine that the sessions of the project start on. The same key
+  gives the same run and the same session. A start that is refused leaves no session. A link to the session, as from the
+  search, opens the page of the run.
+- **Agents as subagents.** Each agent of a run is a subagent of the session of the run.
+- **Questions as requests.** A question of a run is on its page and in the Inbox, as Markdown. The first answer goes to
+  the run. A question that got its answer elsewhere leaves the Inbox. When a person declines it, or when it expires after
+  90 days, its step fails with "the question was declined" or "the question expired", and the script can catch that. It
+  also fails, with "the question was not shown", when Pi Roam takes no card for 5 minutes. When the session comes back from the archive, the question gets
   a new card as soon as the session opens.
 - **A wait for a machine that is away.** When the machine of a run sleeps or loses its link, the run waits and says so by
-  name in its session, for example "Waiting for Studio". It goes on by itself, at most three minutes after the machine is
+  name on its page, for example "Waiting for Studio". It goes on by itself, at most three minutes after the machine is
   back. A command of a script that was cut off runs again from its start. A call of an agent that had not started runs
   then. One that was cut off does not run again: the agent gets the error that it was interrupted and may have partly
   run, and decides. After 7 days of one wait the run fails, and the error names the machine. Stop ends a wait at once.
-- **Workflows** (`vzlentin.thermoloop.workflows`): the agent tools, with one switch per tool in the Settings of a place.
+- **Workflows** (`vzlentin.thermoloop.workflows`): the agent tools for runs, with one switch per tool in the Settings of a place.
 
 ## For agents
 
@@ -42,15 +56,18 @@ The tools are in the namespace `vzlentin__thermoloop__workflows`:
 - `start({ key, workflow, args?, script?, cwd })` starts a run and answers at once. An unknown `workflow` is refused with
   the list of the workflows of the project and of the kit, and a wrong argument with the arguments of its workflow. When the
   run asks a question or ends, a message comes to the chat of the agent that started it and starts a turn, once each,
-  also after a restart of the server. The chat shows one line of it, because the view of the run has the rest. So the
-  agent need not wait with `show`. A run that a person started, or that an agent in the session of a run started, sends no
-  message.
+  also after a restart of the server. The chat shows one short line of it, because the page of the run has the
+  rest. So the agent need not wait with `show`. A run that a person started, or that an agent in the session of a run
+  started, sends no message.
 - `list({ limit? })` gives the runs of this Pi, the newest first.
 - `show({ key, wait? })` gives a run with its steps and its log. With `wait`, it waits until the run ends or asks.
 - `answer({ key, question, text })` answers the open question of a run. It refuses the agents of the session of that run,
-  and of a run above or below it: one whose agent started that run, or that an agent of that run started. A person in
-  that session answers on the card.
+  and of a run above or below it: one whose agent started that run, or that an agent of that run started. A person
+  answers on the page of the run.
 - `stop({ key })` stops a run with its agents and commands.
+
+One more tool is in the namespace `vzlentin__thermoloop__board`: `add({ title, text, project })` adds a card to To do. An
+agent uses it only when the person asks for a card. No tool changes, moves, deletes, starts or lands a card.
 
 An agent of any session can start a run when it has bash. The run works on the machine that this bash works on. Without
 bash the start is refused, so a run gives no agent a power that it does not have. The agents of the run use the model of
@@ -62,6 +79,8 @@ the agent that started it, unless a role in the config has another one.
   wins.
 - A model is `<provider>/<id>`. The provider is the type of a model provider that the session may use, for example
   `anthropic`.
+- A start from the board needs a model: the one of `"*"` in the roles of the config, else the default model of the
+  project.
 
 ## Rules
 

@@ -1,25 +1,13 @@
-// The view of a run in its session and in the chat that started it, live: how it is and what came out, then its phases.
-// The phase that works now is open, and each other one is one line, which opens. Its data is the verb `show`, held at
-// the session that shows it.
+// The parts of a run on its page, live: how it is, what came out, and its phases. The phase that works now is open, and
+// each other one is one line, which opens. Its data is the verb `show`.
 import { Markdown } from "@earendil-works/elanor-markdown/react";
-import {
-	Button,
-	Chip,
-	Heading,
-	Link,
-	Message,
-	ProgressiveDisclosure,
-	Stack,
-	Text,
-	Ticker,
-} from "@earendil-works/elanor-react";
-import { isChordError, type SessionId, withAbortSignal, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { Chip, Message, ProgressiveDisclosure, Text, Ticker } from "@earendil-works/elanor-react";
+import { isChordError, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
 	CheckIcon,
 	ChevronRightIcon,
 	CloseIcon,
-	ConfirmPopover,
 	ErrorLine,
 	ExpandLessIcon,
 	ExpandMoreIcon,
@@ -29,126 +17,35 @@ import {
 	StepsIcon,
 	TerminalIcon,
 	useAction,
-	useHeld,
-	useLinks,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
-import {
-	type EntryRendererProps,
-	OpenConversationProvider,
-	useOpenConversation,
-	WorkingMark,
-} from "@earendil-works/pi-roam/v1/web/transcript";
-import { Fragment, type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
+import { createContext, Fragment, type ReactNode, useContext, useEffect, useEffectEvent, useState } from "react";
 import type { RunDetail, RunView, StepView } from "../workflows/verbs.ts";
-import { type Headline, reportOf, Runs } from "./contract.ts";
+import { goesOn, reportOf, type RunLine, type Runs, whyOf } from "./contract.ts";
 import { messages } from "./messages.ts";
+import styles from "./run.module.css";
+
+/** Where the page shows an agent of the run, and which one it shows. */
+export const Agents = createContext<{
+	readonly shown: ConversationKey | undefined;
+	open(conversation: ConversationKey): void;
+}>({ shown: undefined, open: () => undefined });
 
 /** How long a `show` of a running run waits for its end or its question. A change of phase shows after it. */
 const WAIT_MS = 5_000;
 /** How long the view waits before it reads a run that waits for an answer again, or after a failed read. */
 const POLL_MS = 5_000;
 
-const NO_READ = [] as const;
-
-type Shown =
+export type Shown =
 	| { readonly kind: "loading" }
 	| { readonly kind: "failed" }
 	| { readonly kind: "gone" }
 	| { readonly kind: "ready"; readonly detail: RunDetail };
 
-type Plain = PlainAccess<typeof Runs>;
+export type Plain = PlainAccess<typeof Runs>;
 
 type Span = { readonly startedAt: number; readonly endedAt?: number | undefined };
-
-/** What a chat shows of a message about a run. */
-export function NewsEntryView({ entry }: EntryRendererProps<Headline>) {
-	const { t } = useMessages(messages);
-	const { title, what } = entry.data;
-
-	return <Text>{t(what === "end" ? "newsEnd" : "newsQuestion", title)}</Text>;
-}
-
-/** The entry of a run in the transcript. */
-export function RunEntryView({ entry, session }: EntryRendererProps<{ key: string; session?: SessionId }>) {
-	const { t } = useMessages(messages);
-	const hold = useHeld(Runs, { workspace: session as WorkspaceId }, NO_READ);
-
-	switch (hold.kind) {
-		case "loading":
-			return <Text>{t("runLoading")}</Text>;
-		case "unavailable":
-			return <Text>{t("runHidden")}</Text>;
-		case "failed":
-			return <ErrorLine text={hold.error} />;
-		case "ready":
-			return <LiveRun runs={hold.held.plain} run={entry.data.key} elsewhere={entry.data.session} />;
-	}
-}
-
-/** `elsewhere` is the session of the run, when another one shows it: only the session of the run can open its agents. */
-function LiveRun({
-	runs,
-	run: key,
-	elsewhere,
-}: {
-	readonly runs: Plain;
-	readonly run: string;
-	readonly elsewhere: SessionId | undefined;
-}) {
-	const { t } = useMessages(messages);
-	const links = useLinks();
-	const shown = useShown(runs, key);
-
-	if (shown.kind !== "ready") return <Unread shown={shown} />;
-	const { run, steps } = shown.detail;
-	const phases = <Phases runs={runs} run={run} steps={steps} />;
-
-	const view = (
-		<Stack align="stretch" gap="medium">
-			<Stack align="stretch" gap="small">
-				<Heading level={3} size={5}>
-					{elsewhere === undefined ? (
-						run.title
-					) : (
-						<Link href={links.href({ kind: "workspace", workspace: elsewhere })}>{run.title}</Link>
-					)}
-				</Heading>
-				<Stack align="center" direction="row" gap="small">
-					<State run={run} />
-					<Text>
-						{run.workflow} · <Time span={run} />
-					</Text>
-					{goesOn(run) ? (
-						<ConfirmPopover
-							trigger={
-								<Button density="compact" hierarchy="tertiary" semantic="negative">
-									{t("stop")}
-								</Button>
-							}
-							title={t("stopTitle")}
-							text={t("stopText")}
-							act={t("stop")}
-							onConfirm={async (ctx) => {
-								await runs.stop({ key }, ctx);
-							}}
-						/>
-					) : null}
-				</Stack>
-			</Stack>
-			<Outcome run={run} />
-			{goesOn(run) || steps.length === 0 ? (
-				phases
-			) : (
-				<Fold icon={<StepsIcon />} words={t("steps")}>
-					{phases}
-				</Fold>
-			)}
-		</Stack>
-	);
-
-	return elsewhere === undefined ? view : <OpenConversationProvider value={undefined}>{view}</OpenConversationProvider>;
-}
 
 /** A run that a run started, below the line that names it. */
 function ChildRun({ runs, run }: { readonly runs: Plain; readonly run: string }) {
@@ -164,7 +61,7 @@ function ChildRun({ runs, run }: { readonly runs: Plain; readonly run: string })
 	);
 }
 
-function Unread({ shown }: { readonly shown: Exclude<Shown, { kind: "ready" }> }) {
+export function Unread({ shown }: { readonly shown: Exclude<Shown, { kind: "ready" }> }) {
 	const { t } = useMessages(messages);
 
 	switch (shown.kind) {
@@ -177,10 +74,6 @@ function Unread({ shown }: { readonly shown: Exclude<Shown, { kind: "ready" }> }
 	}
 }
 
-function goesOn({ state }: RunView): boolean {
-	return state === "running" || state === "waiting";
-}
-
 const STATES = {
 	running: { semantic: "neutral", word: "stateRunning" },
 	waiting: { semantic: "warning", word: "stateWaiting" },
@@ -189,14 +82,16 @@ const STATES = {
 	stopped: { semantic: "neutral", word: "stateStopped" },
 } as const;
 
-/** How the run is. One that waits for a machine says so by its name. A run that returned without what it was asked for, as its exit code says, gives its own word. */
-function State({ run }: { readonly run: RunView }) {
+/**
+ * How the run is. One that waits for a machine says so by its name. `short` is the word of one that did not do what it
+ * was asked for.
+ */
+export function State({ run }: { readonly run: Pick<RunLine, "state" | "short" | "waitsFor"> }) {
 	const { t } = useMessages(messages);
 	const { semantic, word } = STATES[run.state];
-	const short = run.state === "completed" && (run.exit ?? 0) !== 0;
 
 	return (
-		<Chip.Root semantic={short ? "warning" : semantic} variant="soft">
+		<Chip.Root semantic={run.short === undefined ? semantic : "warning"} variant="soft">
 			{run.state === "running" && run.waitsFor === undefined ? (
 				<Chip.Icon>
 					<WorkingMark working />
@@ -205,23 +100,35 @@ function State({ run }: { readonly run: RunView }) {
 			<Chip.Label>
 				{run.waitsFor !== undefined
 					? t("stateAway", run.waitsFor)
-					: short
-						? t("stateShort", (run.result as { status: string }).status)
-						: t(word)}
+					: run.short === undefined
+						? t(word)
+						: t("stateShort", run.short)}
 			</Chip.Label>
 		</Chip.Root>
 	);
 }
 
 /** The report or the error of a run that ended. A long one is cut, and opens. */
-function Outcome({ run }: { readonly run: RunView }) {
-	const text = run.error ?? reportText(run.result);
+export function Outcome({ run }: { readonly run: RunView }) {
+	const text = run.error === undefined ? reportText(run.result) : whyOf(run.error);
 
 	return text === "" ? null : (
 		<Message.Text>
 			<Markdown text={text} breaks />
 		</Message.Text>
 	);
+}
+
+/** The first line of Markdown that is not blank, as plain words. */
+export function firstLine(markdown: string): string {
+	const line = markdown.split("\n").find((each) => each.trim() !== "") ?? "";
+
+	return plain(line).trim();
+}
+
+/** Markdown without its marks. */
+export function plain(markdown: string): string {
+	return markdown.replaceAll(/[`*#]/g, "");
 }
 
 /** The report as Markdown. The scripts of the kit put two spaces before each item of a list. */
@@ -238,7 +145,7 @@ function reportText(result: unknown): string {
  * The phases in their order. The one that works shows its steps, and each other one is a line. A phase whose only
  * content has its name is that content.
  */
-function Phases({
+export function Phases({
 	runs,
 	run,
 	steps,
@@ -309,7 +216,7 @@ function Steps({
 				</Fold>
 			)}
 			{steps.map((step) =>
-				// Each question has a card below, with its answer.
+				// The page shows the open question above.
 				quiet.includes(step) || step.kind === "input" ? null : <Step key={step.id} runs={runs} step={step} />,
 			)}
 		</>
@@ -318,7 +225,7 @@ function Steps({
 
 /** An agent opens its conversation. A child run opens in place, and shows only its own steps while it works. */
 function Step({ runs, step }: { readonly runs: Plain; readonly step: StepView }) {
-	const open = useOpenConversation();
+	const opener = useContext(Agents);
 	const { kind, conversation, run, state } = step;
 	const failed = state === "failed";
 	const words = step.error === undefined ? step.label : `${step.label}: ${step.error}`;
@@ -335,8 +242,7 @@ function Step({ runs, step }: { readonly runs: Plain; readonly step: StepView })
 		);
 	}
 
-	const press =
-		conversation === undefined || open === undefined ? undefined : () => open(conversation as ConversationKey);
+	const press = conversation === undefined ? undefined : () => opener.open(conversation as ConversationKey);
 
 	return (
 		<Line
@@ -345,6 +251,7 @@ function Step({ runs, step }: { readonly runs: Plain; readonly step: StepView })
 			span={step}
 			now={state === "running"}
 			failed={failed}
+			shown={conversation !== undefined && conversation === opener.shown}
 			press={press}
 		/>
 	);
@@ -359,7 +266,7 @@ type LineProps = {
 };
 
 /** A line that opens what is below it. What works now is always open. */
-function Fold({ children, ...line }: LineProps & { readonly children: ReactNode }) {
+export function Fold({ children, ...line }: LineProps & { readonly children: ReactNode }) {
 	const [pressed, setPressed] = useState(false);
 	const open = line.now === true || pressed;
 
@@ -379,12 +286,13 @@ function Line({
 	now = false,
 	failed = false,
 	open,
+	shown = false,
 	press,
-}: LineProps & { readonly open?: boolean; readonly press?: (() => void) | undefined }) {
+}: LineProps & { readonly open?: boolean; readonly shown?: boolean; readonly press?: (() => void) | undefined }) {
 	const Arrow = open === undefined ? ChevronRightIcon : open ? ExpandLessIcon : ExpandMoreIcon;
 
 	return (
-		<Ticker.Root active={now} live={false}>
+		<Ticker.Root active={now} live={false} className={shown ? styles.shownLine : undefined}>
 			<Ticker.Line
 				render={
 					press === undefined
@@ -407,9 +315,19 @@ function Line({
 	);
 }
 
-/** How long it took, or how long it goes on at this read. */
-function Time({ span: { startedAt, endedAt = Date.now() } }: { readonly span: Span }) {
+/** How long it took, or how long it goes on. */
+export function Time({ span }: { readonly span: Span }) {
 	const { t } = useMessages(messages);
+	const [now, setNow] = useState(Date.now);
+	const { startedAt, endedAt = now } = span;
+	const runs = span.endedAt === undefined;
+
+	useEffect(() => {
+		if (!runs) return;
+		const timer = setInterval(() => setNow(Date.now()), 1000);
+
+		return () => clearInterval(timer);
+	}, [runs]);
 	const seconds = Math.max(0, Math.round((endedAt - startedAt) / 1000));
 
 	if (seconds < 60) return t("seconds", seconds);
@@ -419,8 +337,8 @@ function Time({ span: { startedAt, endedAt = Date.now() } }: { readonly span: Sp
 	return t("hours", Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60);
 }
 
-/** The detail of the run `key`, read again while the run goes on. */
-function useShown(runs: Plain, key: string): Shown {
+/** The detail of the run `key`, read again while the run goes on, and at each change of `sign`. */
+export function useShown(runs: Plain, key: string, sign?: string): Shown {
 	const { overlap } = useAction(runs);
 	const read = useEffectEvent(overlap);
 	const [shown, setShown] = useState<{ readonly key: string; readonly shown: Shown }>();
@@ -466,7 +384,7 @@ function useShown(runs: Plain, key: string): Shown {
 			ended.abort();
 			clearTimeout(timer);
 		};
-	}, [runs, key]);
+	}, [runs, key, sign]);
 
 	return shown?.key === key ? shown.shown : { kind: "loading" };
 }
