@@ -1,6 +1,7 @@
 // As the entry of an SSH host, each environment is there at once, and only its first call connects.
 import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
 import {
+	chord,
 	Connection,
 	connectionFetch,
 	openProcess,
@@ -30,8 +31,12 @@ export default defineFacet((host, self) => {
 		part.contribute(MachineEnvs, [
 			{
 				kind: FakeMachine.name,
-				env: async (machine, _workspace, { folder }) =>
-					new RemoteExecutionEnv({ connection: opened.value.connection, id: `fake:${machine}`, cwd: folder }),
+				env: async (machine, _workspace, { folder }, context) => {
+					// An SSH host asks the server where it is, which needs the host of the worker in the context.
+					await chord(async () => undefined, context);
+
+					return new RemoteExecutionEnv({ connection: opened.value.connection, id: `fake:${machine}`, cwd: folder });
+				},
 				process: (_machine, _workspace, { folder }, options) =>
 					openProcess(opened.value.connection, { ...options, cwd: folder }),
 				fetch: (_machine, _workspace, input, init) => opened.value.http.fetch(input, init),

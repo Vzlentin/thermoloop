@@ -81,7 +81,8 @@ export function flowsOf(sources: Sources): Flows {
 async function machineOf(sources: Sources, folder: string, parent: Context): Promise<Machine> {
 	const { harness, held, runtime, uploads } = sources;
 	const { location } = await settingsOf(sources, parent);
-	const { context, cancel } = withCancel(parent);
+	// The environment of an SSH host asks the server, which needs the host of the worker.
+	const { context, cancel } = withCancel(Durable.withChordHost(runtime.value.host, parent));
 	const timer = setTimeout(cancel, LOOK_MS);
 
 	const workplace = (now: Sources["held"]["value"]) =>

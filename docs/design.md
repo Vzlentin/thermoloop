@@ -288,7 +288,9 @@ With a real model:
 - In a Pi chat: `ship`, a `campaign` with a question, and a Pi that quits while a run works.
 - In a real Pi Roam: `judge`, and the same OG script, unchanged.
 
-Not proven: a run of many hours, the CLI over Tailscale, a run on a second machine over a real SSH connection. The tests of Pi Roam have a second machine on the same Mac.
+With a fake model, over a real SSH connection to a second machine: a `ship`, and runs that waited three minutes for a link that was cut in a command and in an agent's turn, also with a restart of the server.
+
+Not proven: a run of many hours, the CLI over Tailscale, a machine that sleeps, which cuts the link without a word.
 
 Known:
 
