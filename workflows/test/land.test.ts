@@ -86,6 +86,23 @@ describe("land, the direct route", () => {
 		},
 	);
 
+	landTest(
+		"lands in a private repository whose plan has no rules, and refuses any other error of them",
+		"github",
+		async (t) => {
+			t.gh((state) => {
+				state.rulesError = "HTTP 502: Bad Gateway";
+			});
+			expectStopped(await t.land("rules-down"), /HTTP 502/);
+			expectUntouched(t);
+			t.gh((state) => {
+				state.rulesError = "Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)";
+			});
+			expectLanded(t, await t.land("no-rules"));
+			expect(t.gh().pulls).toEqual([]);
+		},
+	);
+
 	landTest("lands on the checks alone with no workflow file and no CI run", "github", async (t) => {
 		t.gh((state) => {
 			state.anyCi = null;

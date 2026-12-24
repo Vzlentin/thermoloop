@@ -332,5 +332,5 @@ Known:
 ## 15. Open
 
 - The packages are not on npm. Each one needs this repository as its trusted publisher there. The workflow `publish` then puts a version on the tag `next`, and a person moves `latest`.
-- `land` ran on GitHub only against a fake `gh` in the tests, and not yet on a real repository from an installed package.
+- `land` from the packages ran on a real private repository on GitHub: the direct route, a red CI, the number of a pull request, and the end `ready`. A main with rules or protection, and a merge by `gh pr merge`, ran only against the fake `gh` of the tests.
 - A run of 0.9 that waits has no way into the new store, only `npx`.

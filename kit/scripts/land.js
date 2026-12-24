@@ -435,9 +435,13 @@ async function ciOfBranch(name, { head, tested }, refused) {
 	return pull;
 }
 
-// Whether a rule of main asks for a pull request, or main is protected.
+// Whether a rule of main asks for a pull request, or main is protected. A private repository of a free plan can have
+// neither, and GitHub refuses the read of its rules with an offer to upgrade.
 async function isGuarded() {
-	const rules = JSON.parse(await sh(["gh", "api", `repos/{owner}/{repo}/rules/branches/${MAIN}`]));
+	const said = await sh(["gh", "api", `repos/{owner}/{repo}/rules/branches/${MAIN}`], { settle: true });
+
+	if (typeof said !== "string" && !said.error.includes("Upgrade to GitHub")) throw new Error(said.error);
+	const rules = typeof said === "string" ? JSON.parse(said) : [];
 	const branch = JSON.parse(await sh(["gh", "api", `repos/{owner}/{repo}/branches/${MAIN}`]));
 
 	return rules.some((rule) => rule.type === "pull_request") || branch.protected === true;

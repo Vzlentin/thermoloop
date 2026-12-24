@@ -26,6 +26,8 @@ export interface GhState {
 	login: boolean;
 	/** The rules of `main`, as `rules/branches/main` gives them. */
 	rules: { type: string }[];
+	/** The error of a read of the rules, or none. */
+	rulesError?: string;
 	/** Whether `main` is protected. */
 	protected: boolean;
 	/** The CI run of a commit on a branch, by `<sha> <branch>`. */
@@ -125,6 +127,8 @@ class Fake {
 	api(path = ""): string {
 		const rules = /^repos\/[^/]+\/[^/]+\/rules\/branches\/(.+)$/.exec(path);
 		const branch = /^repos\/[^/]+\/[^/]+\/branches\/(.+)$/.exec(path);
+
+		if (rules !== null && this.state.rulesError !== undefined) throw new Error(this.state.rulesError);
 
 		if (rules !== null) return JSON.stringify(rules[1] === "main" ? this.state.rules : []);
 
