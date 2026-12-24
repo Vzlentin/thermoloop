@@ -2,10 +2,23 @@
 import { enableCompileCache } from "node:module";
 import { addAbortSignal } from "node:stream";
 import { text } from "node:stream/consumers";
+import { requireNode } from "../harness/protocol/node.ts";
 
 enableCompileCache();
 
-const [{ main }, { CONFIG_DIR, KIT_DIR }] = await Promise.all([import("./cli/main.ts"), import("./folders.ts")]);
+// Before the import of a module that a lower version cannot load.
+try {
+	requireNode();
+} catch (error) {
+	process.stderr.write(`workflows: ${error instanceof Error ? error.message : String(error)}\n`);
+	process.exit(1);
+}
+
+const [{ main }, { CONFIG_DIR, EARLIER_STATE, KIT_DIR, readVersion }] = await Promise.all([
+	import("./cli/main.ts"),
+	import("./folders.ts"),
+]);
+
 const interrupt = new AbortController();
 
 // Once: a second Ctrl+C ends the process.
@@ -23,6 +36,8 @@ process.exitCode = await main(process.argv.slice(2), {
 	cwd: process.cwd(),
 	kitDir: KIT_DIR,
 	configDir: CONFIG_DIR,
+	version: readVersion,
+	earlierState: EARLIER_STATE,
 	stdin: async () => (process.stdin.isTTY ? undefined : text(addAbortSignal(interrupt.signal, process.stdin))),
 	stdout: (line) => process.stdout.write(`${line}\n`),
 	stderr: (line) => process.stderr.write(`${line}\n`),

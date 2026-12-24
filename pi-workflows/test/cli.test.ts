@@ -74,6 +74,9 @@ function doorOf({ start, list, show, answer, stop, person }: BareHost): Door {
 	};
 }
 
+/** The state folder of version 0.9, which a test makes. */
+let earlierState = "/none";
+
 type Given = { readonly stdin?: string; readonly interrupt?: AbortSignal; readonly onLine?: (line: string) => void };
 
 async function cli(args: readonly string[], { stdin, interrupt, onLine }: Given = {}) {
@@ -85,6 +88,8 @@ async function cli(args: readonly string[], { stdin, interrupt, onLine }: Given 
 		cwd: host.cwd,
 		kitDir: KIT,
 		configDir: host.configDir,
+		version: async () => "1.2.3",
+		earlierState,
 		stdin: async () => stdin,
 		stdout: (line) => {
 			out.push(line);
@@ -172,7 +177,12 @@ describe("the arguments of a workflow", () => {
 		[["log", "key", "--json"], "Unknown option '--json'"],
 		[["answer", "key"], "missing <text>"],
 		[["answer", "key", " "], "the answer needs a text that is not blank"],
-		[["resume", "key"], "the answer needs a text that is not blank"],
+		[["resume", "key", "--answer", " "], "the answer needs a text that is not blank"],
+		[["rpi", "a"], "rpi is not in this version: use ship"],
+		[["fix", "a"], "fix is not in this version: use thermoloop"],
+		[["save", "key", "name"], "save is not in this version: copy the script to .workflows/scripts/NAME.js"],
+		[["check", "echo"], "check is not in this version: use `workflows NAME --help`"],
+		[["sweep"], "missing <key>"],
 		[["echo", "a", "--agents", "judge"], "--agents 'judge' must be <name>=<provider>/<id>:<thinking>"],
 		[["echo", "a", "--agents", "=fake/other"], "--agents '=fake/other' must be <name>=<provider>/<id>:<thinking>"],
 		[["echo", "a", "--agents", "judge=:"], "--agents 'judge=:' must be <name>=<provider>/<id>:<thinking>"],
@@ -319,6 +329,39 @@ describe("a question", () => {
 			out: [],
 			err: [`workflows: run ${key} asks no question`],
 		});
+	});
+
+	it("takes the command lines of version 0.9", async () => {
+		const { out, err } = await cli(["echo", "a", "--background"]);
+		const key = /^run (\S+)$/.exec(out[0] ?? "")?.[1] ?? "";
+
+		expect([out.length, err]).toEqual([1, []]);
+		expect((await cli(["resume", key])).out).toEqual((await cli(["wait", key])).out);
+		expect((await cli(["log", key, "--follow"])).out).toEqual((await cli(["wait", key])).out);
+		expect((await cli(["show", key, "--agents"])).out).toEqual((await cli(["show", key])).out);
+		expect(await cli(["sweep", key, "--yes"])).toEqual({ code: 0, out: ["no worktree to remove"], err: [] });
+		expect(await cli(["--version"])).toEqual({ code: 0, out: ["1.2.3"], err: [] });
+		expect(await echoed(["--", "--background"])).toMatchObject({ item: "--background" });
+	});
+
+	it("runs a script from stdin and from a file, with its arguments", async () => {
+		const script = `export const meta = { args: { to: { type: "string", positional: true } } }; return "to " + args.to;`;
+
+		expect((await cli(["-", "me"], { stdin: script })).out[1]).toBe("to me");
+		await write(join(host.cwd, "mine.js"), script);
+		expect((await cli(["./mine.js", "you"])).out[1]).toBe("to you");
+		expect(await cli(["./none.js"])).toMatchObject({ code: 1, out: [] });
+	});
+
+	it("says where the runs of version 0.9 are, only on a machine that has some", async () => {
+		const said = "Runs of version 0.9 are not here. To see or resume them: npx @vzlentin/workflows@0.9 list";
+
+		expect((await cli(["show", "0123"])).err).toEqual([expect.stringMatching(/^workflows: .*no run 0123/)]);
+		earlierState = host.cwd;
+		const { code, err } = await cli(["show", "0123"]);
+
+		earlierState = "/none";
+		expect([code, err.at(-1)]).toEqual([4, said]);
 	});
 
 	it("takes the answer of resume and follows the run, from there on", async () => {

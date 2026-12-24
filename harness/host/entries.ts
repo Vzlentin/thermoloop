@@ -131,7 +131,8 @@ const Manifest = Type.Object({
 /**
  * Loads the `piDurable` entries of the installed packages in Pi's settings for the host directory, then the entries of
  * `entries.json`, each with the options of its key in `entry-options.json`: the name of its package, or its own. It
- * skips a missing package, and warns about a missing module. When an entry fails to load, returns an invalid result, or
+ * skips a missing package, and warns about a missing module, and about one of `entries.json` that serves a request type
+ * of a package, which wins. When an entry fails to load, returns an invalid result, or
  * serves a request type of an earlier entry or of `coreTypes`, the entries loaded before it close.
  */
 export async function loadEntries(
@@ -146,6 +147,9 @@ export async function loadEntries(
 	const modules = new Map<string, EntryOptions | undefined>();
 	const files = new Map([[entriesPath(), fileStamp(entriesPath())]]);
 	const named = readEntries();
+
+	/** The modules of the packages. */
+	const packaged = new Set<string>();
 
 	const roots = new DefaultPackageManager({ cwd, agentDir, settingsManager: settings })
 		.listConfiguredPackages()
@@ -168,6 +172,8 @@ export async function loadEntries(
 		for (const extension of extensions) {
 			const module = resolvePath(root, extension);
 
+			packaged.add(module);
+
 			if (!modules.has(module)) modules.set(module, options.get(manifest.name ?? ""));
 		}
 	}
@@ -184,6 +190,8 @@ export async function loadEntries(
 
 	const entries: Entry[] = [];
 	const requests = new Map<string, EntryRequest>();
+	/** The request types that the entries of the packages serve. */
+	const ofPackages = new Set<string>();
 
 	const close = async () => {
 		for (const result of await Promise.allSettled(entries.map((entry) => entry.close()))) {
@@ -202,10 +210,21 @@ export async function loadEntries(
 				);
 			}
 
+			// Such as the entry that the command of another install wrote before the person installed the package.
+			const twin = packaged.has(module) ? undefined : result.requests?.find(({ type }) => ofPackages.has(type));
+
+			if (twin !== undefined) {
+				warn(`The host skips the entry ${module}: an installed package serves ${twin.type}`);
+				await result.close();
+				continue;
+			}
+
 			entries.push(result);
 
 			for (const request of result.requests ?? []) {
 				const { type } = request;
+
+				if (packaged.has(module)) ofPackages.add(type);
 
 				if (coreTypes.has(type) || requests.has(type)) {
 					throw new Error(`The entry ${module} serves the request type ${type}, which the host has already`);

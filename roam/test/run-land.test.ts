@@ -22,7 +22,7 @@ it("lands the branch of a run on the machine of the run, for a person in a proje
 			JSON.stringify({ roles: { "*": { model: host.defaultModel } } }),
 		);
 		await withoutBash(host, studio.project);
-		await landEnds("merged");
+		await landEnds("landed");
 		await host.start({ key: "far", workflow: "ship", args: { item: "Work" }, cwd: studio.cwd }, studio.project);
 		await answerRun(host, "far", "done");
 		assert.equal((await runRow(host, "far")).branch, "ship/far");
@@ -41,7 +41,7 @@ it("does not say that a run is landed when its land stops", () =>
 	onRoam(async (host) => {
 		const { project, landEnds, lands } = await repositoryOf(host);
 
-		await landEnds("stopped");
+		await landEnds("refused");
 		await host.start({ key: "stays", workflow: "ship", args: { item: "Work" }, cwd: host.cwd }, project);
 		await answerRun(host, "stays", "done");
 		await landRun(host, "stays");
@@ -60,13 +60,13 @@ it("starts one land for two presses, lands again after a stop, and deletes the l
 				({ lands: all = [] }) => all.length === count && all.every(({ endedAt }) => endedAt !== undefined),
 			);
 
-		await landEnds("stopped");
+		await landEnds("refused");
 		await host.start({ key: "twice", workflow: "ship", args: { item: "Work" }, cwd: host.cwd }, project);
 		await answerRun(host, "twice", "done");
 		await Promise.all([landRun(host, "twice"), landRun(host, "twice")]);
 		const [stopped] = (await landEnded(1)).lands ?? [];
 
-		assert.equal(stopped?.short, "stopped");
+		assert.equal(stopped?.short, "refused");
 		assert.equal(stopped?.says, "The check fell over: fix the branch, then land again.");
 		assert.equal((await lands()).length, 1);
 
@@ -101,7 +101,7 @@ it("leaves no land without its run when Land and Delete come at once, in either 
 				(error: unknown) => String(error),
 			);
 
-		await landEnds("stopped");
+		await landEnds("refused");
 
 		for (const key of ["land-first", "delete-first"]) {
 			await host.start({ key, workflow: "ship", args: { item: "Work" }, cwd: host.cwd }, project);

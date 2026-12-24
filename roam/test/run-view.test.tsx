@@ -249,7 +249,7 @@ const withLand = (land: Partial<RunRow>, more: Partial<RunRow> = {}): Partial<Ru
 
 it("says why a land stopped, and lands again", async () => {
 	const says = "The check fell over: fix the branch.";
-	const { page: on } = await opened(ENDED, withLand({ short: "stopped", says }));
+	const { page: on } = await opened(ENDED, withLand({ short: "refused", says }));
 
 	assert.equal(seen(main(), says), 1);
 	assert.doesNotMatch(text(), /landed on main/i);
@@ -282,7 +282,7 @@ it("says that a branch is landed and what is wrong, when main is red after the l
 
 it("says that a branch is landed when its land stopped after the merge, with what to do, and lands again", async () => {
 	const says = "The checkout of main has changes: commit or remove them, then land again.";
-	const land = { short: "stopped", says, landed: true };
+	const land = { short: "refused", says, landed: true };
 	const { page: on } = await opened(ENDED, withLand(land, { landed: true }));
 
 	assert.match(text(), /Landed on main/);
@@ -294,7 +294,7 @@ it("says that a branch is landed when its land stopped after the merge, with wha
 });
 
 it("still says that a branch is landed when a later land stopped before it could tell", async () => {
-	const { page: on } = await opened(ENDED, withLand({ short: "stopped", says: "Log in to GitHub." }, { landed: true }));
+	const { page: on } = await opened(ENDED, withLand({ short: "refused", says: "Log in to GitHub." }, { landed: true }));
 
 	assert.match(text(), /Landed on main/);
 	assert.equal(buttons("Land again").length, 1);
@@ -1014,7 +1014,7 @@ it("links the pull request of a change", async () => {
 it("says on the page of its run that a land stopped, or that it is on main with its pull request", async () => {
 	const says = "The check fell over: fix the branch.";
 	const pull = "https://github.com/o/r/pull/7";
-	const { page: on, setRun } = await opened(ENDED, withLand({ short: "stopped", says }));
+	const { page: on, setRun } = await opened(ENDED, withLand({ short: "refused", says }));
 
 	assert.match(text(), /Not landed/);
 	assert.equal(seen(main(), says), 1);
@@ -1030,7 +1030,7 @@ it("says on the page of its run that a land stopped, or that it is on main with 
 
 it("says in the last phase of a land that stopped that it did not pass, and why", async () => {
 	const says = "The check fell over: fix the branch.";
-	const row = withLand({ short: "stopped", says });
+	const row = withLand({ short: "refused", says });
 	const sh = DETAIL.steps[0]!;
 
 	// The error that the engine records for a check of the land.
@@ -1051,7 +1051,7 @@ it("says in the last phase of a land that stopped that it did not pass, and why"
 			next: ["merge", "cleanup"],
 			endedAt: T0 + 9 * MINUTE,
 			exit: 1,
-			result: { status: "stopped", report: [says] },
+			result: { status: "refused", report: [says] },
 		},
 		steps: [
 			{ ...sh, phase: "rebase" },
@@ -1133,7 +1133,7 @@ it("marks both the phase that the result names and the last one, when a land sto
 			state: "completed",
 			endedAt: T0 + 9 * MINUTE,
 			exit: 1,
-			result: { status: "stopped", report: [away, red], failed: { phase: "CI of main", why: red } },
+			result: { status: "refused", report: [away, red], failed: { phase: "CI of main", why: red } },
 		},
 		steps: ["merge", "CI of main", "cleanup"].map((phase, index) => agentStep(index + 1, `a${index}`, phase, 0, 1)),
 		log: [],

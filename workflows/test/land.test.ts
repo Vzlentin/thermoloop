@@ -1,4 +1,4 @@
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect } from "vite-plus/test";
 import type { RunView } from "../verbs.ts";
@@ -21,6 +21,57 @@ import {
 	PR_ONLY,
 } from "./landing.ts";
 import { git, onHost, repository, until, write } from "./support.ts";
+
+describe("the pre-land hooks of a project", () => {
+	const hook = (t: Land, file: string, text: string) => write(join(t.clone, ".workflows", file), text);
+
+	landTest("run on the main checkout before the push, with the branch and its head", "github", async (t) => {
+		const seen = join(t.root, "seen");
+
+		await hook(
+			t,
+			"pre-land.mjs",
+			`import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(seen)}, ["mjs", process.cwd(), ...process.argv.slice(2)].join(" ") + "\\n");`,
+		);
+		await hook(
+			t,
+			"pre-land.sh",
+			`echo sh "$PWD" "$@" $(git -C "${t.bare}" rev-parse -q --verify feature) >> "${seen}"`,
+		);
+		expectLanded(t, await t.land("hooks"));
+		expect(readFileSync(seen, "utf8")).toBe(
+			["mjs", "sh"].map((kind) => `${kind} ${t.clone} feature ${t.head}\n`).join(""),
+		);
+	});
+
+	landTest("refuse the land, which then pushes nothing", "github", async (t) => {
+		await hook(t, "pre-land.sh", "echo no release on Friday >&2; exit 3");
+		expectStopped(
+			await t.land("hook-refuses"),
+			/^The hook \.workflows\/pre-land\.sh refused feature \(.*no release on Friday\)/,
+		);
+		expectUntouched(t);
+	});
+});
+
+describe("the change that land takes", () => {
+	landTest("can be the number of a pull request, as `change`", "github", async (t) => {
+		git(t.tree, "push", "-q", t.bare, "feature");
+		t.ghRun("pr", "create", "--head", "feature", "--base", "main", "--title", "x", "--body", "");
+		await t.host.start({ key: "pull", workflow: "land", args: { change: "1", wait: 2 }, cwd: t.clone });
+		const { run } = await until(t.host, "pull", ({ run: { state } }) => state !== "running");
+
+		expectLanded(t, run);
+	});
+
+	landTest("is refused when GitHub has no pull request of that number", "github", async (t) => {
+		expectStopped(
+			await t.land("no-pull", t.clone, "7"),
+			/^gh found no pull request 7 \(no pull request 7\): name a local branch/,
+		);
+	});
+});
 
 describe("land, the direct route", () => {
 	landTest(
@@ -315,7 +366,7 @@ describe("land, what it says that it landed", () => {
 			moveBoth(t);
 			const run = await t.land("range");
 
-			expect(run).toMatchObject({ state: "completed", exit: 0, result: { status: "merged" } });
+			expect(run).toMatchObject({ state: "completed", exit: 0, result: { status: "landed" } });
 			expectChange(t, run);
 			expect(run.result).not.toHaveProperty("pull");
 		});
@@ -331,7 +382,7 @@ describe("land, what it says that it landed", () => {
 				moveBoth(t);
 				const run = await t.land("range");
 
-				expect(run).toMatchObject({ exit: 0, result: { status: "merged", pull: `${GITHUB}/pull/1` } });
+				expect(run).toMatchObject({ exit: 0, result: { status: "landed", pull: `${GITHUB}/pull/1` } });
 				expectChange(t, run);
 			},
 			{ files: { ".workflows/config.json": JSON.stringify({ land: { merge: method } }) } },
@@ -348,7 +399,7 @@ describe("land, what it says that it landed", () => {
 			t.ghRun("pr", "merge", "1", "--squash");
 			const run = await t.land("merged");
 
-			expect(run).toMatchObject({ result: { status: "merged", pull: `${GITHUB}/pull/1` } });
+			expect(run).toMatchObject({ result: { status: "landed", pull: `${GITHUB}/pull/1` } });
 			expectChange(t, run);
 		},
 		{ files: { ".workflows/config.json": JSON.stringify({ land: { end: "ready", merge: "squash" } }) } },
@@ -373,7 +424,7 @@ describe("land, what it says that it landed", () => {
 			});
 			const run = await t.land("merged");
 
-			expect(run.result).toMatchObject({ status: "merged", landed: { from: moved, to: oid } });
+			expect(run.result).toMatchObject({ status: "landed", landed: { from: moved, to: oid } });
 			expectChange(t, run);
 		},
 		{ files: { ".workflows/config.json": JSON.stringify({ land: { end: "ready" } }) } },
@@ -387,7 +438,7 @@ describe("land, what it says that it landed", () => {
 		t.commitOnBare("later.txt", "later\n");
 		const run = await t.land("already");
 
-		expect(run).toMatchObject({ result: { status: "merged", pull: `${GITHUB}/pull/1` } });
+		expect(run).toMatchObject({ result: { status: "landed", pull: `${GITHUB}/pull/1` } });
 		expectChange(t, run);
 	});
 
@@ -397,7 +448,7 @@ describe("land, what it says that it landed", () => {
 		t.commitOnBare("later.txt", "later\n");
 		const run = await t.land("already");
 
-		expect(run.result).toMatchObject({ status: "merged" });
+		expect(run.result).toMatchObject({ status: "landed" });
 		expect(run.result).toHaveProperty("landed", { to: t.head });
 	});
 
@@ -464,7 +515,7 @@ exec node "${FAKE_GH}" "$@"
 		const run = await t.land("red-and-stopped");
 		const failed = { phase: "CI of main", why: expect.stringMatching(/^The CI of main at \w+ is red/) };
 
-		expect(run).toMatchObject({ phase: "cleanup", exit: 1, result: { status: "stopped", onMain: true, failed } });
+		expect(run).toMatchObject({ phase: "cleanup", exit: 1, result: { status: "refused", onMain: true, failed } });
 		expect(reportOf(run)).toEqual([expect.stringMatching(/^land failed at cleanup: git ls-remote/), failed.why]);
 		expect(git(t.clone, "rev-parse", "main", "feature")).toBe(`${t.head}\n${t.head}`);
 	});

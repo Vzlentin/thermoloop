@@ -74,7 +74,9 @@ describe("the workflows that a start with an unknown name lists", () => {
 		expect(await listed()).toEqual(
 			expect.arrayContaining([
 				"bad: meta.arg unknown field",
-				expect.stringMatching(/^ship \{ item \(work item\): text, rounds\?: number = 3, repo\?: string, /),
+				expect.stringMatching(
+					/^ship \{ item \(work item\): text, rounds\?: number = 3, judge\?: boolean = true, direct\?: boolean, repo\?: string, /,
+				),
 			]),
 		);
 	});

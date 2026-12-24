@@ -2,6 +2,8 @@ import { realpath } from "node:fs/promises";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { compile, obj, opt, type Static } from "@earendil-works/pi-schema";
 import { Box, Text } from "@earendil-works/pi-tui";
+import { requireNode } from "../harness/protocol/node.ts";
+import { withBin } from "../pi-agents/bin-path.ts";
 import { inheritedModel } from "../pi-agents/index.ts";
 import { openConversation } from "../pi-agents/open.ts";
 import { Typing } from "../pi-agents/typing.ts";
@@ -34,6 +36,8 @@ const DESCRIPTION = `Start and follow workflow runs of this project. Give exactl
 
 /** The Pi extension of the workflows: the `workflow` tool, `/workflows`, and the runs that come back to their chat. */
 export default function workflowsExtension(pi: ExtensionAPI): void {
+	requireNode();
+	process.env.PATH = withBin(import.meta.url, process.env.PATH);
 	let chat: ChatRuns | undefined;
 	const typing = new Typing();
 

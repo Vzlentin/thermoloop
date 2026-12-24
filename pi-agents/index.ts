@@ -9,8 +9,10 @@ import { savedTrust } from "../harness/children/trust.ts";
 import { AnswerListener } from "../harness/client/answers.ts";
 import { request } from "../harness/client/client.ts";
 import { displayName } from "../harness/protocol/handle.ts";
+import { requireNode } from "../harness/protocol/node.ts";
 import { type ChildInfo, type Delivery, deliveryText, errorMessage } from "../harness/protocol/requests.ts";
 import { runTool, TOOL_DESCRIPTION, ToolArgs, ToolOutput, type ToolScope } from "../harness/tool.ts";
+import { withBin } from "./bin-path.ts";
 import { openConversation } from "./open.ts";
 import { Typing } from "./typing.ts";
 
@@ -64,6 +66,8 @@ type Session = {
 };
 
 export default function piAgents(pi: ExtensionAPI): void {
+	requireNode();
+	process.env.PATH = withBin(import.meta.url, process.env.PATH);
 	let session: Session | undefined;
 	const typing = new Typing();
 	/**

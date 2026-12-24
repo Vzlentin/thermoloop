@@ -1,5 +1,6 @@
 // The functions of a script that are plain JavaScript over the calls of the engine, and the program that a script
 // runs as.
+import { GONE_NAMES, goneText } from "./gone.ts";
 import { programOf } from "./meta.ts";
 
 const PRELUDE = `
@@ -30,13 +31,11 @@ const agent = (prompt, { schema, settle, ...options } = {}) => session(options).
 const parallel = (thunks) => Promise.all(thunks.map((thunk) => thunk()));
 const pipeline = (items, ...stages) =>
 	Promise.all(items.map((item) => stages.reduce(async (value, stage) => stage(await value), item)));
-const pastRuns = __unavailable("pastRuns");
-const harness = __unavailable("harness");
-const todo = Object.freeze({
-	add: __unavailable("todo"),
-	set: __unavailable("todo"),
-	list: __unavailable("todo"),
-});
+const __gone = (text) => () => { throw new Error(text); };
+const pastRuns = __gone(${JSON.stringify(goneText(GONE_NAMES, "pastRuns"))});
+const harness = __gone(${JSON.stringify(goneText(GONE_NAMES, "harness"))});
+const __todo = __gone(${JSON.stringify(goneText(GONE_NAMES, "todo"))});
+const todo = Object.freeze({ add: __todo, set: __todo, list: __todo });
 `;
 
 /**

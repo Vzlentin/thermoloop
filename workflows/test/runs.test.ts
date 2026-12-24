@@ -125,9 +125,9 @@ return [Math.max(1, 2), ...errors];`,
 		);
 		expect((await host.show("missing", WAIT)).run.result).toEqual([
 			2,
-			"todo is not available",
-			"pastRuns is not available",
-			"harness is not available",
+			expect.stringMatching(/^todo is not in this version: use phase/),
+			expect.stringMatching(/^pastRuns is not in this version: /),
+			expect.stringMatching(/^harness is not in this version: /),
 			"Date.now is not available in workflow scripts",
 			"Math.random is not available",
 		]);

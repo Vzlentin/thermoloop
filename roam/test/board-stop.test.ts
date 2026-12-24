@@ -100,7 +100,7 @@ it("moves the card to Done when the server stops between the end of its land and
 			ship: `export const meta = { description: "Build.", worktree: true, exit: { done: 0 }, ${ITEM} };
 await sh("echo done > work.txt && git add work.txt && git commit -q -m 'feat: do the work'");
 return { status: "done", report: [] };`,
-			land: waiting(host.cwd, exit, `return { status: "merged", report: ["Landed."] };`),
+			land: waiting(host.cwd, exit, `return { status: "landed", report: ["Landed."] };`),
 		});
 
 		await start(host, await addCard(host, repository));

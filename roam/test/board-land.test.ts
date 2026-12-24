@@ -56,7 +56,7 @@ it("keeps a card in To review with the sentence of a land that stopped, and land
 		const repository = await repositoryOf(host);
 		const card = await reviewed(host, repository);
 
-		await repository.landEnds("stopped");
+		await repository.landEnds("refused");
 		await land(host, card);
 		await eventually(
 			() => toldOn(host),
@@ -64,7 +64,7 @@ it("keeps a card in To review with the sentence of a land that stopped, and land
 		);
 		assert.equal((await onlyCard(host)).column, "review");
 
-		await repository.landEnds("merged");
+		await repository.landEnds("landed");
 		await land(host, card);
 		await untilIn(host, "done");
 		assert.equal((await repository.lands()).length, 2);
@@ -76,7 +76,7 @@ it("says what to set when Land finds no model, and lands once there is one", () 
 		const card = await reviewed(host, repository);
 		const config = join(host.configDir, "config.json");
 
-		await repository.landEnds("merged");
+		await repository.landEnds("landed");
 		await rm(config);
 		await removeModels(host);
 		await assert.rejects(land(host, card), /No model is available: add a provider under Models in Home/);

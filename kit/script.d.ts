@@ -371,7 +371,7 @@ declare function trippedOf(paths: readonly string[], text: string): { path: stri
 
 /**
  * Reviews the change from `start` in rounds, judges it, and when the judge rejects it, fixes its findings once, then
- * reviews and judges again. `status` is `done` when the judge passed it, else that of the loop or `rejected`. At each
+ * reviews and judges again. `status` is `done` when the judge passed it, or with `judge: false` when the review did, else that of the loop or `rejected`. At each
  * end, the branch is one commit since `start`, with `message`, or that of the last fix.
  */
 declare function finishBranch(
@@ -379,6 +379,7 @@ declare function finishBranch(
 	start: string,
 	rounds: number,
 	message: string,
+	options?: { judge?: boolean },
 ): Promise<{
 	status: string;
 	report: string[];
@@ -387,4 +388,22 @@ declare function finishBranch(
 	score?: number;
 	findings?: string;
 	reason?: string;
+}>;
+
+/**
+ * The child run `judge` on the change from `start` against `item`. Gives its verdict, with `head` and `subject` of
+ * `committed`, which `squash` gave.
+ */
+declare function judgeCommit(
+	item: string,
+	start: string,
+	committed: { head: string; subject: string },
+): Promise<{
+	head: string;
+	subject: string;
+	status: "judged" | "rejected";
+	score: number;
+	answers: ("PASS" | "FAIL")[];
+	findings: string[];
+	divergence: string;
 }>;

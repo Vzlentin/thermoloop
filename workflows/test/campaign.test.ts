@@ -202,8 +202,31 @@ await squash(args.base, "refused: both");`;
 		await host.start({ key: "one", workflow: "ship", args: { item: "Build the thing" }, cwd: host.cwd });
 		const { run } = await until(host, "one", ({ run: { state } }) => state !== "running");
 
-		expect(run).toMatchObject({ exit: 0, result: { status: "done", change: { branch: "feat/step-1" } } });
+		expect(run).toMatchObject({ exit: 0, result: { status: "shipped", change: { branch: "feat/step-1" } } });
 		expect(seen).toEqual(["Build the thing", "review", "judge"]);
+	});
+
+	onHost("ships without a judge for a script that judges the commit itself", async (host) => {
+		await repository(host.cwd);
+		const { seen } = agents(host, "own", [], ["FAIL"]);
+		const item = "Build the thing";
+
+		await host.start({
+			key: "own",
+			workflow: "own",
+			script: `const start = await sh("git rev-parse HEAD");
+const shipped = await run("ship", { item: "${item}", start, judge: false, direct: true });
+return { shipped: shipped.status, ...(await judgeCommit("${item}", start, shipped)) };`,
+			args: {},
+			cwd: host.cwd,
+		});
+		const { run } = await until(host, "own", ({ run: { state } }) => state !== "running");
+
+		expect(run).toMatchObject({
+			state: "completed",
+			result: { shipped: "shipped", status: "rejected", subject: "feat: step 1", findings: ["1 FAIL Judge says no"] },
+		});
+		expect(seen).toEqual([item, "review", "judge"]);
 	});
 
 	onHost("says the phases of a ship to come from its start, and those that a rejected judge adds", async (host) => {
@@ -213,7 +236,7 @@ await squash(args.base, "refused: both");`;
 		await host.start({ key: "phases", workflow: "ship", args: { item: "Build the thing" }, cwd: host.cwd });
 		const { run } = await until(host, "phases", ({ run: { state } }) => state !== "running");
 
-		expect(run).toMatchObject({ exit: 0, result: { status: "done" } });
+		expect(run).toMatchObject({ exit: 0, result: { status: "shipped" } });
 		expect(stages).toEqual([
 			["implement", 1, ["review the branch", "judge"]],
 			["review the branch", 2, ["judge"]],

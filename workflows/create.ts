@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { type Bundle, checkPrompts } from "./bundle.ts";
+import { GONE_WORKFLOWS, goneText } from "./gone.ts";
 import { type Reach, valueOf } from "./machine.ts";
 import { argsLine, readMeta } from "./meta.ts";
 import { folderOf, placeChild, placeRoot } from "./place.ts";
@@ -30,6 +31,9 @@ export async function createRun(
 	const source = script ?? (Object.hasOwn(bundle.scripts, workflow) ? bundle.scripts[workflow] : undefined);
 
 	if (source === undefined) {
+		const gone = goneText(GONE_WORKFLOWS, workflow);
+
+		if (gone !== undefined) throw new Error(gone);
 		throw new Error(`no workflow ${workflow}${parent === undefined ? await offerOf(bundle.scripts) : ""}`);
 	}
 

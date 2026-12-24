@@ -5,6 +5,7 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { request } from "./client/client.ts";
 import { cliCaller, HARNESS_HOST, PI_MODEL, PI_PROVIDER, PI_REASONING_LEVEL } from "./protocol/env.ts";
 import { addHost, checkHost, hostDir, MAIN_HOST, readHosts } from "./protocol/hosts.ts";
+import { requireNode } from "./protocol/node.ts";
 import { errorMessage, isThinkingLevel } from "./protocol/requests.ts";
 import { runTool, type ToolArgs, type ToolScope } from "./tool.ts";
 
@@ -267,6 +268,7 @@ async function runCommand(): Promise<void> {
 		all.splice(0, 2);
 	}
 
+	requireNode();
 	const [command, ...args] = all;
 	const known = command === undefined ? undefined : COMMANDS.get(command);
 

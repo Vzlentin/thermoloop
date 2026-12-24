@@ -125,7 +125,7 @@ export function canLand(run: RunRow): boolean {
 
 	if (land === undefined) return run.landed !== true;
 
-	return !goesOn(land) && (land.landed !== true || land.short === "stopped");
+	return !goesOn(land) && (land.landed !== true || (land.short !== undefined && land.short !== "landed-red"));
 }
 
 /**

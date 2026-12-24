@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
@@ -9,7 +9,7 @@ import { runHost } from "../host/run.ts";
 import { entriesPath, readEntries, setEntry } from "../protocol/entries.ts";
 import { statePaths } from "../protocol/paths.ts";
 import { onLines } from "../protocol/requests.ts";
-import { createHost, models, root, setUp, startHost, tearDown, until } from "./helpers.ts";
+import { createHost, models, root, setSettings, setUp, startHost, tearDown, until } from "./helpers.ts";
 
 const HOST_NAME = "entries";
 const TYPEBOX = import.meta.resolve("typebox");
@@ -111,7 +111,7 @@ async function servingEntry(name: string, types: readonly string[]): Promise<str
 
 	await writeFile(
 		module,
-		`import { writeFile } from "node:fs/promises";
+		`import { mkdir, rename, writeFile } from "node:fs/promises";
 export default () => ({
 	extensions: [],
 	requests: [${requests.join(", ")}],
@@ -245,6 +245,36 @@ describe("entry load errors", () => {
 			`The entry ${second} serves the request type shared.type, which the host has already`,
 		);
 		expect(existsSync(`${first}.closed`)).toBe(true);
+	});
+
+	it("skips an entry of entries.json that serves a request type of an installed package", async () => {
+		const packaged = await servingEntry("packaged", ["packed.type"]);
+		const named = await servingEntry("named", ["packed.type", "other.type"]);
+		const dir = join(root, "packed");
+
+		await mkdir(dir);
+		await rename(packaged, join(dir, "entry.mjs"));
+		await writeFile(join(dir, "package.json"), JSON.stringify({ piDurable: { extensions: ["./entry.mjs"] } }));
+		await setSettings({ packages: [dir] });
+		await createHost("packed");
+		const before = readEntries();
+
+		// The host closes when the file changes, so it stays until the end.
+		await writeFile(entriesPath(), JSON.stringify({ named }));
+
+		try {
+			const started = await startHost("packed");
+
+			expect(await exchange("packed", [{ type: "packed.type" }, { type: "other.type" }], 2)).toEqual([
+				{ ok: true, value: null },
+				{ ok: false, error: 'no loaded entry serves request type "other.type"' },
+			]);
+			expect(existsSync(`${named}.closed`)).toBe(true);
+			await started.close();
+		} finally {
+			await writeFile(entriesPath(), JSON.stringify(before));
+			await setSettings({});
+		}
 	});
 
 	it("refuses an entry that serves a request type of the host", async () => {

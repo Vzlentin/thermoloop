@@ -51,14 +51,17 @@ describe("readConfig", () => {
 		await expect(readConfig(at(), project)).rejects.toThrow(join(project, "config.json"));
 	});
 
-	it("refuses an agents.json in either folder that has no config.json", async () => {
-		await write(join(project, "agents.json"), "{}");
-		await expect(readConfig(at(), project)).rejects.toThrow(
-			`${join(project, "agents.json")}: copy its content to "roles" in ${join(project, "config.json")}`,
-		);
+	it("takes the roles from an agents.json in a folder that has no config.json", async () => {
+		const table = join(project, "agents.json");
+
+		await write(join(global, "agents.json"), JSON.stringify({ "*": { thinking: "low" }, judge: { model: "a/one" } }));
+		await write(table, JSON.stringify({ judge: { thinking: "high" } }));
+		const { roles = {} } = await readConfig(at(), project);
+
+		expect(roleOf(roles, "judge")).toEqual({ model: "a/one", thinking: "high" });
+		await write(table, JSON.stringify({ judge: { model: "opus" } }));
+		await expect(readConfig(at(), project)).rejects.toThrow(`${table}: judge.model `);
 		await save(project, {});
-		await expect(readConfig(at(), project)).resolves.toEqual({ roles: {}, land: {} });
-		await write(join(global, "agents.json"), "{}");
-		await expect(readConfig(at(), project)).rejects.toThrow(join(global, "agents.json"));
+		expect(roleOf((await readConfig(at(), project)).roles ?? {}, "judge")).toEqual({ model: "a/one", thinking: "low" });
 	});
 });

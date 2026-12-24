@@ -18,6 +18,7 @@ import { endWait, type Waiter, waitAfter } from "./away.ts";
 import { type Bundle, renderPrompt } from "./bundle.ts";
 import { type Call, type Outcome, parse, type Step, TOOLS } from "./call.ts";
 import { callsOf } from "./calls.ts";
+import { GONE_NAMES, goneText } from "./gone.ts";
 import type { Host } from "./host.ts";
 import { type Reach, reach, valueOf } from "./machine.ts";
 import { programOf } from "./meta.ts";
@@ -601,7 +602,10 @@ function unavailable(name: string) {
 
 /** The message of an error of the script, without the frames of the sandbox and the name `Error`. */
 function scriptError(message: string): string {
-	return message.replace(/(?:\n {4}at [^\n]*)+$/, "").replace(/^(?:Error|Uncaught):? /, "");
+	const text = message.replace(/(?:\n {4}at [^\n]*)+$/, "").replace(/^(?:Error|Uncaught):? /, "");
+	const [, unknown = ""] = /(\w+) is not defined$/.exec(text) ?? [];
+
+	return goneText(GONE_NAMES, unknown) ?? text;
 }
 
 function outdated(error: SnapshotError): string {

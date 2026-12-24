@@ -1,5 +1,6 @@
 // The commands on runs that exist.
 import { agentsOf } from "./agents.ts";
+import { earlierRuns } from "./earlier.ts";
 import { follow, Progress } from "./follow.ts";
 import { changeLines, logLines, runLine, showLines } from "./print.ts";
 import type { Shell } from "./shell.ts";
@@ -22,13 +23,15 @@ export const COMMANDS: Readonly<Record<string, Command>> = {
 			line: "list [flags]",
 			options: [JSON_ROW],
 		},
-		async run({ door, cwd, stdout }, args, usage) {
+		async run(shell, args, usage) {
+			const { door, cwd, stdout } = shell;
 			const { values, positionals } = parseFlags(args, JSON_FLAG, usage);
 
 			words(positionals, [], usage);
 			const runs = (await door.call("list", {})).filter(({ parent }) => parent === undefined);
 
 			if (values.json) stdout(JSON.stringify(runs));
+			else if (runs.length === 0) for (const line of ["no runs", ...earlierRuns(shell)]) shell.stderr(line);
 			else for (const run of runs) stdout(run.folder === cwd ? runLine(run) : `${runLine(run)}  in ${run.folder}`);
 
 			return 0;
@@ -104,17 +107,31 @@ export const COMMANDS: Readonly<Record<string, Command>> = {
 	},
 	resume: {
 		help: {
-			does: "Answer the open question of a run, then follow the run.",
-			line: "resume KEY --answer TEXT [flags]",
+			does: "Follow a run, after an answer to its open question.",
+			line: "resume KEY [--answer TEXT] [flags]",
 			arguments: [KEY_ROW],
-			options: [["--answer TEXT", "The answer"], JSON_ROW],
+			options: [
+				["--answer TEXT", "The answer, else the run is only followed"],
+				["--detach", "Leave the run after the answer"],
+				JSON_ROW,
+			],
 		},
 		async run(shell, args, usage) {
-			const { values, positionals } = parseFlags(args, { ...JSON_FLAG, answer: { type: "string" } }, usage);
-			const [key] = words(positionals, ["key"], usage);
-			const { progress } = await answer(shell, key, values.answer ?? "", usage);
+			const { values, positionals } = parseFlags(
+				args,
+				{ ...JSON_FLAG, answer: { type: "string" }, detach: { type: "boolean" } },
+				usage,
+			);
 
-			return follow(shell, key, values.json === true, progress);
+			const [key] = words(positionals, ["key"], usage);
+			const answered = values.answer === undefined ? undefined : await answer(shell, key, values.answer, usage);
+
+			if (!values.detach) return follow(shell, key, values.json === true, answered?.progress);
+			const run = answered?.run ?? (await shell.door.call("show", { key })).run;
+
+			shell.stdout(values.json ? JSON.stringify(run) : `run ${key} goes on`);
+
+			return 0;
 		},
 	},
 	attach: {

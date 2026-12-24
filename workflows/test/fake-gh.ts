@@ -1,6 +1,6 @@
 // A fake `gh` for the tests of `land`. It keeps its state in the JSON file that `FAKE_GH_STATE` names, writes each
 // call to `calls`, and answers the calls of `land`: `auth status`, `api` on the rules and the branches of the
-// repository, `run list --commit --branch`, and `pr list`, `pr create` and `pr merge`. `pr merge` merges in the bare
+// repository, `run list --commit --branch`, and `pr list`, `pr view`, `pr create` and `pr merge`. `pr merge` merges in the bare
 // repository `bare`. Any other call fails with `fake gh: unsupported`.
 import { execFileSync } from "node:child_process";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -167,6 +167,14 @@ class Fake {
 		);
 	}
 
+	prView(selector = ""): string {
+		const pull = this.pulls().find((one) => one.number === Number(selector));
+
+		if (pull === undefined) throw new Error(`no pull request ${selector}`);
+
+		return JSON.stringify({ ...pull, isCrossRepository: false });
+	}
+
 	prCreate(): string {
 		const head = this.option("--head");
 		const base = this.option("--base");
@@ -247,6 +255,8 @@ class Fake {
 				return this.runList();
 			case "pr list":
 				return this.prList();
+			case "pr view":
+				return this.prView(target);
 			case "pr create":
 				return this.prCreate();
 			case "pr merge":

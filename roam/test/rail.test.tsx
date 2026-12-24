@@ -96,7 +96,7 @@ it("says in the row of a run that its land stopped", async () => {
 					workflow: "land",
 					title: "land feat/x",
 					state: "completed",
-					short: "stopped",
+					short: "refused",
 					says: "The check fell over: fix the branch.",
 					startedAt: T0 + 2_000,
 					endedAt: T0 + 3_000,

@@ -1,5 +1,5 @@
 // Lands a finished branch on main in the seven steps of docs/design.md section 7: rebase onto main, the checks of the
-// repository, push, the CI of that exact commit, the merge of that commit, the CI of main, and the removal of the branch
+// repository and its `.workflows/pre-land` hooks, push, the CI of that exact commit, the merge of that commit, the CI of main, and the removal of the branch
 // and its worktree. An agent reads the checks from AGENTS.md. Every Git and GitHub step is a plain command, and each
 // step first reads what is true, so a second start goes on where the repository is. On GitHub, main moves by a plain
 // push of the commit, or by a pull request when `ciOfBranch` says so. Another remote takes a direct push of main, and a
@@ -13,11 +13,12 @@
 export const meta = {
 	description: "Land a finished branch on main: rebase it, run the checks of the repository, push, wait for its CI, merge that exact commit, wait for the CI of main, and remove the branch and its worktree. Start it only when the user says to land.",
 	args: {
-		branch: { type: "string", description: "The branch to land, else the current one", positional: true },
+		branch: { type: "string", description: "The branch to land or the number of its pull request, else the current branch", positional: true },
+		change: { type: "string", description: "The same as branch" },
 		wait: { type: "number", description: "Seconds to wait for each CI", default: 1800 },
 	},
 	repo: true,
-	exit: { merged: 0, ready: 0, stopped: 1, "landed-red": 1 },
+	exit: { landed: 0, ready: 0, refused: 1, "landed-red": 1 },
 };
 
 const MAIN = "main";
@@ -50,7 +51,7 @@ try {
 } catch (error) {
 	const why = stopped ?? `land failed at ${step}: ${oneLine(error.message)}. Fix the cause, then land again.`;
 
-	return { ...facts, status: "stopped", report: facts.failed === undefined ? [why] : [why, facts.failed.why] };
+	return { ...facts, status: "refused", report: facts.failed === undefined ? [why] : [why, facts.failed.why] };
 }
 
 function begin(name, next) {
@@ -100,9 +101,21 @@ function reason(said) {
 	return lines.find((line) => /rejected|declined|error|GH\d+/.test(line)) ?? lines.at(-1) ?? "";
 }
 
+// The branch that `change` names: a branch, or the number of a pull request. Without one, the current branch.
+async function branchOf(change) {
+	if (change === undefined) return git("branch", "--show-current");
+
+	if (!/^\d+$/.test(change) || (await isBranch(change))) return change;
+	const pull = await prOf(change, "number,headRefName,isCrossRepository", { settle: true });
+
+	if (pull.error !== undefined) stop(`gh found no pull request ${change} (${reason(pull)}): name a local branch, then land again.`);
+
+	return prBranch(pull);
+}
+
 async function land() {
 	const main = (await worktrees())[0].path;
-	const name = args.branch ?? (await git("branch", "--show-current"));
+	const name = await branchOf(args.branch ?? args.change);
 
 	if (name === "" || name === MAIN) stop("There is no branch to land here: name the branch, then land again.");
 	title(`land ${name}`);
@@ -132,6 +145,7 @@ async function land() {
 
 		try {
 			tested = await checks(name, at.checkout);
+			await preLand(main, name, at.head);
 		} finally {
 			if (at.temp) await git("worktree", "remove", "--force", at.checkout);
 		}
@@ -168,7 +182,7 @@ async function land() {
 	if (ci.state === "slow")
 		report.push(`The CI of ${MAIN} at ${short(merged)} did not end in ${wait} s: look at it on GitHub.`);
 
-	return { status: ci.state === "red" ? "landed-red" : "merged", report: [...report, ...(await cleanup(repo, head))] };
+	return { status: ci.state === "red" ? "landed-red" : "landed", report: [...report, ...(await cleanup(repo, head))] };
 }
 
 // The commits of main that are the change of the branch, whose head was `head` on `base`. The last one is `to`. It has
@@ -309,6 +323,22 @@ Answer \`commands\`: the shell commands that check the code and edit no file, su
 		stop(`The checks left changes in ${checkout}: remove them and make the checks edit nothing, then land again.`);
 
 	return commands.length > 0;
+}
+
+// The end of step 2: the hooks of the project, `.workflows/pre-land.mjs` with `node`, then `.workflows/pre-land.sh` with
+// `sh`, each one that exists. They run in the main checkout, with the branch and its full head as arguments.
+async function preLand(main, name, head) {
+	for (const [runner, file] of [
+		["node", "pre-land.mjs"],
+		["sh", "pre-land.sh"],
+	]) {
+		const hook = `.workflows/${file}`;
+		const script = 'cd "$1" || exit; [ -f "$2" ] || exit 0; exec "$3" "$2" "$4" "$5"';
+		const said = await sh(["sh", "-c", script, "pre-land", main, hook, runner, name, head], { settle: true });
+
+		if (typeof said !== "string")
+			stop(`The hook ${hook} refused ${name} (${reason(said)}): fix the cause, then land again.`);
+	}
 }
 
 // Steps 3 to 5. Gives `{ merged, head, base }` with the new commit of main, `{ ready, head }` with the URL of the pull

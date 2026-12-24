@@ -17,7 +17,7 @@ const LAND = `const from = await sh("git rev-parse main");
 await sh(["git", "merge", "-q", "--squash", args.branch]);
 await sh("git commit -q -m 'feat: landed'");
 await sh(["git", "branch", "-q", "-D", args.branch]);
-return { status: "merged", landed: { from, to: await sh("git rev-parse main") } };`;
+return { status: "landed", landed: { from, to: await sh("git rev-parse main") } };`;
 
 let host: BareHost;
 const git = (...args: string[]) => execFileSync("git", args, { cwd: host.cwd, encoding: "utf8", stdio: "pipe" }).trim();

@@ -5,7 +5,7 @@ import { errorMessage, notServed } from "../harness/protocol/requests.ts";
 import { toJson } from "../workflows/text.ts";
 import type { Door } from "./cli/door.ts";
 
-const ENTRY = fileURLToPath(new URL("entry.ts", import.meta.url));
+const ENTRY = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "entry.ts" : "entry.js", import.meta.url));
 
 /** How often a verb goes to a host before the command gives up. */
 const TRIES = 5;

@@ -87,7 +87,7 @@ describe("the workflows command", () => {
 
 		await writeFile(join(root, "agent", "settings.json"), "{}");
 		await host.restart();
-		expect(await command(host.cwd, "list")).toEqual({ code: 0, stdout: "", stderr: "" });
+		expect(await command(host.cwd, "list")).toEqual({ code: 0, stdout: "", stderr: "no runs\n" });
 		expect(readEntries()).toEqual({ ...before, workflows: fileURLToPath(new URL("../entry.ts", import.meta.url)) });
 	});
 

@@ -1,4 +1,6 @@
 import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -7,6 +9,7 @@ import { readMeta } from "../../workflows/meta.ts";
 import { messageOf } from "../../workflows/text.ts";
 import { helpOf, parseStart } from "./args.ts";
 import { COMMANDS } from "./commands.ts";
+import { currentOf, earlierRuns, goneOf } from "./earlier.ts";
 import { follow } from "./follow.ts";
 import { INTERRUPTED, type Shell } from "./shell.ts";
 import { asksHelp, helpLines, type Row, section, summaryOf, UsageError } from "./usage.ts";
@@ -28,7 +31,13 @@ const EXAMPLES = ['workflows ship "Fix the README typo"', "workflows ship plan.m
  */
 export async function main(argv: readonly string[], shell: Shell): Promise<number> {
 	try {
-		const [name, ...args] = argv[0] === "help" ? [...argv.slice(1), "--help"] : argv;
+		const [name, ...args] = currentOf(argv[0] === "help" ? [...argv.slice(1), "--help"] : argv);
+
+		if (name === "--version") {
+			shell.stdout(await shell.version());
+
+			return 0;
+		}
 
 		if (name === undefined || name === "--help" || name === "-h") return await printHelp(shell);
 		const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
@@ -45,7 +54,13 @@ export async function main(argv: readonly string[], shell: Shell): Promise<numbe
 		shell.stderr(`workflows: ${messageOf(error)}`);
 
 		// A door carries only the message of an error.
-		if (!(error instanceof UsageError)) return /^(Error: )?no run /.test(messageOf(error)) ? 4 : 1;
+		if (!(error instanceof UsageError)) {
+			if (!/^(Error: )?no run /.test(messageOf(error))) return 1;
+
+			for (const line of earlierRuns(shell)) shell.stderr(line);
+
+			return 4;
+		}
 
 		if (error.usage !== undefined) shell.stderr(`usage: ${error.usage}`);
 		shell.stderr(`Run "${error.help}" for more.`);
@@ -80,6 +95,7 @@ async function printHelp(shell: Shell): Promise<number> {
 		"Usage:",
 		"  workflows WORKFLOW [flags]",
 		"  workflows COMMAND [flags]",
+		"  workflows SCRIPT.js [flags]      (or - for a script on stdin)",
 		...section("Workflows", rows.flat()),
 		...Object.entries(GROUPS).flatMap(([title, names]) =>
 			section(
@@ -101,12 +117,25 @@ async function printHelp(shell: Shell): Promise<number> {
 	return 0;
 }
 
-async function start(workflow: string, argv: readonly string[], shell: Shell): Promise<number> {
-	const { door, cwd, stdout, stderr } = shell;
+/** The script of a start. `isOwn`: it comes from stdin, as `-`, or from a file, and has no name in the project. */
+async function sourceOf(workflow: string, shell: Shell): Promise<{ readonly source: string; readonly isOwn: boolean }> {
+	if (workflow === "-") return { source: (await shell.stdin()) ?? "", isOwn: true };
+
+	if (workflow.endsWith(".js") || workflow.includes("/")) {
+		return { source: await readFile(resolve(shell.cwd, workflow), "utf8"), isOwn: true };
+	}
+
 	const scripts = await scriptsOf(shell);
 	const source = Object.hasOwn(scripts, workflow) ? scripts[workflow] : undefined;
 
-	if (source === undefined) throw new UsageError(`no command or workflow ${workflow}`, HELP);
+	if (source === undefined) throw new UsageError(goneOf(workflow) ?? `no command or workflow ${workflow}`, HELP);
+
+	return { source, isOwn: false };
+}
+
+async function start(workflow: string, argv: readonly string[], shell: Shell): Promise<number> {
+	const { door, cwd, stdout, stderr } = shell;
+	const { source, isOwn } = await sourceOf(workflow, shell);
 	const meta = await readMeta(source, workflow);
 
 	if (asksHelp(argv)) {
@@ -115,14 +144,20 @@ async function start(workflow: string, argv: readonly string[], shell: Shell): P
 		return 0;
 	}
 
-	const { args, detach, json, roles } = await parseStart(workflow, meta, argv, shell.stdin);
+	const { args, detach, json, roles } = await parseStart(
+		workflow,
+		meta,
+		argv,
+		workflow === "-" ? async () => undefined : shell.stdin,
+	);
 
 	// A Ctrl+C that also ends the writer of stdin arrives in the same turn as the end of stdin, after it.
 	await setImmediate(undefined, { signal: shell.interrupt });
 
 	const run = await door.call("start", {
 		key: randomBytes(6).toString("hex"),
-		workflow,
+		workflow: workflow === "-" ? "script" : workflow,
+		...(isOwn ? { script: source } : {}),
 		args,
 		cwd,
 		...(roles === undefined ? {} : { roles }),

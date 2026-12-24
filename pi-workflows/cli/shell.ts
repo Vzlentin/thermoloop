@@ -9,6 +9,10 @@ export type Shell = {
 	readonly kitDir: string;
 	/** The folder of `~/.config/workflows`. */
 	readonly configDir: string;
+	/** The version of the package. */
+	readonly version: () => Promise<string>;
+	/** The state folder of the harness of version 0.9, which has the runs of that version. */
+	readonly earlierState: string;
 	/** The piped stdin, or undefined when stdin is a terminal. */
 	readonly stdin: () => Promise<string | undefined>;
 	/** Each prints one line. */

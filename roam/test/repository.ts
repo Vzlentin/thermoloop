@@ -31,7 +31,7 @@ const LAND = `export const meta = {
 	description: "Land a branch.",
 	args: { branch: { type: "string", positional: true } },
 	repo: true,
-	exit: { merged: 0, ready: 0, stopped: 1, "landed-red": 1 },
+	exit: { landed: 0, ready: 0, refused: 1, "landed-red": 1 },
 };
 
 const main = (await worktrees())[0].path;
@@ -40,7 +40,7 @@ const branch = args.branch ?? (await sh("git branch --show-current"));
 await sh('echo "$${MARK} ' + branch + '" >> "' + main + '/landed"');
 const status = await sh(["cat", main + "/land-end"]);
 
-return { status, ...(status === "ready" ? { pull: "https://github.com/o/r/pull/7" } : {}), report: [status === "ready" ? "The pull request https://github.com/o/r/pull/7 is ready." : status === "stopped" ? "The check fell over: fix the " + "branch, then land again." : "Landed."] };
+return { status, ...(status === "ready" ? { pull: "https://github.com/o/r/pull/7" } : {}), report: [status === "ready" ? "The pull request https://github.com/o/r/pull/7 is ready." : status === "refused" ? "The check fell over: fix the " + "branch, then land again." : "Landed."] };
 `;
 
 export interface Repository {
@@ -50,7 +50,7 @@ export interface Repository {
 	/** The branches, without `main`. */
 	branches(): string[];
 	/** How the next `land` ends. */
-	landEnds(status: "merged" | "ready" | "stopped"): Promise<void>;
+	landEnds(status: "landed" | "ready" | "refused"): Promise<void>;
 	/** Each start of `land`: the mark of its machine and the branch. */
 	lands(): Promise<string[]>;
 }

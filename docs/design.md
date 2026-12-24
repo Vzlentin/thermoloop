@@ -183,7 +183,7 @@ One file name, two places. The project wins over the global one, key by key.
 ```
 
 - Both hosts read the same files. Pi Roam reads the global file of the machine that the run works on, which can be another one than the machine of its server.
-- `roles` takes the place of `agents.json`, with the same content. With an old `agents.json` and no `config.json`, a run stops and says to copy it. Beside a `config.json` it counts for nothing, so the OG workflows can run on the same machine.
+- `roles` takes the place of `agents.json`, with the same content. A folder with an `agents.json` and no `config.json` gives its roles from that file. Beside a `config.json` it counts for nothing.
 - A start can give `roles` of its own, as `--agents` of the command does. They win over `config.json` field by field, and their `"*"` wins over a name of the config.
 - The agents of a run use, in this order, the roles of the start, the roles of `config.json`, the model and thinking level of the chat that started the run, then the default of the host. The run keeps them, also after a restart, and its child runs use them too.
 - A project's own scripts and prompts stay beside it, in `.workflows/scripts` and `.workflows/prompts`.
@@ -217,7 +217,7 @@ The `report` of a result is for a person who sees it below the title and the sta
 **land**, step by step:
 
 1. Fetch, then rebase onto the latest `main`, in the worktree of the branch, or in a temporary detached worktree when the branch has none. Stop when that worktree has changes, or when a rebase of the branch is in progress. On a conflict, abort the rebase and stop.
-2. Run the repository's checks on the rebased code. Stop at the first red one, and when they leave the checkout dirty.
+2. Run the repository's checks on the rebased code. Stop at the first red one, and when they leave the checkout dirty. Then run the hooks of the project, `.workflows/pre-land.mjs` and `.workflows/pre-land.sh`, in the main checkout, with the branch and its head. One that fails stops the land.
 3. Push the branch, with a lease on the head that the fetch saw. The push replaces that head only when this repository had it on this branch before: the head is in the history of the branch, or in its reflog, as after a rebase by hand. Else step 1 stops: somebody else pushed it. On GitHub, use a pull request into `main` when one of these is true, else push `main` directly:
    - (a) the end is `ready`;
    - (b) `gh api repos/{owner}/{repo}/rules/branches/main` has a rule of type `pull_request`, or `gh api repos/{owner}/{repo}/branches/main` says `protected: true`;
@@ -229,7 +229,7 @@ The `report` of a result is for a person who sees it below the title and the sta
 6. Wait for the CI of `main`. When it is red, say so and revert nothing.
 7. Delete the branch on the remote, remove its worktree and delete the local branch. Keep each one that moved past the landed commit, and say so. The worktree can be the folder of the run itself, so its removal and that of the local branch are one command, the last one of the run. The land is one run, not a child run, because only a root run can ask.
 
-The result of a land has `pull`, the URL of the pull request of the branch when there is one. From the merge on, also after a later stop, it has `landed: { from, to }`: `from..to` is the change of the branch as `main` has it, in commits that stay in the history of `main` after the cleanup. A land that finds the branch on `main` already, with no merged pull request for it, gives `landed` without `from`, because it does not know where the change begins. `onMain: true` says that `main` has the branch. When the CI of `main` is red, `failed: { phase, why }` names that phase and says why, because the cleanup follows it. When the cleanup then stops, `failed` stays, and the report has the reason of the stop and then that of `failed`. A script of any workflow can give `failed` for that.
+The status of a land is `landed`, `landed-red`, `ready`, or `refused` for one that stopped. Its result has `pull`, the URL of the pull request of the branch when there is one. From the merge on, also after a later stop, it has `landed: { from, to }`: `from..to` is the change of the branch as `main` has it, in commits that stay in the history of `main` after the cleanup. A land that finds the branch on `main` already, with no merged pull request for it, gives `landed` without `from`, because it does not know where the change begins. `onMain: true` says that `main` has the branch. When the CI of `main` is red, `failed: { phase, why }` names that phase and says why, because the cleanup follows it. When the cleanup then stops, `failed` stays, and the report has the reason of the stop and then that of `failed`. A script of any workflow can give `failed` for that.
 
 A check that fails is a failed step of the run, with its error. A script that runs a check with `ok` would record it as done, because `ok` only asks.
 
@@ -273,9 +273,10 @@ Pi without Pi Roam has no board. There, a run takes a text or a file.
 
 ## 11. For existing users
 
-- The goal: they run `pi update --extensions`, and their packages, commands and scripts work. One edit by hand: the content of `agents.json` goes into `config.json`. Section 15 has what is missing.
+- They run `pi update --extensions`. Same packages, commands and scripts, and nothing to edit. `CHANGELOG.md` says what is gone or works in another way.
+- What has another name still works: `pi-workflows/cli/earlier.ts` turns a command line of 0.9 into one of this version. What has no counterpart says so, with what to use: `workflows/gone.ts` has those names. Both files can go once nobody comes from 0.9.
 - They need Node 24 or later (agreed, 22 Dec).
-- Runs in progress finish on the old version first.
+- The store has another place, so a run of 0.9 does not show. The old version stays on npm and still reads it: `npx @vzlentin/workflows@0.9 resume`. `list` and an unknown key say so on a machine that has such runs.
 
 ## 12. The repository
 
@@ -285,10 +286,13 @@ thermoloop/
 ├── kit/            # scripts and prompts
 ├── harness/        # agents, their store and their socket on a machine with Pi
 ├── tui/            # shows and steers a conversation
-├── pi-agents/      # published: harness + tui, /subagent and the harness command
-├── pi-workflows/   # published: pi-agents + workflows + kit, and the workflows CLI
+├── pi-agents/      # the Pi extension of the harness: /subagent, and the harness command
+├── pi-workflows/   # the Pi extension of the workflows, and the workflows CLI
+├── tools/          # the lint rules, and the packages
 └── roam/           # the Pi Roam plugin: workflows + kit + the board. A folder for each process: page, server, session
 ```
+
+`npm run pack` writes four npm packages of one version into `dist/`, as JavaScript, because Node runs no TypeScript under `node_modules`. `@vzlentin/harness` has harness, tui and pi-agents. `@vzlentin/workflows` has workflows, kit and pi-workflows. `@vzlentin/pi-agents` and `@vzlentin/pi-workflows` only name their modules, so that Pi installs them, and a terminal without Pi packages needs only the first two.
 
 ## 13. The road
 
@@ -327,12 +331,6 @@ Known:
 
 ## 15. Open
 
-What a user of the OG packages (`@vzlentin/pi-workflows` 0.9.0) meets, checked by running it:
-
-- No package can be published from this repository: `pi-workflows` has no version and no dependencies, and it imports the folders beside it.
-- Commands without a counterpart: `save`, `check`, `outline`, `rpi`, `fix`, `workflows -`, `--version`. `sweep` is `clean` for one run, and `--background` is `--detach`. `--serves`, `log --follow`, `show --agents`, `attach --side` and `ship --direct` are bad usage. `resume` needs `--answer`.
-- Functions of a script without a counterpart: `pastRuns`, `todo`, `harness`, `judgeCommit`, `workflowsCommand`, and `from` of `run()`.
-- Statuses with another name: `ship` gives `done` for `shipped`, and `land` gives `merged` for `landed` and `stopped` for `refused`. A script that compares them goes the wrong way without an error.
-- `land` does not run `.workflows/pre-land.mjs` and `.workflows/pre-land.sh`, and says nothing. It takes no run ID.
-- The `workflow` tool has other parameters, so prompts and skills that spell out a call are wrong.
-- `/todo`, `/harness` and the bridge to IPython are gone (section 10). Old runs do not show, because the store has another place.
+- The packages are not on npm. Each one needs this repository as its trusted publisher there. The workflow `publish` then puts a version on the tag `next`, and a person moves `latest`.
+- `land` ran on GitHub only against a fake `gh` in the tests, and not yet on a real repository from an installed package.
+- A run of 0.9 that waits has no way into the new store, only `npx`.

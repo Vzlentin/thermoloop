@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { arr, compile, int, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
 import { type Role, Roles } from "./host.ts";
-import { type Env, found, isThere, type Reach } from "./machine.ts";
+import { type Env, found, type Reach } from "./machine.ts";
 import { messageOf } from "./text.ts";
 
 /** What config.json holds, and what the global one and the project's one give together. */
@@ -21,6 +21,13 @@ const Config = obj({
 export type Config = Static<typeof Config>;
 
 const config = compile(Config);
+const roleTable = compile(Roles);
+
+/** A compiled schema of `T`. */
+type Checked<T> = {
+	check(value: unknown): value is T;
+	errors(value: unknown): readonly { readonly path: string; readonly message: string }[];
+};
 
 /** The settings of a run: `config.json` of the project folder over the one of the global folder, key by key. */
 export async function readConfig(at: Omit<Reach, "runsDir">, projectDir: string): Promise<Config> {
@@ -34,18 +41,20 @@ export async function readConfig(at: Omit<Reach, "runsDir">, projectDir: string)
 	};
 }
 
+/** The settings of one folder. Without a `config.json`, an `agents.json` gives the roles: its content is that key. */
 async function readLayer(at: Env, folder: string): Promise<Config> {
 	const file = join(folder, "config.json");
-	const old = join(folder, "agents.json");
-
 	const text = found(await at.env.readTextFile(file, at.context));
 
-	if (text === undefined) {
-		if (await isThere(at, old)) throw new Error(`${old}: copy its content to "roles" in ${file}`);
+	if (text !== undefined) return parsed(file, text, config);
+	const old = join(folder, "agents.json");
+	const table = found(await at.env.readTextFile(old, at.context));
 
-		return {};
-	}
+	return table === undefined ? {} : { roles: parsed(old, table, roleTable) };
+}
 
+/** The value of the JSON `text` of `file`, when it has the form of `schema`. */
+function parsed<T>(file: string, text: string, schema: Checked<T>): T {
 	let value: unknown;
 
 	try {
@@ -54,8 +63,8 @@ async function readLayer(at: Env, folder: string): Promise<Config> {
 		throw new Error(`${file}: ${messageOf(error)}`, { cause: error });
 	}
 
-	if (config.check(value)) return value;
-	const [problem] = config.errors(value);
+	if (schema.check(value)) return value;
+	const [problem] = schema.errors(value);
 
 	throw new Error(`${file}: ${problem?.path.slice(1).replaceAll("/", ".")} ${problem?.message}`);
 }

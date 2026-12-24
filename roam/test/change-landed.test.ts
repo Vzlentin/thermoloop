@@ -119,7 +119,7 @@ it("says that a run is landed when its land stopped after the merge, lands again
 			return lands.map((land) => ({ landed: land.landed, short: land.short }));
 		};
 
-		const stopped = { landed: true, short: "stopped" };
+		const stopped = { landed: true, short: "refused" };
 
 		assert.deepEqual(await landed(1), [stopped]);
 		assert.equal((await runRow(host, "twice")).landed, true);

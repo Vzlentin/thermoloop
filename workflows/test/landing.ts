@@ -226,7 +226,7 @@ export const reportOf = (run: RunView): string[] => (run.result as { report?: st
 
 /** `run` stopped with one sentence that matches `said`. */
 export function expectStopped(run: RunView, said: RegExp): void {
-	expect(run).toMatchObject({ state: "completed", exit: 1, result: { status: "stopped" } });
+	expect(run).toMatchObject({ state: "completed", exit: 1, result: { status: "refused" } });
 	expect(reportOf(run)).toHaveLength(1);
 	expect(reportOf(run)[0]).toMatch(said);
 }

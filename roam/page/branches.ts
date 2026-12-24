@@ -109,7 +109,7 @@ function missOf(run: RunView): Miss | undefined {
 	const isRejected = status === "rejected";
 	// The findings of a judge are the items of its report.
 	const finding = isRejected ? lines.find((each) => /^ {2}\S/.test(each)) : undefined;
-	const isStop = status === "stopped";
+	const isStop = status === "stopped" || status === "refused";
 
 	return {
 		state: isRejected ? "rejected" : "short",

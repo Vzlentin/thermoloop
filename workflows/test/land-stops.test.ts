@@ -191,7 +191,7 @@ done
 
 		const run = await t.land("stale");
 
-		expect(run).toMatchObject({ state: "completed", exit: 1, result: { status: "stopped" } });
+		expect(run).toMatchObject({ state: "completed", exit: 1, result: { status: "refused" } });
 		expect(reportOf(run)).toHaveLength(1);
 		expect(git(t.bare, "rev-parse", "feature")).toBe(foreign);
 		expect(git(t.bare, "rev-parse", "main")).toBe(moved);
@@ -259,7 +259,7 @@ describe("land, after main", () => {
 		const run = await t.land("from-tree", t.tree);
 
 		expectLanded(t, run);
-		expect(run.result).toMatchObject({ status: "merged" });
+		expect(run.result).toMatchObject({ status: "landed" });
 	});
 
 	landTest("says that the CI of main is red, reverts nothing and still cleans up", "github", async (t) => {
@@ -283,7 +283,7 @@ describe("land, after main", () => {
 		const run = await t.land("slow-main");
 
 		expectLanded(t, run);
-		expect(run.result).toMatchObject({ status: "merged" });
+		expect(run.result).toMatchObject({ status: "landed" });
 		expect(reportOf(run)[1]).toMatch(/^The CI of main at \w+ did not end in 2 s/);
 	});
 
@@ -297,7 +297,7 @@ describe("land, after main", () => {
 			const late = t.commitOnBare("late.txt", "late\n", "feature");
 			const run = await t.land("merged");
 
-			expect(run).toMatchObject({ state: "completed", exit: 0, result: { status: "merged" } });
+			expect(run).toMatchObject({ state: "completed", exit: 0, result: { status: "landed" } });
 			expect(git(t.clone, "rev-parse", "main")).toBe(squashed);
 			expect(run).toMatchObject({ phase: "cleanup", phaseNumber: 3, next: [] });
 			expect(git(t.bare, "rev-parse", "main")).toBe(squashed);
@@ -319,7 +319,7 @@ describe("land, after main", () => {
 
 		const run = await t.land("moved-branch");
 
-		expect(run).toMatchObject({ state: "completed", exit: 0, result: { status: "merged" } });
+		expect(run).toMatchObject({ state: "completed", exit: 0, result: { status: "landed" } });
 		expect(git(t.bare, "rev-parse", "main")).toBe(landed);
 		expect(git(t.clone, "rev-parse", "feature")).toBe(t.head);
 		expect(git(t.tree, "rev-parse", "HEAD")).toBe(t.head);

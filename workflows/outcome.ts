@@ -94,8 +94,8 @@ function wordsOf(result: unknown): { readonly lines: readonly string[]; readonly
 		: { lines: [JSON.stringify(result)], isRaw: true };
 }
 
-/** The statuses of `land` after which nothing is left to land. */
-const LANDED: readonly (string | undefined)[] = ["merged", "landed-red"];
+/** The statuses of `land` after which nothing is left to land. A run that ended before 0.10 can have `merged`. */
+const LANDED: readonly (string | undefined)[] = ["landed", "landed-red", "merged"];
 
 /** What a run of `land` did. */
 export type Land = {

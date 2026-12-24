@@ -4,18 +4,22 @@ export const meta = {
 	args: {
 		item: { type: "text", description: "What to build", positional: true, required: true, label: "work item" },
 		rounds: { type: "number", description: "At most this many rounds of review", default: 3 },
+		judge: { type: "boolean", description: "Judge the change at the end, which only a script can turn off", default: true },
+		direct: { type: "boolean", description: "No effect: every ship builds the work item as it is" },
 	},
 	worktree: true,
-	exit: { done: 0, rejected: 1, blocked: 1, stopped: 1, escalated: 1 },
+	exit: { shipped: 0, rejected: 1, blocked: 1, stopped: 1, escalated: 1 },
 };
 
-const { item, rounds, start } = args;
+const { item, rounds, start, judge } = args;
 
 title(subjectOf(item));
-phase("implement", ["review the branch", "judge"]);
+phase("implement", judge ? ["review the branch", "judge"] : ["review the branch"]);
 
 const built = await run("implement", { plan: item, item, start, round: 1 });
 
 if (built.status !== "implemented") return { status: built.status, report: built.report };
 
-return finishBranch(item, start, rounds, built.message);
+const end = await finishBranch(item, start, rounds, built.message, { judge });
+
+return end.status === "done" ? { ...end, status: "shipped" } : end;
