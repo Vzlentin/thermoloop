@@ -71,8 +71,8 @@ describe("the workflows command", () => {
 		const child = spawn(process.execPath, [BIN, "piped"], { cwd: host.cwd, stdio: ["pipe", "ignore", "inherit"] });
 		const exited = once(child, "exit");
 
-		// More than a pipe holds, so the command reads it when the write ends.
-		await new Promise((resolve) => child.stdin.write("part ".repeat(100_000), resolve));
+		// More than a pipe holds on any machine, so the command reads it when the write ends.
+		await new Promise((resolve) => child.stdin.write("part ".repeat(4_000_000), resolve));
 		// Ctrl+C also ends the program that writes to the pipe, so the command can see both at once.
 		child.kill("SIGSTOP");
 		child.kill("SIGINT");

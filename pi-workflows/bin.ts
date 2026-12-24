@@ -14,15 +14,15 @@ try {
 	process.exit(1);
 }
 
+const interrupt = new AbortController();
+
+// Before the modules load, which takes a moment. Once: a second Ctrl+C ends the process.
+process.once("SIGINT", () => interrupt.abort());
+
 const [{ main }, { CONFIG_DIR, EARLIER_STATE, KIT_DIR, readVersion }] = await Promise.all([
 	import("./cli/main.ts"),
 	import("./folders.ts"),
 ]);
-
-const interrupt = new AbortController();
-
-// Once: a second Ctrl+C ends the process.
-process.once("SIGINT", () => interrupt.abort());
 
 // The reader can go first, as with `| head`.
 process.stdout.on("error", (error: NodeJS.ErrnoException) => {
