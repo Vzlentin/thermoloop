@@ -4,10 +4,11 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import type * as Durable from "@earendil-works/pi-durable";
 import type { Harness, JsonObject, TaskId, Tx } from "@earendil-works/pi-durable";
 import { obj, str, union } from "@earendil-works/pi-schema";
-import type { Bundle } from "./bundle.ts";
-import { isObject } from "./text.ts";
-import type { RunDetail, RunView, StepView } from "./verbs.ts";
-import type { Worktree } from "./worktree.ts";
+import type { Worktree } from "../git/worktree.ts";
+import type { Question } from "../host.ts";
+import type { Bundle } from "../script/bundle.ts";
+import { isObject } from "../text.ts";
+import type { RunDetail, RunView, StepView } from "../verbs.ts";
 
 export type StepRecord = {
 	id: number;
@@ -153,6 +154,28 @@ export async function readRun(
 	if (run === undefined) throw new Error(`no run ${key}`);
 
 	return run;
+}
+
+/** Gives an open question its end, which the waiting step takes. */
+export async function endQuestion(
+	records: Records,
+	harness: Harness,
+	{ run: key, id }: Pick<Question, "run" | "id">,
+	end: { text: string } | { error: string },
+	context: Context,
+): Promise<void> {
+	await readRun(records, harness, key, context);
+
+	await harness.commit(async (tx) => {
+		const run = await tx.doc(records.Run, key, null);
+		const open = run.question;
+
+		if (open?.id !== id) throw new Error(`question ${id} of run ${key} is not open`);
+		const sent = await tx.signal(open.task, records.Answer, "answer", end);
+
+		if (sent !== "delivered") throw new Error(`question ${id} of run ${key} takes no answer: ${sent}`);
+		delete run.question;
+	}, context);
 }
 
 /** The task whose end is the end of the run, also when the engine could not record one. */

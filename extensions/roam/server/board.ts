@@ -17,9 +17,7 @@ import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environments";
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
-import { loadBundle } from "../../../packages/workflows/bundle.ts";
-import { topLevel } from "../../../packages/workflows/git.ts";
-import { readMeta } from "../../../packages/workflows/meta.ts";
+import { type Catalog, offersOf, readCatalog } from "../../../packages/workflows/catalog.ts";
 import { messageOf } from "../../../packages/workflows/text.ts";
 import { NewRun, Offer } from "../contract.ts";
 import { refusals } from "../messages.ts";
@@ -75,13 +73,9 @@ export function serveBoardWork(host: ServerHost): void {
 			if (at === undefined) throw invalid("args", refusals.noMachine);
 
 			// The kit is in the same install as this plugin.
-			const { scripts, config } = await loadBundle(
-				join(dirname(pluginFile("plugin.json")), "../../packages/kit"),
-				at,
-				folder,
-			);
+			const catalog = await readCatalog(join(dirname(pluginFile("plugin.json")), "../../packages/kit"), at, folder);
 
-			return { machine, folder, config, offers: await offersOf(scripts, (await topLevel(at, folder)) !== undefined) };
+			return { machine, folder, config: catalog.config, offers: await textOffersOf(catalog) };
 		};
 
 		/** Starts `workflow` with `text` in the folder of `project`. */
@@ -177,23 +171,18 @@ const FIRST = ["ship", "task"];
  * The scripts with a description that take one text by its place. A folder that is in no Git repository has only those
  * that need no worktree.
  */
-async function offersOf(scripts: Readonly<Record<string, string>>, isRepository: boolean) {
-	const offers = await Promise.all(
-		Object.entries(scripts).map(async ([name, source]) => {
-			// One script that is wrong does not hide the others.
-			const meta = await readMeta(source, name).catch(() => undefined);
-			const [argument] = Object.entries(meta?.args ?? {}).find(([, { positional }]) => positional) ?? [];
+async function textOffersOf({ scripts, isRepository }: Catalog) {
+	const offers = (await offersOf(scripts)).flatMap((offer) => {
+		if ("problem" in offer) return [];
+		const { name, description, meta } = offer;
+		const [argument, spec] = Object.entries(meta.args ?? {}).find(([, { positional }]) => positional) ?? [];
 
-			return meta?.description === undefined ||
-				argument === undefined ||
-				meta.args?.[argument]?.type !== "text" ||
-				(meta.placement === "worktree" && !isRepository)
-				? []
-				: [{ name, description: meta.description, argument }];
-		}),
-	);
+		return argument === undefined || spec?.type !== "text" || (meta.placement === "worktree" && !isRepository)
+			? []
+			: [{ name, description, argument }];
+	});
 
 	const rank = ({ name }: { readonly name: string }) => (FIRST.includes(name) ? FIRST.indexOf(name) : FIRST.length);
 
-	return offers.flat().sort((a, b) => rank(a) - rank(b));
+	return offers.sort((a, b) => rank(a) - rank(b));
 }

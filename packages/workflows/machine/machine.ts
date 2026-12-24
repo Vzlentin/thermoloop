@@ -2,8 +2,10 @@
 // config and the run folder goes through it.
 import type { Context } from "@earendil-works/chord/context";
 import type { FileError, Result } from "@earendil-works/pi-durable/env";
+import { int, obj, type Static, str } from "@earendil-works/pi-schema";
+import type { Host, Machine } from "../host.ts";
+import { tailOf } from "../text.ts";
 import { withSignal } from "./context.ts";
-import type { Host, Machine } from "./host.ts";
 
 /** A machine with the context of the calls to it. */
 export type Reach = Machine & { readonly context: Context };
@@ -45,4 +47,41 @@ export async function realFolder({ env, context }: Env, path: string): Promise<s
 	if (real === undefined) return undefined;
 
 	return found(await env.fileInfo(real, context))?.kind === "directory" ? real : undefined;
+}
+
+/** What a program that ran gave. */
+export const Ran = obj({ code: int(), stdout: str(), stderr: str() });
+
+export type Ran = Static<typeof Ran>;
+
+/**
+ * Runs a program without a shell and with a closed stdin. Rejects only when the program does not start or is cut off.
+ * `onOutput` gets each piece of its output.
+ */
+export async function exec(
+	{ env, context }: Env,
+	argv: readonly string[],
+	cwd: string,
+	onOutput?: (text: string) => void,
+): Promise<Ran> {
+	const ran = { stdout: "", stderr: "" };
+
+	const result = await env.exec(
+		argv,
+		{
+			cwd,
+			onOutput: (text, _context, { stream }) => {
+				ran[stream] += text;
+				onOutput?.(text);
+			},
+		},
+		context,
+	);
+
+	return { code: valueOf(result).exitCode, ...ran };
+}
+
+/** The error text of a program that ran and failed: its first two words and its output. */
+export function failure(argv: readonly string[], { stdout, stderr }: Ran): string {
+	return `${argv.slice(0, 2).join(" ")} failed: ${tailOf(`${stdout}${stderr}`.trimEnd())}`.trim();
 }

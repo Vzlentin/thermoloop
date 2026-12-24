@@ -1,11 +1,11 @@
 // The calls with which the agents of a run use its machine. While the machine is away they wait, as the steps do.
 import type { Context } from "@earendil-works/chord/context";
 import type { ToolExecutionApi, Wrap } from "@earendil-works/pi-durable";
-import { endWait, machineIsBack, WaitedTooLong, waitAfter, waitOf } from "./away.ts";
+import type { Host } from "../host.ts";
+import { reach } from "../machine/machine.ts";
+import { endWait, machineIsBack, WaitedTooLong, waitAfter, waitOf } from "../run/away.ts";
+import type { Records } from "../run/record.ts";
 import { TOOLS } from "./call.ts";
-import type { Host } from "./host.ts";
-import { reach } from "./machine.ts";
-import type { Records } from "./record.ts";
 import { sleepIn } from "./sleep.ts";
 
 /**
@@ -51,8 +51,6 @@ function machineWrap(host: Host, records: Records, name: string): Wrap {
 						);
 					}
 				} catch (error) {
-					context.abortSignal?.throwIfAborted();
-
 					return sleepIn(api, await untilNextLook(error, waiter), context);
 				}
 

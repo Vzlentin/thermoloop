@@ -1,15 +1,10 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { Extension, Harness } from "@earendil-works/pi-durable";
-import { agentWrap } from "./agent.ts";
-import { shTool } from "./command.ts";
-import { runTool } from "./engine.ts";
+import { verbsOf } from "./control/control.ts";
+import { runTool } from "./engine/engine.ts";
 import type { Host, Question } from "./host.ts";
-import { leftOf } from "./left.ts";
-import { machineWraps } from "./machine-tools.ts";
-import { endQuestion, inputTool } from "./question.ts";
-import { defineRecords } from "./record.ts";
-import { verbsOf } from "./runs.ts";
-import { sleepTool } from "./sleep.ts";
+import { defineRecords, endQuestion } from "./run/record.ts";
+import { stepTools } from "./steps/steps.ts";
 import type { Verbs } from "./verbs.ts";
 
 export type Workflows = {
@@ -24,15 +19,16 @@ export type Workflows = {
 /** The workflows of a host. */
 export function workflows(host: Host): Workflows {
 	const records = defineRecords(host.durable);
+	const { tools, wraps } = stepTools(host, records);
 
 	return {
 		extension: host.durable.defineExtension({
 			name: "workflows",
 			namespace: { name: "workflow", description: "The steps of a workflow run. Only the engine calls them." },
-			tools: [runTool(host, records), shTool(host, records), sleepTool(host), inputTool(host, records)],
-			wraps: [agentWrap(host, records), ...machineWraps(host, records)],
+			tools: [runTool(host, records), ...tools],
+			wraps,
 		}),
-		verbs: { ...verbsOf(host, records), ...leftOf(host, records) },
+		verbs: verbsOf(host, records),
 		failQuestion: (question, why, harness, context) => endQuestion(records, harness, question, { error: why }, context),
 	};
 }

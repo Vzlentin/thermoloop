@@ -15,15 +15,48 @@ const ARROWS = {
 const FOLDERS = Object.keys(ARROWS);
 
 /** The only file of `workflows` that reads the disk of its own process: the kit comes with the host. */
-const KIT_READER = "packages/workflows/kit.ts";
+const KIT_READER = "packages/workflows/script/kit.ts";
 
 /** The files over 500 lines. A new one splits by concern instead. */
-const LONG = ["packages/harness/children/library.ts", "packages/harness/host/push.ts", "packages/workflows/engine.ts"];
+const LONG = [
+	"packages/harness/children/library.ts",
+	"packages/harness/host/push.ts",
+	"packages/workflows/engine/engine.ts",
+];
 
 /** The folders of `roam`, one for each process that loads it. What two of them need is beside them. */
 const FACETS = ["page", "server", "session"];
 
+/**
+ * The modules in `workflows`: the files that others may import, its doors, and the modules that it may import. The files
+ * beside them are for the hosts.
+ */
+const MODULES = {
+	machine: { doors: ["machine", "context"], uses: [] },
+	git: { doors: ["worktree", "change"], uses: ["machine"] },
+	script: { doors: ["bundle", "program"], uses: ["machine", "git"] },
+	run: { doors: ["record", "create", "away"], uses: ["machine", "git", "script"] },
+	steps: { doors: ["steps", "call"], uses: ["machine", "script", "run"] },
+	engine: { doors: ["engine"], uses: ["machine", "git", "script", "run", "steps"] },
+	control: { doors: ["control"], uses: ["machine", "git", "script", "run", "steps"] },
+} as const;
+
 type Pattern = { readonly group: string[]; readonly message: string };
+
+/** The imports of modules that a file of `workflows` may not make. `from` is the way from it to the modules. */
+function doorsOf(from: string, uses: readonly string[]): Pattern[] {
+	return Object.entries(MODULES).map(([name, { doors }]) =>
+		uses.includes(name)
+			? {
+					group: [`${from}/${name}/**`, ...doors.map((door) => `!${from}/${name}/${door}.ts`)],
+					message: `The doors of workflows/${name} are: ${doors.join(", ")} (docs/design.md, section 12).`,
+				}
+			: {
+					group: [`${from}/${name}/**`],
+					message: `This module may import only: ${uses.join(", ") || "its own files"} (docs/design.md, section 12).`,
+				},
+	);
+}
 
 /** The relative imports of `folder`: from beside it, and from the other of `packages` and `extensions`. */
 function importsOf(folder: string): string[] {
@@ -62,6 +95,14 @@ function arrows(
 									{
 										regex: "^(node:)?(fs|fs/promises|child_process)$",
 										message: "Use the environment of the machine of the run (Host.machine).",
+									},
+								]
+							: []),
+						...(folder.startsWith("extensions/")
+							? [
+									{
+										regex: `packages/workflows/(${Object.keys(MODULES).join("|")})/`,
+										message: "Import a file at the top of packages/workflows: its folders are for itself.",
 									},
 								]
 							: []),
@@ -128,7 +169,19 @@ export default defineConfig({
 		},
 		overrides: [
 			...Object.entries(ARROWS).map((arrow) => arrows(arrow)),
-			arrows(["packages/workflows", ARROWS["packages/workflows"]], KIT_READER),
+			arrows(
+				["packages/workflows", ARROWS["packages/workflows"]],
+				"packages/workflows/*.ts",
+				doorsOf(".", Object.keys(MODULES)),
+			),
+			...Object.entries(MODULES).map(([name, { uses }]) =>
+				arrows(
+					["packages/workflows", ARROWS["packages/workflows"]],
+					`packages/workflows/${name}/**/*.ts`,
+					doorsOf("..", [...uses, name]),
+				),
+			),
+			arrows(["packages/workflows", ARROWS["packages/workflows"]], KIT_READER, doorsOf("..", MODULES.script.uses)),
 			...FACETS.map((facet) =>
 				arrows(["extensions/roam", ARROWS["extensions/roam"]], `extensions/roam/${facet}/**/*.{ts,tsx}`, [
 					{

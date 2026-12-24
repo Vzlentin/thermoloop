@@ -5,12 +5,12 @@ import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { checkPrompts, loadBundle, renderPrompt } from "../bundle.ts";
-import { createRun } from "../create.ts";
+import { branchOf } from "../git/worktree.ts";
 import { readMeta } from "../meta.ts";
-import { folderOf, placeRoot } from "../place.ts";
+import { createRun } from "../run/create.ts";
+import { folderOf, placeRoot } from "../run/place.ts";
+import { checkPrompts, loadBundle, renderPrompt } from "../script/bundle.ts";
 import { messageOf } from "../text.ts";
-import { branchOf } from "../worktree.ts";
 import { git, repository, write } from "./support.ts";
 
 const KIT = fileURLToPath(new URL("../../kit", import.meta.url));

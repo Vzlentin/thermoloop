@@ -1,7 +1,8 @@
-// The functions of a script that are plain JavaScript over the calls of the engine, and the program that a script
-// runs as.
-import { GONE_NAMES, goneText } from "./gone.ts";
-import { programOf } from "./meta.ts";
+// The program that a script runs as: the functions that are plain JavaScript over the calls of the engine, the lib of the
+// kit and the source. Also what its errors say to a person, who knows only the source.
+import { Runtime } from "psychoscript";
+import { GONE_NAMES, goneText } from "../gone.ts";
+import { programOf } from "../meta.ts";
 
 const PRELUDE = `
 const __unavailable = (name) => () => { throw new Error(name + " is not available"); };
@@ -51,4 +52,21 @@ return await (async () => {
 ${programOf(source)}
 })();
 })();`;
+}
+
+/** Throws for an error of syntax. The source is compiled alone, so the error has the line of the script. */
+export function checkSyntax(source: string): void {
+	const own = programOf(source);
+	const program = Runtime.make().compile(own);
+
+	// A script without a statement is valid.
+	if (!program.ok && own.trim() !== "") throw new Error(program.error.message);
+}
+
+/** The message of an error of the script, without the frames of the sandbox and the name `Error`. */
+export function scriptError(message: string): string {
+	const text = message.replace(/(?:\n {4}at [^\n]*)+$/, "").replace(/^(?:Error|Uncaught):? /, "");
+	const [, unknown = ""] = /(\w+) is not defined$/.exec(text) ?? [];
+
+	return goneText(GONE_NAMES, unknown) ?? text;
 }

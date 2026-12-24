@@ -1,11 +1,11 @@
 // What a run needs of the files of the kit and of the project. A run saves it before it starts, so an edit of a file
 // changes only the runs that start later.
 import { join } from "node:path";
-import { type Config, readConfig } from "./config.ts";
-import { topLevel } from "./git.ts";
+import { type Config, type ConfigMachine, readConfig } from "../config.ts";
+import { topLevel } from "../git/worktree.ts";
+import { type Env, found, valueOf } from "../machine/machine.ts";
+import type { StartRequest } from "../verbs.ts";
 import { readKit, type Texts } from "./kit.ts";
-import { type Env, found, type Reach, valueOf } from "./machine.ts";
-import type { StartRequest } from "./verbs.ts";
 
 export type Bundle = {
 	scripts: Texts;
@@ -23,7 +23,7 @@ export type Bundle = {
 const AFTER = ".after";
 
 /** The files of the kit, with those of the project of `cwd` over them, and the settings of both levels. */
-export async function loadBundle(kitDir: string, at: Omit<Reach, "runsDir">, cwd: string): Promise<Bundle> {
+export async function loadBundle(kitDir: string, at: ConfigMachine, cwd: string): Promise<Bundle> {
 	const project = await projectFolder(at, cwd);
 
 	const [config, kit, scripts, prompts] = await Promise.all([

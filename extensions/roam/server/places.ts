@@ -17,8 +17,7 @@ import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { type MachineHost, type MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { type Config, roleOf } from "../../../packages/workflows/config.ts";
-import { type Reach, valueOf } from "../../../packages/workflows/machine.ts";
+import { type Config, type ConfigMachine, roleOf } from "../../../packages/workflows/config.ts";
 import { messageOf } from "../../../packages/workflows/text.ts";
 import { LOOK_MS, RunRoom } from "../contract.ts";
 import { refusals } from "../messages.ts";
@@ -83,18 +82,21 @@ export async function reachOf(
 	workspace: WorkspaceId,
 	machine: MachineId,
 	root: RootCtx,
-): Promise<Omit<Reach, "runsDir"> | undefined> {
+): Promise<ConfigMachine | undefined> {
 	const host = await machineHost(connections, workspace, machine, root);
 
 	if (host === undefined) return undefined;
 	// The home that the run gets, which reads the config there too.
-	const home = valueOf(await host.env.absolutePath("~", root));
+	const home = await host.env.absolutePath("~", root);
+
+	if (!home.ok) throw home.error;
 
 	// SAFETY: the workflows and Pi Roam each have a copy of the same types.
-	return { env: host.env, configDir: join(home, ".config", "workflows"), context: root } as unknown as Omit<
-		Reach,
-		"runsDir"
-	>;
+	return {
+		env: host.env,
+		configDir: join(home.value, ".config", "workflows"),
+		context: root,
+	} as unknown as ConfigMachine;
 }
 
 /** The host of `machine`, or undefined when the machine is not there. Refuses when the machine does not answer. */

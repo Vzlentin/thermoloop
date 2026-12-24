@@ -1,9 +1,9 @@
 import { compile, map, str, tuple, unknown } from "@earendil-works/pi-schema";
+import { reach } from "../machine/machine.ts";
+import { createRun } from "../run/create.ts";
+import { addRun } from "../run/record.ts";
+import { digest, isObject, toObject } from "../text.ts";
 import { type Call, type Caller, parse, TOOLS, valueOf } from "./call.ts";
-import { createRun } from "./create.ts";
-import { reach } from "./machine.ts";
-import { addRun } from "./record.ts";
-import { digest, isObject, toObject } from "./text.ts";
 
 const runArgs = compile(tuple([str(), map(unknown())]));
 

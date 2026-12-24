@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { arr, compile, int, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
 import { type Role, Roles } from "./host.ts";
-import { type Env, found, type Reach } from "./machine.ts";
+import { type Env, found, type Reach } from "./machine/machine.ts";
 import { messageOf } from "./text.ts";
 
 /** What config.json holds, and what the global one and the project's one give together. */
@@ -20,6 +20,9 @@ const Config = obj({
 
 export type Config = Static<typeof Config>;
 
+/** The machine that has the files of a project, and the folder of the global config there. */
+export type ConfigMachine = Omit<Reach, "runsDir">;
+
 const config = compile(Config);
 const roleTable = compile(Roles);
 
@@ -30,7 +33,7 @@ type Checked<T> = {
 };
 
 /** The settings of a run: `config.json` of the project folder over the one of the global folder, key by key. */
-export async function readConfig(at: Omit<Reach, "runsDir">, projectDir: string): Promise<Config> {
+export async function readConfig(at: ConfigMachine, projectDir: string): Promise<Config> {
 	const [global, project] = await Promise.all([readLayer(at, at.configDir), readLayer(at, projectDir)]);
 
 	return {

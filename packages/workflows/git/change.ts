@@ -1,11 +1,11 @@
 // What the branch of a run changes, read with Git on the machine of the run. The worktree of the run can be gone, so all
 // commands run in the main checkout of its repository.
 import { arr, bool, compile, obj, str } from "@earendil-works/pi-schema";
-import { within } from "./context.ts";
+import { within } from "../machine/context.ts";
+import { type Env, isThere } from "../machine/machine.ts";
+import { exec } from "../machine/machine.ts";
+import type { ChangedFile, FilePatch, LandFacts, RunChange } from "../verbs.ts";
 import { git, gitFinds } from "./git.ts";
-import { type Env, isThere } from "./machine.ts";
-import { exec } from "./process.ts";
-import type { ChangedFile, FilePatch, LandFacts, RunChange } from "./verbs.ts";
 
 /** Where a run left its change. */
 export type Change = {

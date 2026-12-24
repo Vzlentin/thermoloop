@@ -14,20 +14,18 @@ import type {
 } from "@earendil-works/pi-durable";
 import { arr, compile, obj, opt, str, unknown } from "@earendil-works/pi-schema";
 import { Runtime, SnapshotError, toBytes, Host as Vm } from "psychoscript";
-import { endWait, type Waiter, waitAfter } from "./away.ts";
-import { type Bundle, renderPrompt } from "./bundle.ts";
-import { type Call, type Outcome, parse, type Step, TOOLS } from "./call.ts";
-import { callsOf } from "./calls.ts";
-import { GONE_NAMES, goneText } from "./gone.ts";
-import type { Host } from "./host.ts";
-import { type Reach, reach, valueOf } from "./machine.ts";
-import { programOf } from "./meta.ts";
-import { type Phases, phasesAfter } from "./phases.ts";
-import { wrap } from "./prelude.ts";
-import type { Records, RunEnd, RunRecord, StepRecord } from "./record.ts";
+import { ensureWorktree, leaveBranch, unlockWorktree, type Worktree } from "../git/worktree.ts";
+import type { Host } from "../host.ts";
+import { type Reach, reach, valueOf } from "../machine/machine.ts";
+import { type Phases, phasesAfter } from "../phases.ts";
+import { endWait, type Waiter, waitAfter } from "../run/away.ts";
+import type { Records, RunEnd, RunRecord, StepRecord } from "../run/record.ts";
+import { type Bundle, renderPrompt } from "../script/bundle.ts";
+import { checkSyntax, scriptError, wrap } from "../script/program.ts";
+import { type Call, type Outcome, parse, type Step, TOOLS } from "../steps/call.ts";
+import { callsOf } from "../steps/steps.ts";
+import { digest, isObject, messageOf, toJson } from "../text.ts";
 import { checkResult } from "./result.ts";
-import { digest, isObject, messageOf, toJson } from "./text.ts";
-import { ensureWorktree, unlockWorktree, withChange, type Worktree } from "./worktree.ts";
 
 /** What the script returned, once it is checked. */
 type Returned = ReturnType<typeof checkResult>;
@@ -196,10 +194,7 @@ class Execution {
 
 		if (worktree !== undefined) await this.#prepareWorktree(at, worktree);
 		await endWait(this.#waiter());
-		const program = Runtime.make().compile(programOf(source));
-
-		// Compiled alone, an error of syntax has the line of the script. A script without a statement is valid.
-		if (!program.ok && programOf(source).trim() !== "") throw new Error(program.error.message);
+		checkSyntax(source);
 	}
 
 	/** The script runs only after the record says that the worktree is whole, so nothing makes it again after that. */
@@ -225,8 +220,6 @@ class Execution {
 
 	/** Sleeps at `stage` until the next look at the machine. Throws an error that is not of a machine that is away. */
 	async #waitAfter(error: unknown, stage: Stage): Promise<Park> {
-		this.#context.abortSignal?.throwIfAborted();
-
 		return this.#sleep(await waitAfter(error, this.#waiter()), stage);
 	}
 
@@ -413,8 +406,6 @@ class Execution {
 
 			return undefined;
 		} catch (error) {
-			this.#context.abortSignal?.throwIfAborted();
-
 			try {
 				this.#nextLook = await waitAfter(error, this.#waiter());
 
@@ -521,7 +512,10 @@ class Execution {
 		if (worktree === undefined || !isObject(value)) return { result: value };
 
 		try {
-			return { result: await withChange(await this.#reach(), value, worktree) };
+			const { change, line } = await leaveBranch(await this.#reach(), worktree, value.subject);
+			const report = line === undefined ? {} : { report: [...(value.report ?? []), line] };
+
+			return { result: { ...value, change, ...report } };
 		} catch (error) {
 			return this.#waitAfter(error, { at: "end", value });
 		}
@@ -598,14 +592,6 @@ function unavailable(name: string) {
 	return () => {
 		throw Vm.fail("Unavailable", `${name} is not available in workflow scripts`);
 	};
-}
-
-/** The message of an error of the script, without the frames of the sandbox and the name `Error`. */
-function scriptError(message: string): string {
-	const text = message.replace(/(?:\n {4}at [^\n]*)+$/, "").replace(/^(?:Error|Uncaught):? /, "");
-	const [, unknown = ""] = /(\w+) is not defined$/.exec(text) ?? [];
-
-	return goneText(GONE_NAMES, unknown) ?? text;
 }
 
 function outdated(error: SnapshotError): string {

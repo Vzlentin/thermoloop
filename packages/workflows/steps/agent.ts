@@ -2,14 +2,14 @@ import type { Context } from "@earendil-works/chord/context";
 import type { ToolExecutionApi, Wrap } from "@earendil-works/pi-durable";
 import { compile, lit, map, obj, opt, str, tuple, unknown } from "@earendil-works/pi-schema";
 import { Host as Vm } from "psychoscript";
-import { endWait, machineIsBack, waitAfter } from "./away.ts";
+import { roleOf } from "../config.ts";
+import { AgentAnswer, type AgentCall, AgentDetails, type Host, TurnRefused } from "../host.ts";
+import { reach } from "../machine/machine.ts";
+import { endWait, machineIsBack, waitAfter } from "../run/away.ts";
+import type { Records } from "../run/record.ts";
+import { toJson, toObject } from "../text.ts";
 import { type Call, type Caller, errorOf, parse, TOOLS } from "./call.ts";
-import { roleOf } from "./config.ts";
-import { AgentAnswer, type AgentCall, AgentDetails, type Host, TurnRefused } from "./host.ts";
-import { reach } from "./machine.ts";
-import type { Records } from "./record.ts";
 import { sleepIn, sleptIn } from "./sleep.ts";
-import { toJson, toObject } from "./text.ts";
 
 const agentArgs = compile(
 	tuple([

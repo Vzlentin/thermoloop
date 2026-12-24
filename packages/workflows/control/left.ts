@@ -1,14 +1,15 @@
 // What a run left, for a person: what it was asked, its change, and its worktrees.
 import type { Context } from "@earendil-works/chord/context";
 import type { Harness } from "@earendil-works/pi-durable";
-import { type Change, readChange, readPatch } from "./change.ts";
-import { type Host, MachineAway } from "./host.ts";
-import { isThere, reach } from "./machine.ts";
-import { changeOf, factsOf, goesOn } from "./outcome.ts";
-import { type Records, type RunRecord, readRun, viewOf } from "./record.ts";
-import type { LandFacts, PERSON_VERBS, Verbs } from "./verbs.ts";
-import { removeWorktree } from "./worktree.ts";
+import { type Change, readChange, readPatch } from "../git/change.ts";
+import { removeWorktree } from "../git/worktree.ts";
+import { type Host, MachineAway } from "../host.ts";
+import { isThere, reach } from "../machine/machine.ts";
+import { changeOf, factsOf, goesOn } from "../outcome.ts";
+import { type Records, type RunRecord, readRun, viewOf } from "../run/record.ts";
+import type { LandFacts, PERSON_VERBS, Verbs } from "../verbs.ts";
 
+/** The verbs of a person. */
 export function leftOf(host: Host, records: Records): Pick<Verbs, keyof typeof PERSON_VERBS> {
 	/** Where the run `key` left its change, and what its lands did. Undefined when it left none. */
 	const left = async (key: string, land: LandFacts | undefined, harness: Harness, context: Context) => {

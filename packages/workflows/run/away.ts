@@ -2,9 +2,9 @@
 // the machine is back. The record of the run keeps the wait, so a view can say it and no call loses it.
 import type { Context } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
-import { MachineAway, TurnRefused } from "./host.ts";
+import { MachineAway, TurnRefused } from "../host.ts";
+import { messageOf } from "../text.ts";
 import type { MachineWait, Records, RunRecord } from "./record.ts";
-import { messageOf } from "./text.ts";
 
 const DAY_MS = 86_400_000;
 
@@ -56,10 +56,12 @@ function mayBeCut(error: unknown): boolean {
 
 /**
  * When the call must look at the machine again after `error`, which stopped its work there. Throws the error when no
- * machine that is away and no cut explains it, and `WaitedTooLong` past the limit.
+ * machine that is away and no cut explains it, `WaitedTooLong` past the limit, and the reason of a stop after a stop.
  */
 export async function waitAfter(error: unknown, waiter: Waiter): Promise<number> {
-	const { api } = waiter;
+	const { api, context } = waiter;
+
+	context.abortSignal?.throwIfAborted();
 	const known = await waitOf(waiter);
 	const now = api.now();
 

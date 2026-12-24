@@ -1,12 +1,12 @@
 import { join } from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { type Bundle, checkPrompts } from "./bundle.ts";
-import { GONE_WORKFLOWS, goneText } from "./gone.ts";
-import { type Reach, valueOf } from "./machine.ts";
-import { argsLine, readMeta } from "./meta.ts";
+import { offersOf } from "../catalog.ts";
+import { GONE_WORKFLOWS, goneText } from "../gone.ts";
+import { type Reach, valueOf } from "../machine/machine.ts";
+import { argsLine, readMeta } from "../meta.ts";
+import { type Bundle, checkPrompts } from "../script/bundle.ts";
 import { folderOf, placeChild, placeRoot } from "./place.ts";
 import type { RunRecord } from "./record.ts";
-import { messageOf } from "./text.ts";
 
 /** A run to create. */
 export type NewRun = {
@@ -52,18 +52,11 @@ export async function createRun(
 	return { ...base, ...placed, root, parent: parent.key, prompts: { ...inherited, ...prompts } };
 }
 
-/** The workflows that a person or an agent can start, from the `meta` of each: those that have a description. */
+/** The workflows that can start, with their arguments, for an agent that named another one. */
 async function offerOf(scripts: Bundle["scripts"]): Promise<string> {
-	const lines = await Promise.all(
-		Object.entries(scripts).map(async ([name, source]) => {
-			const meta = await readMeta(source, name).catch(messageOf);
-
-			// One script that is wrong does not hide the others.
-			if (typeof meta === "string") return [meta];
-
-			return meta.description === undefined ? [] : [`${name} ${argsLine(meta)}: ${meta.description}`];
-		}),
+	const lines = (await offersOf(scripts)).map((offer) =>
+		"problem" in offer ? offer.problem : `${offer.name} ${argsLine(offer.meta)}: ${offer.description}`,
 	);
 
-	return [". The workflows, with their args (a `text` can be the path of a .md file):", ...lines.flat()].join("\n- ");
+	return [". The workflows, with their args (a `text` can be the path of a .md file):", ...lines].join("\n- ");
 }

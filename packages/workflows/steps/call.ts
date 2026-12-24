@@ -3,9 +3,9 @@ import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { JsonObject, NestedToolExecutionResult, ToolExecutionApi } from "@earendil-works/pi-durable";
 import { Host as Vm } from "psychoscript";
-import type { Bundle } from "./bundle.ts";
-import type { Host } from "./host.ts";
-import type { Records, RunRecord, StepRecord } from "./record.ts";
+import type { Host } from "../host.ts";
+import type { Records, RunRecord, StepRecord } from "../run/record.ts";
+import type { Bundle } from "../script/bundle.ts";
 
 /** The names of the tools of a run. Code mode reaches a tool by its name, so each one is an identifier. */
 export const TOOLS = {

@@ -1,11 +1,10 @@
 // The Git worktree of a run, next to its repository, and the name of its branch.
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
-import { git, gitSucceeds, topLevel } from "./git.ts";
-import { type Env, isThere, realFolder, valueOf } from "./machine.ts";
-import { branchLine } from "./outcome.ts";
-import { exec, failure } from "./process.ts";
-import type { ResultObject } from "./result.ts";
+import { type Env, isThere, realFolder, valueOf } from "../machine/machine.ts";
+import { exec, failure } from "../machine/machine.ts";
+import { branchLine } from "../outcome.ts";
+import { git, gitFinds, gitSucceeds } from "./git.ts";
 
 export type Worktree = {
 	repository: string;
@@ -39,6 +38,11 @@ export type WorktreeRequest = {
 	readonly base: string;
 	readonly branch: string | undefined;
 };
+
+/** The top level of the Git repository or worktree that holds `cwd`, or undefined outside one. */
+export function topLevel(at: Env, cwd: string): Promise<string | undefined> {
+	return gitFinds(at, cwd, "rev-parse", "--show-toplevel");
+}
 
 /** The top level of the Git repository at `path` itself, or undefined when `path` is not one. */
 export async function repositoryAt(at: Env, path: string): Promise<string | undefined> {
@@ -255,17 +259,20 @@ export async function removeWorktree(at: Env, { repository, path, cloned, branch
 	return gitSucceeds(at, repository, "worktree", "remove", path);
 }
 
-/**
- * The result of a run with a worktree, with its `change`: the main checkout of the repository and the branch. The
- * `subject` of the result names a branch that still has its default name.
- */
-export async function withChange(at: Env, result: ResultObject, worktree: Worktree): Promise<ResultObject> {
+/** The main checkout of the repository and the branch that the run leaves, and the line of a report for a named one. */
+export type LeftBranch = {
+	readonly change: { readonly repository: string; readonly branch: string };
+	readonly line?: string;
+};
+
+/** What a run leaves in its worktree. `subject` names a branch that still has its default name. */
+export async function leaveBranch(at: Env, worktree: Worktree, subject: string | undefined): Promise<LeftBranch> {
 	const repository = (await worktreesOf(at, worktree.repository))[0]?.path ?? worktree.repository;
 
-	if (result.subject === undefined) return { ...result, change: { repository, branch: worktree.branch } };
-	const { branch, line } = await nameBranch(at, worktree, result.subject);
+	if (subject === undefined) return { change: { repository, branch: worktree.branch } };
+	const { branch, line } = await nameBranch(at, worktree, subject);
 
-	return { ...result, change: { repository, branch }, report: [...(result.report ?? []), line] };
+	return { change: { repository, branch }, line };
 }
 
 /** The branch that the worktree ends on, and the line that reports it. */

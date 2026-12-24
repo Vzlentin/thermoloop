@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
-import { checkoutWorktree, ensureWorktree, newWorktree, unlockWorktree } from "../worktree.ts";
+import { checkoutWorktree, ensureWorktree, newWorktree, unlockWorktree } from "../git/worktree.ts";
 import { type BareHost, openBareHost } from "./bare-host.ts";
 import { git, onHost, repository, until, write } from "./support.ts";
 

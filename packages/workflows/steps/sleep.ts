@@ -2,8 +2,8 @@ import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { ToolExecutionApi, ToolExecutionResult, ToolPark, ToolRegistration } from "@earendil-works/pi-durable";
 import { compile, int, obj, tuple } from "@earendil-works/pi-schema";
+import type { Host } from "../host.ts";
 import { type Call, errorOf, parse, TOOLS } from "./call.ts";
-import type { Host } from "./host.ts";
 
 const Milliseconds = int({ minimum: 0 });
 const Parameters = obj({ ms: Milliseconds });

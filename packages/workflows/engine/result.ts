@@ -1,7 +1,7 @@
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { arr, compile, num, obj, opt, type Static, str } from "@earendil-works/pi-schema";
-import { isObject } from "./text.ts";
+import { isObject } from "../text.ts";
 
 /** The fields of a result object that have a meaning outside its script. The script can add others. */
 const ResultObject = obj(

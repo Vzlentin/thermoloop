@@ -1,13 +1,13 @@
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { NestedToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import { arr, bool, compile, obj, opt, type Static, str, tuple, union } from "@earendil-works/pi-schema";
-import { endWait, machineIsBack, waitAfter } from "./away.ts";
+import type { Host } from "../host.ts";
+import { reach } from "../machine/machine.ts";
+import { exec, failure, Ran } from "../machine/machine.ts";
+import { endWait, machineIsBack, waitAfter } from "../run/away.ts";
+import type { Records } from "../run/record.ts";
+import { labelOf, tailOf } from "../text.ts";
 import { type Call, type Caller, errorOf, parse, type Step, TOOLS } from "./call.ts";
-import type { Host } from "./host.ts";
-import { reach } from "./machine.ts";
-import { exec, failure, Ran } from "./process.ts";
-import type { Records } from "./record.ts";
-import { labelOf, tailOf } from "./text.ts";
 
 /** A text for `sh -c`, or a program with its arguments, which runs without a shell. */
 const Command = union([str(), arr(str(), { minItems: 1 })]);
@@ -42,8 +42,6 @@ export function shTool(host: Host, records: Records): ToolRegistration {
 
 				return { structuredOutput: await exec({ env, context }, argv, cwd, (text) => api.output(text)) };
 			} catch (error) {
-				context.abortSignal?.throwIfAborted();
-
 				return { kind: "sleep", until: await waitAfter(error, waiter) };
 			}
 		},

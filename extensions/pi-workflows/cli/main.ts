@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { type Bundle, loadBundle } from "../../../packages/workflows/bundle.ts";
+import { type Catalog, offersOf, readCatalog } from "../../../packages/workflows/catalog.ts";
 import { readMeta } from "../../../packages/workflows/meta.ts";
 import { messageOf } from "../../../packages/workflows/text.ts";
 import { helpOf, parseStart } from "./args.ts";
@@ -70,24 +70,18 @@ export async function main(argv: readonly string[], shell: Shell): Promise<numbe
 }
 
 /** The scripts of the kit and of the project. */
-async function scriptsOf({ kitDir, configDir, cwd }: Shell): Promise<Bundle["scripts"]> {
+async function scriptsOf({ kitDir, configDir, cwd }: Shell): Promise<Catalog["scripts"]> {
 	const at = { env: new NodeExecutionEnv({ cwd }), configDir, context: BACKGROUND_CONTEXT };
 
-	return (await loadBundle(kitDir, at, cwd)).scripts;
+	return (await readCatalog(kitDir, at, cwd)).scripts;
 }
 
 /** The workflows that a person starts. A script without a description is a part of others. */
 async function printHelp(shell: Shell): Promise<number> {
-	const rows = await Promise.all(
-		Object.entries(await scriptsOf(shell)).map(async ([name, source]): Promise<Row[]> => {
-			// One script that is wrong does not hide the others.
-			const { description } = await readMeta(source, name).catch((error: unknown) => ({
-				description: `cannot run: ${messageOf(error)}`,
-			}));
-
-			return description === undefined ? [] : [[name, summaryOf(description)]];
-		}),
-	);
+	const rows = (await offersOf(await scriptsOf(shell))).map((offer): Row => [
+		offer.name,
+		summaryOf("problem" in offer ? `cannot run: ${offer.problem}` : offer.description),
+	]);
 
 	const lines = [
 		"Run durable coding workflows: agents that build, review and judge a change on a branch of its own.",
@@ -96,7 +90,7 @@ async function printHelp(shell: Shell): Promise<number> {
 		"  workflows WORKFLOW [flags]",
 		"  workflows COMMAND [flags]",
 		"  workflows SCRIPT.js [flags]      (or - for a script on stdin)",
-		...section("Workflows", rows.flat()),
+		...section("Workflows", rows),
 		...Object.entries(GROUPS).flatMap(([title, names]) =>
 			section(
 				title,

@@ -3,11 +3,11 @@ import { resolve } from "node:path";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { compile, map, str } from "@earendil-works/pi-schema";
-import { type Bundle, instructionsOf } from "./bundle.ts";
-import { type Env, valueOf } from "./machine.ts";
-import { ARG_VALUES, argsLine, type Meta, PLACEMENT_ARGS } from "./meta.ts";
-import { digest, subjectOf } from "./text.ts";
-import { checkoutWorktree, newWorktree, repositoryAt, type Worktree } from "./worktree.ts";
+import { checkoutWorktree, newWorktree, repositoryAt, type Worktree } from "../git/worktree.ts";
+import { type Env, valueOf } from "../machine/machine.ts";
+import { ARG_VALUES, argsLine, type Meta, PLACEMENT_ARGS } from "../meta.ts";
+import { type Bundle, instructionsOf } from "../script/bundle.ts";
+import { digest, subjectOf } from "../text.ts";
 
 /** A run to place: its script, the arguments as given, and the folder of its caller. */
 export type Unplaced = {

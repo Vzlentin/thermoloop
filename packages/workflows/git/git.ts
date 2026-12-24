@@ -1,5 +1,5 @@
-import type { Env } from "./machine.ts";
-import { exec, failure } from "./process.ts";
+import type { Env } from "../machine/machine.ts";
+import { exec, failure } from "../machine/machine.ts";
 
 export async function git(at: Env, cwd: string, ...args: string[]): Promise<string> {
 	const ran = await exec(at, ["git", ...args], cwd);
@@ -18,9 +18,4 @@ export async function gitFinds(at: Env, cwd: string, ...args: string[]): Promise
 	const ran = await exec(at, ["git", ...args], cwd);
 
 	return ran.code === 0 ? ran.stdout.replace(/\n$/, "") : undefined;
-}
-
-/** The top level of the Git repository or worktree that holds `cwd`, or undefined outside one. */
-export function topLevel(at: Env, cwd: string): Promise<string | undefined> {
-	return gitFinds(at, cwd, "rev-parse", "--show-toplevel");
 }
