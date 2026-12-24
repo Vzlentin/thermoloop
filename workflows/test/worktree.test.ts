@@ -257,7 +257,15 @@ describe("a run on a repository to clone", () => {
 		await write(join(folder, "clones/none"), "");
 	});
 	beforeEach(async () => {
-		host = await openBareHost({ PATH: `${join(folder, "bin")}:${process.env.PATH}`, CLONES: join(folder, "clones") });
+		host = await openBareHost({
+			PATH: `${join(folder, "bin")}:${process.env.PATH}`,
+			CLONES: join(folder, "clones"),
+			// A clone has no identity of its own, and the machine can have none.
+			GIT_AUTHOR_NAME: "t",
+			GIT_AUTHOR_EMAIL: "t@example.com",
+			GIT_COMMITTER_NAME: "t",
+			GIT_COMMITTER_EMAIL: "t@example.com",
+		});
 	});
 	afterEach(() => host.close());
 	afterAll(() => rm(folder, { recursive: true, force: true }));
