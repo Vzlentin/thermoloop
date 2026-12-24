@@ -24,15 +24,15 @@ type Code = {
 const HARNESS: Code = {
 	name: `${SCOPE}/harness`,
 	description: "Durable agents on a machine with Pi: a host that keeps them, and the `harness` command",
-	folders: ["harness", "tui", "pi-agents"],
-	bin: { harness: "pi-agents/cli.js" },
+	folders: ["packages/harness", "packages/tui", "extensions/pi-agents"],
+	bin: { harness: "extensions/pi-agents/cli.js" },
 };
 
 const WORKFLOWS: Code = {
 	name: `${SCOPE}/workflows`,
 	description: "Durable coding workflows: agents that build, review and judge a change on a branch of its own",
-	folders: ["workflows", "kit", "pi-workflows"],
-	bin: { workflows: "pi-workflows/bin.js" },
+	folders: ["packages/workflows", "packages/kit", "extensions/pi-workflows"],
+	bin: { workflows: "extensions/pi-workflows/bin.js" },
 };
 
 /** A package that Pi installs. Each of its modules gives the default export of a module of the code. */
@@ -48,8 +48,8 @@ type Extension = {
 const PI_AGENTS: Extension = {
 	name: `${SCOPE}/pi-agents`,
 	description: "Subagents that outlive the Pi session: the subagent tool, /subagent and their live line",
-	folder: "pi-agents",
-	modules: { "index.js": `${HARNESS.name}/pi-agents/index.js` },
+	folder: "extensions/pi-agents",
+	modules: { "index.js": `${HARNESS.name}/extensions/pi-agents/index.js` },
 	needs: [HARNESS.name],
 	fields: { pi: { extensions: ["./index.js"], skills: ["./skills"] } },
 };
@@ -57,10 +57,10 @@ const PI_AGENTS: Extension = {
 const PI_WORKFLOWS: Extension = {
 	name: `${SCOPE}/pi-workflows`,
 	description: "Durable coding workflows in Pi: the workflow tool, /workflows and the workflows skill",
-	folder: "pi-workflows",
+	folder: "extensions/pi-workflows",
 	modules: {
-		"index.js": `${WORKFLOWS.name}/pi-workflows/extension.js`,
-		"entry.js": `${WORKFLOWS.name}/pi-workflows/entry.js`,
+		"index.js": `${WORKFLOWS.name}/extensions/pi-workflows/extension.js`,
+		"entry.js": `${WORKFLOWS.name}/extensions/pi-workflows/entry.js`,
 	},
 	needs: [PI_AGENTS.name, WORKFLOWS.name],
 	fields: {
@@ -141,8 +141,7 @@ function compiled(source: string, file: string, others: readonly Code[], needs: 
 function targetOf(name: string, file: string, others: readonly Code[]): string {
 	if (!name.startsWith(".")) return name;
 	const path = posix.join(posix.dirname(file), name).replace(/\.ts$/, ".js");
-	const [folder = ""] = path.split("/");
-	const other = others.find(({ folders }) => folders.includes(folder));
+	const other = others.find(({ folders }) => folders.some((folder) => path.startsWith(`${folder}/`)));
 
 	return other === undefined ? name.replace(/\.ts$/, ".js") : `${other.name}/${path}`;
 }

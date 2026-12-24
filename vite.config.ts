@@ -1,29 +1,34 @@
 import { defineConfig } from "vite-plus";
 import type { OxlintOverride } from "vite-plus/lint";
 
-/** The folders that `folder` may import, besides itself and npm. `docs/design.md` section 1 draws these arrows. */
+/** The folders that each folder may import, besides itself and npm. `docs/design.md` section 1 draws these arrows. */
 const ARROWS = {
-	workflows: [],
-	kit: [],
-	harness: [],
-	tui: [],
-	"pi-agents": ["harness", "tui"],
-	"pi-workflows": ["pi-agents", "harness", "workflows", "kit"],
-	roam: ["workflows", "kit"],
+	"packages/workflows": [],
+	"packages/kit": [],
+	"packages/harness": [],
+	"packages/tui": [],
+	"extensions/pi-agents": ["packages/harness", "packages/tui"],
+	"extensions/pi-workflows": ["extensions/pi-agents", "packages/harness", "packages/workflows", "packages/kit"],
+	"extensions/roam": ["packages/workflows", "packages/kit"],
 } as const;
 
 const FOLDERS = Object.keys(ARROWS);
 
 /** The only file of `workflows` that reads the disk of its own process: the kit comes with the host. */
-const KIT_READER = "workflows/kit.ts";
+const KIT_READER = "packages/workflows/kit.ts";
 
 /** The files over 500 lines. A new one splits by concern instead. */
-const LONG = ["harness/children/library.ts", "harness/host/push.ts", "workflows/engine.ts"];
+const LONG = ["packages/harness/children/library.ts", "packages/harness/host/push.ts", "packages/workflows/engine.ts"];
 
 /** The folders of `roam`, one for each process that loads it. What two of them need is beside them. */
 const FACETS = ["page", "server", "session"];
 
 type Pattern = { readonly group: string[]; readonly message: string };
+
+/** The relative imports of `folder`: from beside it, and from the other of `packages` and `extensions`. */
+function importsOf(folder: string): string[] {
+	return [`**/../${folder.slice(folder.indexOf("/") + 1)}/**`, `**/${folder}/**`];
+}
 
 function arrows(
 	[folder, allowed]: [string, readonly string[]],
@@ -31,8 +36,8 @@ function arrows(
 	also: readonly Pattern[] = [],
 ): OxlintOverride {
 	const refused = FOLDERS.filter((other) => other !== folder && !allowed.includes(other));
-	const shared = folder === "workflows" || folder === "kit";
-	const hosts = folder === "roam" ? [] : ["@earendil-works/pi-roam", "@earendil-works/pi-roam/**"];
+	const shared = folder === "packages/workflows" || folder === "packages/kit";
+	const hosts = folder === "extensions/roam" ? [] : ["@earendil-works/pi-roam", "@earendil-works/pi-roam/**"];
 
 	return {
 		files: [files],
@@ -52,7 +57,7 @@ function arrows(
 									},
 								]
 							: []),
-						...(folder === "workflows" && files !== KIT_READER
+						...(folder === "packages/workflows" && files !== KIT_READER
 							? [
 									{
 										regex: "^(node:)?(fs|fs/promises|child_process)$",
@@ -61,7 +66,7 @@ function arrows(
 								]
 							: []),
 						{
-							group: [...refused.map((other) => `**/../${other}/**`), ...hosts],
+							group: [...refused.flatMap(importsOf), ...hosts],
 							message: `${folder} may import only: ${allowed.join(", ") || "its own files"} (docs/design.md, section 1).`,
 						},
 					],
@@ -76,7 +81,7 @@ export default defineConfig({
 		useTabs: true,
 		printWidth: 120,
 		sortImports: { newlinesBetween: false },
-		ignorePatterns: ["**/dist/**", "kit/**", "docs/**", "tools/oxlint/anti-slop/**", ".worktrees/**"],
+		ignorePatterns: ["**/dist/**", "packages/kit/**", "docs/**", "tools/oxlint/anti-slop/**", ".worktrees/**"],
 	},
 	lint: {
 		plugins: ["unicorn", "typescript", "oxc", "import"],
@@ -84,7 +89,13 @@ export default defineConfig({
 			{ name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" },
 			{ name: "local", specifier: "./tools/oxlint/rules/index.ts" },
 		],
-		ignorePatterns: ["**/dist/**", "kit/scripts/**", "kit/lib/**", "tools/oxlint/anti-slop/**", ".worktrees/**"],
+		ignorePatterns: [
+			"**/dist/**",
+			"packages/kit/scripts/**",
+			"packages/kit/lib/**",
+			"tools/oxlint/anti-slop/**",
+			".worktrees/**",
+		],
 		options: { typeAware: true },
 		rules: {
 			"import/no-cycle": ["error", { ignoreTypes: true }],
@@ -117,9 +128,9 @@ export default defineConfig({
 		},
 		overrides: [
 			...Object.entries(ARROWS).map((arrow) => arrows(arrow)),
-			arrows(["workflows", ARROWS.workflows], KIT_READER),
+			arrows(["packages/workflows", ARROWS["packages/workflows"]], KIT_READER),
 			...FACETS.map((facet) =>
-				arrows(["roam", ARROWS.roam], `roam/${facet}/**/*.{ts,tsx}`, [
+				arrows(["extensions/roam", ARROWS["extensions/roam"]], `extensions/roam/${facet}/**/*.{ts,tsx}`, [
 					{
 						group: FACETS.flatMap((other) => (other === facet ? [] : [`../${other}/**`])),
 						message: `roam/${facet} runs in a process of its own: it reaches the others through roam/contract.ts.`,
@@ -140,7 +151,7 @@ export default defineConfig({
 		],
 	},
 	test: {
-		exclude: ["**/node_modules/**", "**/dist/**", "**/.worktrees/**", "roam/**"],
+		exclude: ["**/node_modules/**", "**/dist/**", "**/.worktrees/**", "extensions/roam/**"],
 		testTimeout: 120_000,
 	},
 });

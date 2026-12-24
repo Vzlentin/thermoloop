@@ -1,17 +1,17 @@
 {
 	"$schema": "https://unpkg.com/knip@6/schema.json",
 	"entry": [
-		"pi-agents/cli.ts",
-		"pi-agents/index.ts",
-		"pi-workflows/bin.ts",
-		"pi-workflows/entry.ts",
-		"pi-workflows/extension.ts",
-		"harness/cli.ts",
-		"roam/{server,worker,web}.{ts,tsx}",
-		"roam/test/fake-*/*.ts",
+		"extensions/pi-agents/cli.ts",
+		"extensions/pi-agents/index.ts",
+		"extensions/pi-workflows/bin.ts",
+		"extensions/pi-workflows/entry.ts",
+		"extensions/pi-workflows/extension.ts",
+		"packages/harness/cli.ts",
+		"extensions/roam/{server,worker,web}.{ts,tsx}",
+		"extensions/roam/test/fake-*/*.ts",
 		"**/test/**/*.test.{ts,tsx}",
 		"**/test/fixtures/**/*.ts"
 	],
-	"project": ["{workflows,harness,tui,pi-agents,pi-workflows,roam,tools}/**/*.{ts,tsx}"],
+	"project": ["{packages,extensions,tools}/**/*.{ts,tsx}"],
 	"ignore": ["tools/oxlint/anti-slop/**"]
 }

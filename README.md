@@ -68,9 +68,9 @@ A project can have more in `.workflows/`:
 npm ci
 npm run check
 npm test
-node pi-workflows/bin.ts --help   # the command of this checkout
-pi -e ./pi-workflows              # Pi with the extension of this checkout
-npm run pack                      # the npm packages, in dist/
+node extensions/pi-workflows/bin.ts --help   # the command of this checkout
+pi -e ./extensions/pi-workflows              # Pi with the extension of this checkout
+npm run pack                                 # the npm packages, in dist/
 ```
 
-[docs/design.md](docs/design.md) says what each folder owns. The same workflows run in Pi Roam, with a board: see [roam/README.md](roam/README.md).
+[docs/design.md](docs/design.md) says what each folder owns. The same workflows run in Pi Roam, with a board: see [extensions/roam/README.md](extensions/roam/README.md).
