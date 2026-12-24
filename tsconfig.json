@@ -13,5 +13,5 @@
 		"skipLibCheck": true,
 		"types": ["node"]
 	},
-	"include": ["workflows", "kit/**/*.ts", "harness", "tui", "pi-agents", "pi-workflows", "vite.config.ts"]
+	"include": ["tools/pack", "workflows", "kit/**/*.ts", "harness", "tui", "pi-agents", "pi-workflows", "vite.config.ts"]
 }

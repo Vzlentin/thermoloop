@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "vzlentin.thermoloop",
-	"version": "0.1.0",
+	"version": "0.10.0",
 	"title": "Thermoloop",
 	"description": "Workflows whose steps are agents, commands and questions. Runs in the left bar has them all, Board starts them from cards, and each one goes on after a restart.",
 	"icon": "call_split",

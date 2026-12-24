@@ -1,6 +1,6 @@
 {
 	"name": "thermoloop",
-	"version": "0.1.0",
+	"version": "0.10.0",
 	"private": true,
 	"license": "MIT",
 	"type": "module",
@@ -10,6 +10,7 @@
 		"lint": "vp lint --deny-warnings",
 		"typecheck": "tsc -p tsconfig.json && tsc -p roam/tsconfig.json",
 		"knip": "knip",
+		"pack": "node --disable-warning=ExperimentalWarning tools/pack/index.ts",
 		"check:roam": "tsc -p roam/tsconfig.json && pi-roam plugin check .",
 		"test": "vp test",
 		"test:roam": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"roam/test/*.test.ts\" && node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/page --test --test-timeout=120000 --test-force-exit \"roam/test/*.test.tsx\""
