@@ -1,10 +1,10 @@
 // Script lib: the germline tripwire.
 
 /**
- * The paths that select the work (lint, checks, CI, prompts, agent rules, Tear specs and pins). A change to one of them
- * that the work item does not allow ends a review loop before any review. `root` is a folder that a pattern takes with
- * all its files, `path` is one file at the root of the repository, and `suffix` is the end of a file name in any
- * folder, after a stem that is not empty.
+ * The paths that select the work (lint, checks, CI, prompts, agent rules, workflows, Tear specs and pins). A change to
+ * one of them that the work item does not allow ends a review loop before any review. `root` is a folder that a pattern
+ * takes with all its files, `path` is one file at the root of the repository, and `suffix` is the end of a file name in
+ * any folder, after a stem that is not empty.
  */
 const SELECTORS = [
 	{ pattern: "tools/oxlint/**", root: "tools/oxlint" },
@@ -16,7 +16,15 @@ const SELECTORS = [
 	{ pattern: "**/*.system.ts", suffix: ".system.ts" },
 	{ pattern: "tear.pins.json", path: "tear.pins.json" },
 	{ pattern: "tools/tear/**", root: "tools/tear" },
+	{ pattern: ".workflows/**", root: ".workflows" },
 ];
+
+/** The regular expression of each wildcard of a pattern. */
+const GLOB = new Map([
+	["**/", "(?:.*/)?"],
+	["**", ".*"],
+	["*", "[^/]*"],
+]);
 
 /** A work item that says this, with no `not`, `no`, `never` or `n't` before it, allows a change to any selector. */
 const AUTHORIZED =
@@ -30,9 +38,30 @@ function tokensOf(text) {
 		.filter((word) => word !== "");
 }
 
+/**
+ * The selector of a pattern of a person: `*` is any text in one name, `**` is any text, and a leading `**` with its
+ * slash is any folder or none. A pattern without `*` is a file, or a folder with all its files.
+ */
+function selectorOf(given) {
+	const pattern = given.replace(/^\.?\//, "");
+	const root = pattern.replace(/\/(?:\*\*)?$/, "");
+
+	if (!root.includes("*")) return { pattern, root, path: root };
+
+	const source = pattern
+		.replace(/\/$/, "/**")
+		.split(/(\*\*\/|\*\*|\*)/)
+		.map((part) => GLOB.get(part) ?? part.replace(/[\\^$.|?+()[\]{}]/g, "\\$&"))
+		.join("");
+
+	return { pattern, glob: new RegExp(`^${source}$`, "s") };
+}
+
 /** True when `path` matches `selector`. */
 function selects(selector, path) {
-	if (selector.root !== undefined) return path.startsWith(`${selector.root}/`);
+	if (selector.glob !== undefined) return selector.glob.test(path);
+
+	if (selector.root !== undefined && path.startsWith(`${selector.root}/`)) return true;
 
 	if (selector.suffix !== undefined) {
 		const name = path.slice(path.lastIndexOf("/") + 1);
@@ -64,15 +93,16 @@ function names(token, path, selector) {
 
 /**
  * The changed selector paths that the work item `text` does not allow, each with its pattern. A path that matches more
- * than one selector must be allowed for each of them.
+ * than one selector must be allowed for each of them. `added` are patterns that protect more paths.
  */
-function trippedOf(paths, text) {
+function trippedOf(paths, text, added = []) {
 	if (AUTHORIZED.test(text)) return [];
 
 	const tokens = tokensOf(text);
+	const selectors = [...SELECTORS, ...added.map(selectorOf)];
 
 	return paths.flatMap((path) => {
-		const selector = SELECTORS.find((one) => selects(one, path) && !tokens.some((token) => names(token, path, one)));
+		const selector = selectors.find((one) => selects(one, path) && !tokens.some((token) => names(token, path, one)));
 
 		return selector === undefined ? [] : [{ path, pattern: selector.pattern }];
 	});

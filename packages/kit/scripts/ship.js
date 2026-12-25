@@ -3,7 +3,7 @@ export const meta = {
 	description: "Build one piece of work on a new branch, then review and judge it.",
 	args: {
 		item: { type: "text", description: "What to build", positional: true, required: true, label: "work item" },
-		rounds: { type: "number", description: "At most this many rounds of review", default: 3 },
+		rounds: { type: "number", description: "At most this many rounds of review, else `rounds` of config.json, else 3" },
 		judge: { type: "boolean", description: "Judge the change at the end, which only a script can turn off", default: true },
 		direct: { type: "boolean", description: "No effect: every ship builds the work item as it is" },
 	},

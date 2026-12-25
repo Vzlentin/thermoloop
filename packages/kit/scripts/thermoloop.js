@@ -21,7 +21,7 @@ export const meta = {
 		change: { type: "string", description: "A pull request, a branch, a ref or a range A..B", positional: true },
 		item: { type: "text", description: "What the change was asked to do", label: "work item" },
 		base: { type: "string", description: "The branch that the change starts from", default: "main" },
-		rounds: { type: "number", description: "At most this many rounds of review", default: 3 },
+		rounds: { type: "number", description: "At most this many rounds of review, else `rounds` of config.json, else 3" },
 	},
 	repo: true,
 	exit: { approved: 0, blocked: 1, stopped: 1, escalated: 1 },
@@ -37,7 +37,7 @@ export const meta = {
 	],
 }
 
-const rounds = Number(args.rounds)
+const rounds = args.rounds ?? config.rounds ?? 3
 const patches = String(args.patches ?? runDir)
 const change = await changeOf(args, { wip: true })
 
@@ -140,7 +140,7 @@ const DECIDE = "Not ready to merge: this needs your decision."
 for (let round = 1; ; round++) {
 	phase(`review, round ${round}`)
 	const paths = await changedPaths(start)
-	const tripped = trippedOf(paths, item ?? "")
+	const tripped = trippedOf(paths, item ?? "", config.protected)
 
 	if (tripped.length > 0) {
 		log("ESCALATE")

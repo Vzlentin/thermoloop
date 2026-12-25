@@ -78,7 +78,9 @@ declare const cwd: string;
  */
 declare const config: Readonly<{
 	roles?: Record<string, { model?: string; thinking?: string }>;
+	/** Patterns of paths that are protected beside the fixed ones of `trippedOf`. */
 	protected?: string[];
+	/** The rounds of review of a `thermoloop` whose start gives none. */
 	rounds?: number;
 	land?: { end?: "merge" | "ready"; merge?: "merge" | "squash" | "rebase" };
 }>;
@@ -360,24 +362,26 @@ declare function deletedTests(
 
 /**
  * The changed selector paths of the germline tripwire that the work item `text` does not allow, each with the selector
- * pattern that it matches: the files under `tools/oxlint/`, `.github/`, `packages/kit/prompts/` and `tools/tear/`, the root
- * files `vite.config.ts`, `AGENTS.md` and `tear.pins.json`, and the `*.tear.ts` and `*.system.ts` files of any folder.
+ * pattern that it matches: the files under `tools/oxlint/`, `.github/`, `packages/kit/prompts/`, `tools/tear/` and
+ * `.workflows/`, the root files `vite.config.ts`, `AGENTS.md` and `tear.pins.json`, and the `*.tear.ts` and `*.system.ts` files of any folder.
  * A word of `text` allows a path when it is the path, the pattern, or for a folder pattern a folder at or under its
  * root. A path that matches more than one selector must be allowed for each of them, and its pattern is the first
  * one that does not allow it. An authorization of selector
- * changes in `text` allows every path.
+ * changes in `text` allows every path. `added`, such as `config.protected`, protects more paths: a file, a folder with
+ * all its files, or a pattern where `*` is any text in one name and `**` is any text, also with slashes.
  */
-declare function trippedOf(paths: readonly string[], text: string): { path: string; pattern: string }[];
+declare function trippedOf(paths: readonly string[], text: string, added?: readonly string[]): { path: string; pattern: string }[];
 
 /**
  * Reviews the change from `start` in rounds, judges it, and when the judge rejects it, fixes its findings once, then
  * reviews and judges again. `status` is `done` when the judge passed it, or with `judge: false` when the review did, else that of the loop or `rejected`. At each
- * end, the branch is one commit since `start`, with `message`, or that of the last fix.
+ * end, the branch is one commit since `start`, with `message`, or that of the last fix. Without `rounds`, `rounds` of
+ * `config.json` counts, else 3.
  */
 declare function finishBranch(
 	intent: string,
 	start: string,
-	rounds: number,
+	rounds: number | undefined,
 	message: string,
 	options?: { judge?: boolean },
 ): Promise<{
