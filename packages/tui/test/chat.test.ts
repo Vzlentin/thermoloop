@@ -61,6 +61,43 @@ describe("the transcript", () => {
 		await untilShown(chat, "b.ts");
 	});
 
+	it("writes no control sequence of a tool output to the terminal", async () => {
+		const sequences = [
+			`${ESC}[1A`,
+			`${ESC}[?25l`,
+			`${ESC}[?1049l`,
+			`${ESC}[2 q`,
+			`${ESC}[31m`,
+			`${ESC}c`,
+			`${ESC}7`,
+			`${ESC}(0`,
+			`${ESC}]0;title\x07`,
+			`${ESC}]0;title${ESC}\\`,
+			`${ESC}P1$r${ESC}\\`,
+			"\x9b1A",
+			"\b",
+			"\x07",
+		];
+
+		const output = [...sequences.map((sequence, index) => `<${index}${sequence}>`), "10%\r20%\r\nend", `cut${ESC}[1`];
+		const chat = showChat(view([user(1, "Go"), bashCall(2, "c", "build"), toolResult(3, "c", output.join("\n"))]));
+
+		await untilShown(chat, "build");
+		chat.send(CTRL_O);
+		await untilShown(chat, "cut");
+		// pi-tui ends each row with a reset of its own.
+		const rows = chat.styled().map((row) => row.trim().replace(`${ESC}[0m${ESC}]8;;\x07`, ""));
+		const first = rows.findIndex((row) => row.startsWith("<0"));
+
+		expect(rows.slice(first, first + output.length + 2)).toEqual([
+			...sequences.map((_, index) => `<${index}>`),
+			"10%",
+			"20%",
+			"end",
+			"cut",
+		]);
+	});
+
 	it("unfolds the thinking and the tool calls on /expand", async () => {
 		const chat = showChat(view(TURN));
 

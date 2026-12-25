@@ -9,5 +9,12 @@ export function firstLine(markdown: string): string {
 
 /** Markdown without the marks of titles, bold words and code. Each other character stays, as in `6 * 7` and `#12`. */
 export function plain(markdown: string): string {
-	return markdown.replaceAll(/^#+ /gm, "").replaceAll(/(\*\*|`)(\S.*?)\1/g, "$2");
+	return unmarked(markdown.replaceAll(/^#+ /gm, ""));
+}
+
+/** Bold text can have code in it. Code is literal, so its stars stay. */
+function unmarked(text: string): string {
+	return text.replaceAll(/(\*\*|`)(\S.*?)\1/g, (_, mark: string, inner: string) =>
+		mark === "**" ? unmarked(inner) : inner,
+	);
 }
