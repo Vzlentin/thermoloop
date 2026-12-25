@@ -60,7 +60,7 @@ export async function newWorktree(at: Env, request: WorktreeRequest): Promise<Wo
 	const { repository, cloned } = await sourceOf(at, request);
 
 	try {
-		const name = branch ?? `${workflow}/${folder}`;
+		const name = branch ?? `${prefixOf(workflow)}/${folder}`;
 		const path = await freePath(at, repository, folder);
 		const start = await commitOf(at, repository, cloned ? `refs/remotes/origin/${base}` : base);
 
@@ -74,6 +74,13 @@ export async function newWorktree(at: Env, request: WorktreeRequest): Promise<Wo
 		await discardClone(at, { repository, cloned });
 		throw error;
 	}
+}
+
+/** The first part of a default branch: the name of the workflow, or of its file when a path starts it. */
+function prefixOf(workflow: string): string {
+	const name = basename(workflow).replace(/\.js$/, "");
+
+	return name.replace(/[^\p{L}\p{M}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "") || "run";
 }
 
 /** The repository of `cwd`, or the one that `repo` names: a local path, or a GitHub repository to clone. */

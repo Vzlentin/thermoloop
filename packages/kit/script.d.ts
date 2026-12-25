@@ -366,8 +366,8 @@ declare function deletedTests(
  * `.workflows/`, the root files `vite.config.ts`, `AGENTS.md` and `tear.pins.json`, and the `*.tear.ts` and `*.system.ts` files of any folder.
  * A word of `text` allows a path when it is the path, the pattern, or for a folder pattern a folder at or under its
  * root. A path that matches more than one selector must be allowed for each of them, and its pattern is the first
- * one that does not allow it. An authorization of selector
- * changes in `text` allows every path. `added`, such as `config.protected`, protects more paths: a file, a folder with
+ * one that does not allow it. A word with a bracket or a comma inside names that path only. An authorization of selector
+ * changes in `text` allows every path, unless a negation comes anywhere before one. `added`, such as `config.protected`, protects more paths: a file, a folder with
  * all its files, or a pattern where `*` is any text in one name and `**` is any text, also with slashes.
  */
 declare function trippedOf(paths: readonly string[], text: string, added?: readonly string[]): { path: string; pattern: string }[];

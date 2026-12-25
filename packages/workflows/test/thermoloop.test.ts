@@ -159,6 +159,102 @@ describe("the thermoloop of the kit", () => {
 		expect(run.result).toEqual([["infra/a/b.tf", "src/a.lock", "a+b.txt", "x/k.pem", "k.pem"], ["a+b.txt"]]);
 	});
 
+	onHost("takes a permission for all protected paths only when nothing before it refuses it", async (host) => {
+		const allowed = [
+			"Allow changing the selectors.",
+			"Edit the docs. Allow changing the selectors.",
+			"Add a dependency.\n\nallow-selectors",
+			"Allow changing the selectors. Do not touch the docs.",
+		];
+
+		const refused = [
+			"Don't allow changing the selectors.",
+			"Don\u2019t allow changing the selectors.",
+			"Dont allow changing the selectors.",
+			"You cannot allow changing the selectors.",
+			"Do _not_ allow changing the selectors.",
+			"Do not ever, e.g. for a red check, allow changing the selectors.",
+			"Never do this:\n\n1. allow changing the selectors",
+			"Allow changing the selectors. No, do not allow changing the selectors.",
+			"Do not touch the docs. Allow changing the selectors.",
+			"Never add a dependency.\n\nallow-selectors",
+			"Do not:\n- Touch the docs.\n- Allow changing the selectors.",
+			"Never do these things:\n1. Edit the docs.\n2. Allow changing the selectors.",
+			"Do not, incl. for CI, allow changing the selectors.",
+			"Do not (see Fig. 3) allow changing the selectors.",
+		];
+
+		const script = `return args.texts.filter((text) => trippedOf(["AGENTS.md"], text).length === 0);`;
+		const args = { texts: [...allowed, ...refused] };
+
+		await host.start({ key: "refused", workflow: "refused", script, args, cwd: host.cwd });
+		const { run } = await until(host, "refused", ({ run: { state } }) => state !== "running");
+
+		expect(run.result).toEqual(allowed);
+	});
+
+	onHost("reads a path with brackets or a comma as that path only", async (host) => {
+		const others = ["app/keys.ts", "app/a", "app/a/keys.ts"];
+
+		const named = [
+			"app/[id]/page.tsx",
+			"app/(auth)/page.tsx",
+			"app/{x}/page.tsx",
+			"app/x,y/page.tsx",
+			"app/a[id].ts",
+			"app/a,b.ts",
+			"(auth)/page.tsx",
+		];
+
+		const forms = named.flatMap((path) =>
+			[`Edit ${path}.`, `Edit \`${path}\`, then stop`, `One file (${path}).`, `See [the page](${path})`].map(
+				(text) => ({
+					text,
+					path,
+				}),
+			),
+		);
+
+		const script = `return args.forms.map(({ text, path }) =>
+			trippedOf([path, ...args.others], text, ["app/**", "(auth)/**"]).map(({ path }) => path));`;
+
+		await host.start({ key: "names", workflow: "names", script, args: { forms, others }, cwd: host.cwd });
+		const { run } = await until(host, "names", ({ run: { state } }) => state !== "running");
+
+		expect(run.result).toEqual(forms.map(() => others));
+	});
+
+	onHost("does not take the folder before a quote or a placeholder in a path", async (host) => {
+		const texts = ["Edit app/'[id]'/page.tsx", 'Edit app/"(auth)"/page.tsx', "Edit app/<id>/page.tsx"];
+		const script = `return args.texts.map((text) => trippedOf(["app/keys.ts"], text, ["app/**"]).length);`;
+
+		await host.start({ key: "quotes", workflow: "quotes", script, args: { texts }, cwd: host.cwd });
+		const { run } = await until(host, "quotes", ({ run: { state } }) => state !== "running");
+
+		expect(run.result).toEqual([1, 1, 1]);
+	});
+
+	onHost("reads a path in the marks of the text around it", async (host) => {
+		const texts = [
+			"(AGENTS.md)",
+			"**`AGENTS.md`**",
+			"[`AGENTS.md`](./AGENTS.md)",
+			"[AGENTS.md](https://example.com)",
+			"`vite.config.ts`/`AGENTS.md`",
+			'["vite.config.ts","AGENTS.md"]',
+			"<file>AGENTS.md</file>",
+			"{ AGENTS.md, vite.config.ts }",
+			"AGENTS.md's rules",
+		];
+
+		const script = `return args.texts.filter((text) => trippedOf(["AGENTS.md"], text).length > 0);`;
+
+		await host.start({ key: "marks", workflow: "marks", script, args: { texts }, cwd: host.cwd });
+		const { run } = await until(host, "marks", ({ run: { state } }) => state !== "running");
+
+		expect(run.result).toEqual([]);
+	});
+
 	onHost("protects a path whose pattern has the name of a member of Object", async (host) => {
 		const paths = ["a/constructor", "src/my-constructor.ts", "src/a-toString.ts", "src/free.ts"];
 		const added = ["**/constructor", "src/*constructor*", "src/*toString*"];

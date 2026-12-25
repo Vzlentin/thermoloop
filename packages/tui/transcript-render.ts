@@ -1,4 +1,4 @@
-import { stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Frame } from "./density.ts";
 import { markdownLines } from "./markdown.ts";
 import { type Mark, markedRow } from "./marks.ts";
@@ -17,9 +17,34 @@ function indentLines(lines: readonly string[], indent: number): string[] {
 	return lines.map((line) => (line.length === 0 ? "" : pad + line));
 }
 
-/** Tool or thinking text as plain lines: terminal sequences stripped, tabs expanded, trailing blank lines dropped. */
+/**
+ * A terminal sequence: a string such as OSC up to its end on the same line, a CSI, or another escape. One that is cut
+ * off matches as far as it goes. `stripTerminalSequences` of pi-tui knows only the sequences that pi-tui writes.
+ */
+const SEQUENCE = new RegExp(
+	[
+		"(?:\\x1b[\\]PX^_]|[\\x90\\x98\\x9d-\\x9f])[^\\x07\\x1b\\x9c\\n]*(?:\\x07|\\x1b\\\\|\\x9c)",
+		"(?:\\x1b\\[|\\x9b)[0-?]*[ -/]*[@-~]?",
+		"\\x1b[ -/]*[0-~]?",
+	].join("|"),
+	"g",
+);
+
+/** The control characters that a line cannot show. */
+const CONTROL = /(?![\n\t])\p{Cc}/gu;
+
+/**
+ * Tool or thinking text as plain lines: terminal sequences and control characters stripped, tabs expanded, trailing
+ * blank lines dropped. A carriage return ends a line, so each state of a progress bar has its own.
+ */
 function plainLines(text: string): string[] {
-	const lines = stripTerminalSequences(text).replaceAll("\t", "  ").trimEnd().split("\n");
+	const lines = text
+		.replace(SEQUENCE, "")
+		.replace(/\r*\n|\r+/g, "\n")
+		.replace(CONTROL, "")
+		.replaceAll("\t", "  ")
+		.trimEnd()
+		.split("\n");
 
 	return lines.length === 1 && lines[0] === "" ? [] : lines;
 }

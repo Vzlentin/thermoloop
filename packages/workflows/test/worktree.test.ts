@@ -61,6 +61,21 @@ describe("the worktree of a run", () => {
 		await expect(ensureWorktree(at, other)).rejects.toThrow(other.path);
 	});
 
+	for (const [workflow, branch] of [
+		["./mine.js", "mine/fix-1"],
+		["../x/mine.js", "mine/fix-1"],
+		["/abs/mine.js", "mine/fix-1"],
+		[".workflows/scripts/my script.v2.js", "my-script-v2/fix-1"],
+		["./.js", "run/fix-1"],
+	] as const) {
+		it(`starts ${workflow} on the default branch ${branch}`, async () => {
+			const worktree = await newWorktree(at, { ...request(), workflow });
+
+			await ensureWorktree(at, worktree);
+			expect(git(worktree.path, "branch", "--show-current")).toBe(branch);
+		});
+	}
+
 	it("makes its own worktree again that a kill left half made", async () => {
 		const worktree = await newWorktree(at, request());
 

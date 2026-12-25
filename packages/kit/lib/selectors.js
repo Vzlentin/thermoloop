@@ -26,16 +26,53 @@ const GLOB = new Map([
 	["*", "[^/]*"],
 ]);
 
-/** A work item that says this, with no `not`, `no`, `never` or `n't` before it, allows a change to any selector. */
-const AUTHORIZED =
-	/(?<!(?:\bnot|\bno|\bnever|n't)\s+)(?:\ballow-(?:selectors|germline)\b|\b(?:allow|authori[sz]e|permit)\s+(?:changing|editing|modifying|changes\s+to|edits\s+to)\s+(?:the\s+)?(?:selectors|germline)\b|\b(?:allow|authori[sz]e|permit)\s+(?:the\s+)?(?:selector|germline)\s+(?:changes|edits)\b)/i;
+/** The words that allow a change to any selector. */
+const PERMISSION =
+	/\ballow-(?:selectors|germline)\b|\b(?:allow|authori[sz]e|permit)\s+(?:changing|editing|modifying|changes\s+to|edits\s+to)\s+(?:the\s+)?(?:selectors|germline)\b|\b(?:allow|authori[sz]e|permit)\s+(?:the\s+)?(?:selector|germline)\s+(?:changes|edits)\b/gi;
 
-/** The path tokens of the work item: words cut at spaces, quotes and brackets, without trailing punctuation and `./`. */
+/** A word that refuses each permission after it, with any apostrophe that a keyboard gives, or none. */
+const NEGATION =
+	/n['’‘ʼ′´`]t(?![a-z])|(?<![a-z])(?:not|cannot|no|nor|never|neither|none|nobody|nothing|without|refuses?|forbids?|(?:do|does|did|ca|wo|must|should|would|could|is|are)nt)(?![a-z])/i;
+
+/**
+ * True when the work item allows a change to any selector, with no negation anywhere before the last permission. The
+ * reach of a negation is not clear from the text: a list or an abbreviation has points inside one refusal.
+ */
+function allowsAll(text) {
+	const last = [...text.matchAll(PERMISSION)].at(-1);
+
+	return last !== undefined && !NEGATION.test(text.slice(0, last.index));
+}
+
+/**
+ * What ends a word of the work item: a space, a quote, `<`, `>`, `;`, or the middle of a Markdown link. A quote or `<`
+ * in a path, as in `app/'[id]'/page.tsx` or `app/<id>`, ends none, because `app/` alone would name the whole folder.
+ */
+const WORD_END = /[\s>;]|\]\(|[`'"<](?![\w[({])|(?<![\w\])}.-]\/)[`'"<]/;
+
+/**
+ * The path tokens of the work item. A bracket or a comma can be of the path or of the text around it, so each word
+ * counts with and without those at its ends. One inside a word is always of the path.
+ */
 function tokensOf(text) {
 	return text
-		.split(/[\s`'"()[\]{}<>,;]+/)
-		.map((word) => word.replace(/[.:!?]+$/, "").replace(/^\.\//, ""))
+		.split(WORD_END)
+		.flatMap((word) => peelsOf(word, /^[[\](){},]/, (rest) => rest.slice(1)))
+		.flatMap((word) => peelsOf(word, /[\])},.:!?]$/, (rest) => rest.slice(0, -1)))
+		.map((word) => word.replace(/^\.\//, ""))
 		.filter((word) => word !== "");
+}
+
+/** The word, and what is left after each `peel` while `edge` matches. */
+function peelsOf(word, edge, peel) {
+	const peels = [word];
+
+	for (let rest = word; edge.test(rest); ) {
+		rest = peel(rest);
+		peels.push(rest);
+	}
+
+	return peels;
 }
 
 /**
@@ -96,7 +133,7 @@ function names(token, path, selector) {
  * than one selector must be allowed for each of them. `added` are patterns that protect more paths.
  */
 function trippedOf(paths, text, added = []) {
-	if (AUTHORIZED.test(text)) return [];
+	if (allowsAll(text)) return [];
 
 	const tokens = tokensOf(text);
 	const selectors = [...SELECTORS, ...added.map(selectorOf)];
