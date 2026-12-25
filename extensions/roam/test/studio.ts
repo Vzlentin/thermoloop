@@ -105,12 +105,13 @@ async function endDaemons(file: string): Promise<void> {
 
 	for (const pid of daemons.filter((line) => line !== "").map(Number)) {
 		if (!isDaemon(pid)) continue;
-		process.kill(pid, "SIGSTOP");
+		signalUnlessEnded(pid, "SIGSTOP");
 		const commands = childrenOf(pid);
 
-		process.kill(pid, "SIGKILL");
+		signalUnlessEnded(pid, "SIGKILL");
 
-		for (const command of commands) killGroup(command);
+		// Each command leads a process group of its own.
+		for (const command of commands) signalUnlessEnded(-command, "SIGKILL");
 
 		while (isDaemon(pid)) await delay(20);
 	}
@@ -126,10 +127,10 @@ function childrenOf(pid: number): number[] {
 	});
 }
 
-/** Kills a command, which leads a process group of its own, unless it ended. */
-function killGroup(pid: number): void {
+/** Sends the signal to a process, or to the group `-pid`, unless it ended. */
+function signalUnlessEnded(pid: number, signal: NodeJS.Signals): void {
 	try {
-		process.kill(-pid, "SIGKILL");
+		process.kill(pid, signal);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
 	}

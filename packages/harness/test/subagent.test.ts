@@ -23,7 +23,7 @@ import { Push } from "../host/push.ts";
 import { ChildRecords } from "../host/records.ts";
 import type { Host } from "../host/run.ts";
 import { subagentTool } from "../host/tools.ts";
-import { entriesPath, setEntry } from "../protocol/entries.ts";
+import { setEntry } from "../protocol/entries.ts";
 import { statePaths } from "../protocol/paths.ts";
 import { onLines } from "../protocol/requests.ts";
 import { runTool, type Send, type ToolArgs } from "../tool.ts";
@@ -1405,8 +1405,10 @@ describe("subagent", () => {
 
 	it("warns about an entry whose module does not exist, and skips it", async () => {
 		const module = join(root, "gone", "entry.ts");
-		setEntry("gone", module);
 		process.env.XDG_STATE_HOME = join(root, "state-gone");
+		// The suite host closes when its own entries.json changes.
+		process.env.XDG_CONFIG_HOME = join(root, "config-gone");
+		setEntry("gone", module);
 		const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 
 		try {
@@ -1416,15 +1418,16 @@ describe("subagent", () => {
 		} finally {
 			stderr.mockRestore();
 			process.env.XDG_STATE_HOME = join(root, "state");
-			await rm(entriesPath());
+			process.env.XDG_CONFIG_HOME = join(root, "config");
 		}
 	});
 
 	it("refuses to start with an entry that returns an invalid result", async () => {
 		const module = join(root, "bad-entry.mjs");
 		await writeFile(module, 'export default () => ({ extensions: "x", close: async () => {} });\n');
-		setEntry("bad", module);
 		process.env.XDG_STATE_HOME = join(root, "state-bad");
+		process.env.XDG_CONFIG_HOME = join(root, "config-bad");
+		setEntry("bad", module);
 
 		try {
 			await expect(startHost()).rejects.toThrow(
@@ -1432,7 +1435,7 @@ describe("subagent", () => {
 			);
 		} finally {
 			process.env.XDG_STATE_HOME = join(root, "state");
-			await rm(entriesPath());
+			process.env.XDG_CONFIG_HOME = join(root, "config");
 		}
 	});
 
