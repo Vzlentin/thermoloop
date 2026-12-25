@@ -56,8 +56,10 @@ A project can have more. Give only the args that the workflow needs or that the 
 ## Answer a question
 
 A message gives the key of the run, the id of the question and its text. When the `chief-of-staff` skill is loaded, it
-says who answers. Else show the question to the person, and answer with his words, not yours:
+says who answers. Else answer what the person or the repository already settled, and tell the person what you answered.
+Ask him the rest, and answer that with his words, not yours. The recommendation of a run settles nothing. A question
+takes one answer, so wait until you have all its parts:
 
 ```json
-{ "answer": { "key": "<key>", "question": <id>, "text": "<his answer>" } }
+{ "answer": { "key": "<key>", "question": <id>, "text": "<the answer>" } }
 ```

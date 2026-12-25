@@ -37,7 +37,7 @@ const VERB_NAMES = Object.keys(VERBS) as VerbName[];
 const DESCRIPTION = `Start and follow workflow runs of this project. Give exactly one of ${VERB_NAMES.join(", ")}.
 - start: a new run of \`workflow\` under a \`key\` that you make up. The same key gives the same run. It answers at once. When the run ends or asks a question, a message comes to this chat.
 - list: the runs of all folders, newest first, each with the \`folder\` that started it. show: one run, with its steps and its log.
-- answer: the open question of a run, with the words of the person.
+- answer: the open question of a run.
 - stop: ends a run.`;
 
 /** The Pi extension of the workflows: the `workflow` tool, `/workflows`, and the runs that come back to their chat. */
