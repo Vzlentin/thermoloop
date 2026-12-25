@@ -12,6 +12,10 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -19,13 +23,20 @@ jobs:
           node-version: 26.15.1
           cache: npm
       - run: npm ci
-      - run: npm run check
-      - run: npm test
-      - run: npm run pack
+      # the tests of shard 2 take less time
+      - if: matrix.shard == 2
+        run: npm run check
+      - run: npm test -- --shard=${{ matrix.shard }}/2
+      - if: matrix.shard == 2
+        run: npm run pack
 
   roam:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -35,3 +46,5 @@ jobs:
       - run: npm ci
       - run: npm run check:roam
       - run: npm run test:roam
+        env:
+          SHARD: ${{ matrix.shard }}/2
