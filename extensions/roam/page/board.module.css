@@ -203,3 +203,48 @@
 	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
 	background: var(--semantic-color-background-fill-secondary-warning);
 }
+
+.needs {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary-warning);
+}
+
+.needRows {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	margin: 0;
+	padding: 0;
+	font: var(--semantic-typography-ui-primary);
+	list-style: none;
+	overflow-wrap: anywhere;
+}
+
+.needRows a {
+	color: inherit;
+}
+
+.calm {
+	color: var(--semantic-color-text-secondary);
+}
+
+.note {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	overflow-wrap: anywhere;
+	text-decoration: none;
+}
+
+.note:hover {
+	text-decoration: underline;
+}
+
+.note[data-asks] {
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	background: var(--semantic-color-background-fill-secondary-warning);
+	color: var(--semantic-color-text-primary);
+}

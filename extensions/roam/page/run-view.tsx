@@ -53,16 +53,25 @@ const STATES = {
 	stopped: { semantic: "neutral", word: "stateStopped" },
 } as const;
 
+const HELD = { semantic: "neutral", word: "stateHeld" } as const;
+
 /**
- * How the run is. One that waits for a machine says so by its name. `short` is the word of one that did not do what it
+ * How the run is. One whose question the chat has says so. One that waits for a machine says so by its name. `short` is the word of one that did not do what it
  * was asked for.
  */
-export function State({ run }: { readonly run: Pick<RunLine, "state" | "short" | "waitsFor"> }) {
+export function State({
+	run,
+	calm = false,
+}: {
+	readonly run: Pick<RunLine, "state" | "short" | "waitsFor" | "held">;
+	/** Without a color that calls the person, because a chat has the run in hand. */
+	readonly calm?: boolean;
+}) {
 	const { t } = useMessages(messages);
-	const { semantic, word } = STATES[run.state];
+	const { semantic, word } = run.held === true ? HELD : STATES[run.state];
 
 	return (
-		<Chip.Root semantic={run.short === undefined ? semantic : "warning"} variant="soft">
+		<Chip.Root semantic={calm ? "neutral" : run.short === undefined ? semantic : "warning"} variant="soft">
 			{run.state === "running" && run.waitsFor === undefined ? (
 				<Chip.Icon>
 					<WorkingMark working />

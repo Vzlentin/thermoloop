@@ -118,12 +118,14 @@ it("says why a run without a card does not start, and starts it with the same pr
 		await assert.rejects(startRun(host, { ...input, id: uuidv7() }), /No model is available/);
 	}));
 
-it("lets an agent add a card, and nothing else on the board", () =>
+it("lets an agent add a card to any project, and never edit, move, delete, start or land one", () =>
 	onRoam(async (host) => {
 		const home = await makeProject(host);
 		const work = await makeProject(host, undefined, "Work");
 		const chat = await makeSession(host, home);
 		const prompts: string[] = [];
+
+		const BOARD = "vzlentin__thermoloop__board";
 
 		// The five verbs, and the tools that Pi Roam makes for the switches of a place.
 		const known = ["start", "list", "show", "answer", "stop", "make", "config", "switch"].map((name) =>
@@ -138,11 +140,11 @@ it("lets an agent add a card, and nothing else on the board", () =>
 			return prompt.includes("Go.")
 				? {
 						script: `const own = Object.keys(tools).filter((name) => name.startsWith("vzlentin__thermoloop__"));
-const others = own.filter((name) => !${JSON.stringify(known)}.includes(name));
-if (others.length !== 1) return "OTHERS " + JSON.stringify(others);
-const add = (project) => tools[others[0]]({ ...${JSON.stringify(text)}, project });
+const others = own.filter((name) => !${JSON.stringify(known)}.includes(name)).sort();
+if (others.join() !== ${JSON.stringify(["add", "ask", "list", "update"].map((name) => `${BOARD}__${name}`).join())}) return "OTHERS " + others;
+const add = (project) => tools.${BOARD}__add({ ...${JSON.stringify(text)}, project });
 await add("Work").catch(() => add(${JSON.stringify(work)}));
-await tools[others[0]]({ title: "Think", text: "" });
+await tools.${BOARD}__add({ title: "Think", text: "" });
 return "ADDED";`,
 					}
 				: { text: "Done." };
@@ -152,7 +154,7 @@ return "ADDED";`,
 			async () => prompts.length,
 			(count) => count === 2,
 		);
-		assert.match(prompts[1] ?? "", /ADDED/, "one tool beside the verbs, which adds the card");
+		assert.match(prompts[1] ?? "", /ADDED/);
 		const cards = (await cardsOf(host)).toSorted((a, b) => a.order - b.order);
 		const [card] = cards;
 

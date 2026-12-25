@@ -48,6 +48,13 @@ export type Flows = Pick<SharedFlows, "extension" | "verbs"> & {
 		harness: Durable.Harness,
 		context: Context,
 	): Promise<RequestId | null>;
+	/** Ends the hold of a chat on an open question. False when no chat holds it. */
+	letGo(
+		question: Pick<Question, "run" | "id">,
+		how: "ask" | "decline",
+		harness: Durable.Harness,
+		context: Context,
+	): Promise<boolean>;
 };
 
 export function flowsOf(sources: Sources): Flows {
@@ -73,6 +80,7 @@ export function flowsOf(sources: Sources): Flows {
 		verbs,
 		recheckQuestions: questions.recheck,
 		requestOf: questions.requestOf,
+		letGo: questions.letGo,
 		extension: {
 			...extension,
 			tools: [...(extension.tools ?? []), agentTool(sources)],

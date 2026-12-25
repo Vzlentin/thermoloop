@@ -1,5 +1,5 @@
-// The five verbs and a new card of the board as tools of the agents, behind code mode.
-import { agentTool, type Context, type JsonValue, obj } from "@earendil-works/pi-roam/v1";
+// The five verbs and the tools of the board as tools of the agents, behind code mode.
+import { agentTool, arr, type Context, type JsonValue, obj, str } from "@earendil-works/pi-roam/v1";
 import { conversationId, conversationKey, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { chord, type ToolExecutionApi } from "@earendil-works/pi-roam/v1/worker";
 import {
@@ -13,7 +13,11 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import type { VerbName } from "../../../packages/workflows/verbs.ts";
 import {
+	AskedOf,
 	BoardKind,
+	Card,
+	CardUpdate,
+	CHAT_FIRST_MINUTES,
 	NewCard,
 	RunEntry,
 	Runs,
@@ -82,33 +86,82 @@ export function verbTools(sources: Sources): readonly CodeModeTool[] {
 	];
 }
 
-/** The one tool of the board, for an agent that may add a card. */
-export function addsCard(board: HeldThing<typeof BoardKind> | undefined): HarnessPart {
-	if (board?.granted.has("addCard") !== true) return {};
+/** The tools of the board, each for an agent that may use it. */
+export function boardTools(board: HeldThing<typeof BoardKind> | undefined): HarnessPart {
+	if (board === undefined) return {};
+	const { thing, granted } = board;
 
 	return {
-		description: "The board of the person, with the work to do.",
-		tools: [
-			defineTool({
-				name: agentTool(BoardKind.name, "add"),
-				description:
-					"Adds a card to To do on the board. Use it only when the person asks for a card. A run can get `title` and " +
-					`\`text\` as its task, so \`text\` says what must be true when the work is done. \`project\` is the id of a project, the ${WORKSPACE_FROM}. ` +
-					"Leave it out when the person names none.",
-				parameters: NewCard,
-				structuredOutputSchema: obj({}),
-				execute: async (card, _api, context) => {
-					await chord(
-						async (ctx) => (await getThingWith(BoardKind, board.thing, "addCard", ctx)).add(card, ctx),
-						context,
-					);
-
-					return answered({});
-				},
-			}),
-		],
+		description: "The board of the person: the work to do, and how far it is.",
+		tools: [...(granted.has("addCard") ? [addTool(thing)] : []), ...(granted.has("drive") ? driveTools(thing) : [])],
 	};
 }
+
+type BoardThing = HeldThing<typeof BoardKind>["thing"];
+
+const addTool = (thing: BoardThing) =>
+	defineTool({
+		name: agentTool(BoardKind.name, "add"),
+		description:
+			"Adds a card to To do on the board, and gives its id. Use it when the person asks for a card, or gave you work to " +
+			"drive that has more than one part: one card for each part. A run can get `title` and `text` as its task, so " +
+			`\`text\` says what must be true when the work is done. \`project\` is the id of a project, the ${WORKSPACE_FROM}. ` +
+			"Leave it out when the person names none, but give your own project to a card that you drive.",
+		parameters: NewCard,
+		structuredOutputSchema: obj({ id: str() }),
+		execute: async (card, _api, context) =>
+			answered({
+				id: await chord(async (ctx) => (await getThingWith(BoardKind, thing, "addCard", ctx)).add(card, ctx), context),
+			}),
+	});
+
+const driveTools = (thing: BoardThing) => [
+	defineTool({
+		name: agentTool(BoardKind.name, "list"),
+		description:
+			"Lists the cards of your project. `run` is the run that a card follows, and `note` is what a chat last said on it.",
+		parameters: obj({}),
+		structuredOutputSchema: obj({ cards: arr(Card) }),
+		replay: "safe",
+		execute: async (_input, _api, context) =>
+			answered({
+				cards: await chord(async (ctx) => (await getThingWith(BoardKind, thing, "drive", ctx)).list({}, ctx), context),
+			}),
+	}),
+	defineTool({
+		name: agentTool(BoardKind.name, "update"),
+		description:
+			"Says on a card of your project how its work goes. The person reads the board in place of your chat, so keep the " +
+			"cards of the work that you drive true. `run` is the key of a run that you started: the card then follows it, and a " +
+			"later run takes the place of one that ended. `column` is for what no run tells, such as `done` once you checked " +
+			"the result and it is where it belongs. `note` is one plain sentence, such as what you do about a run that failed. " +
+			"The board then shows the card as in your hands. With `asks: true` it shows the card under what needs the person, " +
+			"so the sentence says what he has to do or decide. A new state of the run takes the note away, and so does null. " +
+			`A run that ended without a note is for the person after ${CHAT_FIRST_MINUTES} minutes. ` +
+			"The title and the text of a card are his.",
+		parameters: CardUpdate,
+		structuredOutputSchema: obj({}),
+		replay: "safe",
+		execute: async (update, _api, context) => {
+			await chord(async (ctx) => (await getThingWith(BoardKind, thing, "drive", ctx)).update(update, ctx), context);
+
+			return answered({});
+		},
+	}),
+	defineTool({
+		name: agentTool(BoardKind.name, "ask"),
+		description:
+			"Gives the person the open question of a run that this chat started, in his Inbox and on the board. Use it only " +
+			"when the question is his to decide. `question` is the `question.id` of the run.",
+		parameters: AskedOf,
+		structuredOutputSchema: obj({}),
+		execute: async (asked, _api, context) => {
+			await chord(async (ctx) => (await getThingWith(BoardKind, thing, "drive", ctx)).ask(asked, ctx), context);
+
+			return answered({});
+		},
+	}),
+];
 
 function verbTool<V extends VerbName>(
 	verb: V,

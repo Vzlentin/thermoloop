@@ -31,7 +31,7 @@ import { thermoloopPlugin } from "./plugin.ts";
 import { type Flows, flowsOf } from "./session/flows.ts";
 import { type Reports, reportRuns } from "./session/reports.ts";
 import type { Sources } from "./session/sources.ts";
-import { addsCard, DESCRIPTION, verbTools } from "./session/tools.ts";
+import { boardTools, DESCRIPTION, verbTools } from "./session/tools.ts";
 
 /** The workflows of this worker, and the reports of its open harness. */
 type Installed = { readonly flows: Flows; readonly reports: Reports; readonly open: OpenHarness };
@@ -43,7 +43,7 @@ const InstalledRuns = thermoloopPlugin.registry<Installed | undefined, Installed
 
 export default defineFacet((host, self) => {
 	switchesTools(self, WorkflowsKind, { description: DESCRIPTION, names: VERB_SWITCHES, seed: "Workflows" });
-	thingHarness(self, BoardKind, ([board]) => addsCard(board));
+	thingHarness(self, BoardKind, ([board]) => boardTools(board));
 	host.serve(InstalledRuns, { compose: (table) => table[0]?.value });
 
 	contribute(host, thermoloopPlugin.id("runs"), (part) => {
@@ -156,6 +156,8 @@ export default defineFacet((host, self) => {
 				patch: (input, ctx) => call(({ flows, open }) => said(flows.verbs.patch(input, open.durable, ctx), ctx), ctx),
 				requestOf: ({ key, question }, ctx) =>
 					call(({ flows, open }) => flows.requestOf({ run: key, id: question }, open.durable, ctx), ctx),
+				letGo: ({ key, question, how }, ctx) =>
+					call(({ flows, open }) => flows.letGo({ run: key, id: question }, how, open.durable, ctx), ctx),
 				clean: (input, ctx) =>
 					call(async ({ flows, open }) => {
 						const runs = await flows.verbs.list({}, open.durable, ctx);
