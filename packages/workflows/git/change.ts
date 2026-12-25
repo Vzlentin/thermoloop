@@ -72,12 +72,20 @@ export async function readPatch(
 
 	if (file === undefined) return undefined;
 	const paths = file.previous === undefined ? [path] : [file.previous, path];
-	const settings = ["--literal-pathspecs", "-c", "core.quotePath=false"];
-	const text = await git(at, repository, ...settings, ...DIFF, "-p", range.from, range.to, "--", ...paths);
+	const command = ["-c", "core.quotePath=false", ...DIFF, "-p", range.from, range.to, "--", ...paths.map(onlyFile)];
+	const text = await git(at, repository, ...command);
 
 	if (text.length > PATCH_CHARS) return { text: text.slice(0, text.lastIndexOf("\n", PATCH_CHARS)), cut: true };
 
 	return { text, cut: false, ...(file.binary === true ? { binary: true } : {}) };
+}
+
+/**
+ * The pathspec of the file `path` alone. A literal one also matches all below a folder `path`. A glob matches whole paths,
+ * and Git reads it as a glob only when it has a special character, so the first character always has its backslash.
+ */
+function onlyFile(path: string): string {
+	return `:(glob)${path.replace(/^.|[*?[\\]/gsu, "\\$&")}`;
 }
 
 /** The commits of the change, or undefined when the repository does not have them. */

@@ -61,6 +61,29 @@ it("gives the change of a branch that a land squashed and deleted", async () => 
 	});
 });
 
+it("gives the diff of one file alone when a file and a folder swap places", async () => {
+	await write(join(host.cwd, "file"), "old\n");
+	await write(join(host.cwd, "folder/[old].txt"), "old\n");
+	git("add", "-A");
+	git("commit", "-q", "-m", "chore: add a file and a folder");
+
+	await work(
+		"swap",
+		`export const meta = { args: { file: { type: "string" } }, worktree: true, exit: { done: 0 } };
+await sh("rm -r file folder && mkdir file && echo new > file/new.txt && echo other > folder");
+await sh("git add -A && git commit -q -m 'feat: swap'");
+return { status: "done" };`,
+	);
+
+	const paths = ["file", "file/new.txt", "folder", "folder/[old].txt"];
+
+	const headers = await Promise.all(
+		paths.map(async (path) => (await host.person.patch({ key: "swap", path })).text.match(/^diff --git .*$/gm)),
+	);
+
+	expect(headers).toEqual(paths.map((path) => [`diff --git a/${path} b/${path}`]));
+});
+
 it("removes the worktrees of one run and its child runs, and of no other run", async () => {
 	git("branch", "side");
 	const other = await work("other");

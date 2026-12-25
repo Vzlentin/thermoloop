@@ -10,6 +10,7 @@ type PassedOn = never[];
 interface MarkdownNode extends Component {
 	text: string;
 	cachedTokens?: WeakRef<{ tokens: Token[] }>;
+	renderBlock(block: { width: number }, ...rest: PassedOn): void;
 	renderToken(token: Token, ...rest: PassedOn): string[];
 }
 
@@ -53,7 +54,14 @@ function mark(id: number, edge: "s" | "e"): string {
 const isString = compile(str()).check;
 
 function isMarkdown(node: Component): node is MarkdownNode {
-	return "renderToken" in node && node.renderToken instanceof Function && "text" in node && isString(node.text);
+	return (
+		"renderToken" in node &&
+		node.renderToken instanceof Function &&
+		"renderBlock" in node &&
+		node.renderBlock instanceof Function &&
+		"text" in node &&
+		isString(node.text)
+	);
 }
 
 /** The rows from the first row that shows text to the last one, or undefined when no row shows text. */
@@ -119,6 +127,17 @@ export function markdownSegments(markdown: MarkdownText, width: number): Segment
 		return marked;
 	};
 
+	const renderBlock = node.renderBlock.bind(node);
+
+	// pi-tui gives top-level blocks with the same source one render, and after an update of the text also one token.
+	// A block with no valid width renders again for each copy, and a lex without the earlier blocks gives each its token.
+	node.renderBlock = (block, ...rest) => {
+		renderBlock(block, ...rest);
+		block.width = -1;
+	};
+
+	Object.assign(node, { cachedTokens: undefined, lexedBlocks: undefined });
+
 	let lines: readonly string[];
 
 	try {
@@ -126,6 +145,7 @@ export function markdownSegments(markdown: MarkdownText, width: number): Segment
 		lines = markdown.render(width);
 	} finally {
 		Reflect.deleteProperty(node, "renderToken");
+		Reflect.deleteProperty(node, "renderBlock");
 		markdown.invalidate();
 	}
 

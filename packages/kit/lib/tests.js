@@ -81,7 +81,7 @@ function regexAllowed(before) {
 
 	if (before.kind === "word") return BEFORE_REGEX.has(before.value);
 
-	return before.kind === "punct" && !")]}".includes(before.value);
+	return before.kind === "punct" && ![")", "]", "}", "++", "--"].includes(before.value);
 }
 
 /**
@@ -109,7 +109,10 @@ function templateRest(source, at, open, tokens, braces) {
 	return index + 1;
 }
 
-/** The tokens of JS or TS source: words, strings (quotes and templates), regular expressions and punctuation, without comments. */
+/**
+ * The tokens of JS or TS source: words, strings (quotes and templates), regular expressions and punctuation, without
+ * comments. `++` and `--` are one token each, and any other punctuation is one token for each character.
+ */
 function jsTokens(source) {
 	const tokens = [];
 	// For each open `{`: undefined, or the template whose `${` opens it.
@@ -131,7 +134,8 @@ function jsTokens(source) {
 		} else if (char === "`") at = templateRest(source, at + 1, { start: at, count: tokens.length }, tokens, braces);
 		else if (char === "}" && braces.at(-1) !== undefined)
 			at = templateRest(source, at + 1, braces.pop(), tokens, braces);
-		else if (char === "/" && regexAllowed(tokens.at(-1))) {
+		else if (char === "/" && source[at - 1] !== "<" && regexAllowed(tokens.at(-1))) {
+			// The `</` of a JSX closing tag starts no regular expression.
 			tokens.push({ kind: "regex", value: "" });
 			at = regexEnd(source, at);
 		} else if (/[\w$]/.test(char)) {
@@ -139,6 +143,9 @@ function jsTokens(source) {
 
 			tokens.push({ kind: "word", value: word });
 			at += word.length;
+		} else if (pair === "++" || pair === "--") {
+			tokens.push({ kind: "punct", value: pair });
+			at += 2;
 		} else {
 			if (char === "{") braces.push(undefined);
 			else if (char === "}") braces.pop();
