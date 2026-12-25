@@ -1,4 +1,8 @@
+import { rgbColor } from "@earendil-works/pi-tui";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { markdownSegments } from "../markdown-layout.ts";
+import { MarkdownText } from "../markdown.ts";
+import type { Pen } from "../pen.ts";
 import { assistant, type Chat, ENTER, ESC, showChat, text, untilShown, user, view } from "./conversation.ts";
 
 const FIRST = "The first `block`.\n\nThe last block.";
@@ -10,6 +14,20 @@ const SECOND = [
 	"> quoted line",
 	"```ts\nconst x = 1;\n```",
 ].join("\n\n");
+
+const INK = rgbColor(200, 200, 200);
+
+const PEN: Pen = {
+	mode: "truecolor",
+	palette: {
+		appearance: "dark",
+		background: INK,
+		foreground: INK,
+		surface: INK,
+		selection: INK,
+		marks: { accent: INK, secondary: INK, success: INK, error: INK, muted: INK },
+	},
+};
 
 /** A chat of two answers, and the texts that its copies put on the clipboard. */
 async function twoAnswers(): Promise<{ chat: Chat; copied: string[] }> {
@@ -81,6 +99,35 @@ describe("Visual Copy", () => {
 		expect(await copyWith(chat, copied, ["{", "{", "y"])).toBe("The first `block`.");
 		expect(await copyWith(chat, copied, ["{", "{", "}", "y"])).toBe("Intro text.");
 		expect(await copyWith(chat, copied, ["{", "{", "j", "V", "y"])).toBe(FIRST);
+	});
+
+	it("copies each of the blocks with the same source", async () => {
+		const copied: string[] = [];
+		const answer = "one\n\nsame\n\n---\n\ntwo\n\nsame\n\n---\n\nend";
+
+		const chat = showChat(view([user(1, "Explain"), assistant(2, answer)]), {
+			copyText: async (copy) => void copied.push(copy),
+		});
+
+		await untilShown(chat, "end");
+
+		expect(await copyWith(chat, copied, ["V", "y"])).toBe(answer);
+		expect(await copyWith(chat, copied, ["g", "j", "v", "j", "j", "y"])).toBe("same\n\n---\n\ntwo");
+	});
+
+	it("gives each of the blocks with the same source its own rows, also after the text grew", () => {
+		const answer = new MarkdownText(() => PEN, "same\n\nx");
+
+		answer.render(40);
+		answer.setText("same\n\ntwo\n\nsame\n\nend");
+		answer.render(40);
+
+		expect(markdownSegments(answer, 40)).toEqual([
+			{ raw: "same", rows: [0, 0] },
+			{ raw: "two", rows: [2, 2] },
+			{ raw: "same", rows: [4, 4] },
+			{ raw: "end", rows: [6, 6] },
+		]);
 	});
 
 	it("shows its copy key and its exit key at 50 columns", async () => {
