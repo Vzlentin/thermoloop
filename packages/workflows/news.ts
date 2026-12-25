@@ -37,5 +37,5 @@ export function questionText(
 	{ id, text }: Pick<Extract<News, { what: "question" }>, "id" | "text">,
 	how: string,
 ): string {
-	return `Workflow run ${key} (${workflow}) asks question ${id}:\n${text}\n\nShow the question to the person. ${how}`;
+	return `Workflow run ${key} (${workflow}) asks question ${id}:\n${text}\n\nAnswer what the person or the repository already settled, and ask the person the rest. ${how}`;
 }

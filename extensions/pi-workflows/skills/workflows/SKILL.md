@@ -10,6 +10,8 @@ costs model calls.
 
 ## The rules
 
+When the `chief-of-staff` skill is loaded, it says who starts, answers and lands, and it wins over this file.
+
 - Start a run only when the user asks for that run in his message. A goal file or a plan is not a go. To answer a
   question about a run, use `list` or `show`. Do not start a run.
 - Call `start` once. It answers at once with the run. Do not poll the run: when it ends or asks a question, a message
@@ -53,8 +55,8 @@ A project can have more. Give only the args that the workflow needs or that the 
 
 ## Answer a question
 
-A message gives the key of the run, the id of the question and its text. Show the question to the person. Then answer
-with his words, not yours:
+A message gives the key of the run, the id of the question and its text. When the `chief-of-staff` skill is loaded, it
+says who answers. Else show the question to the person, and answer with his words, not yours:
 
 ```json
 { "answer": { "key": "<key>", "question": <id>, "text": "<his answer>" } }

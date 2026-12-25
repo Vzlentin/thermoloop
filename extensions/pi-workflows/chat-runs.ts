@@ -123,9 +123,9 @@ export class ChatRuns {
 		}
 
 		const { id, text } = news;
-		const answer = JSON.stringify({ answer: { key: run.key, question: id, text: "<the words of the person>" } });
+		const answer = JSON.stringify({ answer: { key: run.key, question: id, text: "<the answer>" } });
 
-		return this.#give(run.key, String(id), questionText(run, news, `Answer it with his words: workflow ${answer}`), [
+		return this.#give(run.key, String(id), questionText(run, news, `Answer it with: workflow ${answer}`), [
 			`${run.workflow} ${run.key} asks`,
 			text,
 		]);
