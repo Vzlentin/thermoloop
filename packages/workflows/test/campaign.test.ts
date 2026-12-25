@@ -206,6 +206,45 @@ await squash(args.base, "refused: both");`;
 		expect(seen).toEqual(["Build the thing", "review", "judge"]);
 	});
 
+	for (const [workflow, text] of [
+		["ship", "item"],
+		["campaign", "goal"],
+	] as const) {
+		for (const [name, given, count] of [
+			["the rounds of config.json", {}, 1],
+			["the rounds of its start over those of config.json", { rounds: 2 }, 2],
+		] as const) {
+			onHost(`gives the review of a ${workflow} ${name}`, async (host) => {
+				await repository(host.cwd);
+				await write(join(host.cwd, ".workflows/config.json"), '{ "rounds": 1 }');
+				let reviews = 0;
+				let builds = 0;
+
+				host.turns(async ({ prompt }: FakeTurn): Promise<FakeAnswer> => {
+					if (prompt.startsWith("Plan this goal")) return { result: plan({}) };
+
+					if (prompt.includes("text is the findings")) return { result: { text: "F1 is a bug", notes: [] } };
+
+					if (prompt.includes("text is your report")) {
+						builds += 1;
+						await write(join((await host.show("few")).run.cwd, `file-${builds}`), "x\n");
+
+						return { result: { text: "done", subject: "feat: step", body: "", notes: [] } };
+					}
+
+					reviews += 1;
+
+					return { result: "FIX" };
+				});
+				await host.start({ key: "few", workflow, args: { [text]: "Build it", ...given }, cwd: host.cwd });
+				const { run } = await until(host, "few", ({ run: { state } }) => state !== "running");
+
+				expect(run).toMatchObject({ exit: 1, result: { status: "stopped" } });
+				expect(reviews).toBe(count);
+			});
+		}
+	}
+
 	onHost("ships without a judge for a script that judges the commit itself", async (host) => {
 		await repository(host.cwd);
 		const { seen } = agents(host, "own", [], ["FAIL"]);

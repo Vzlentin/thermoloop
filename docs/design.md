@@ -60,13 +60,13 @@ Each host has its own store. pi-agents and pi-workflows never use the store of P
 
 - The shared part is code and configuration: the kit, the engine and the config files. It is never data.
 - Both stores are pi-durable stores, and each has one writer: the harness host, or the worker of the session. Two hosts on one store would break that.
-- The `workflows` CLI starts a run in the harness by default. With a sign-in, it can start one in a Pi Roam.
+- The `workflows` CLI starts runs only in the harness of its machine. It cannot start one in a Pi Roam.
 
 ## 3. One run, in both places
 
 | Step | In Pi | In Pi Roam |
 | --- | --- | --- |
-| **You start it** | `workflows ship plan.md`, or you ask the agent in chat | Start on a card of the board, New run in Runs, or you ask the agent in chat, or use the CLI |
+| **You start it** | `workflows ship plan.md`, or you ask the agent in chat | Start on a card of the board, New run in Runs, or you ask the agent in chat |
 | **It gets a home** | The harness host of the project | A new session in the project, which nobody sees |
 | **The engine runs the script** | The same | The same |
 | **A step needs an agent** | The host starts a conversation | The plugin starts a subagent |
@@ -157,7 +157,7 @@ Two things exist twice on purpose: starting an agent and asking a person. That i
 | Fact | Its one place |
 | --- | --- |
 | The workflows and prompts | The `thermoloop` repository. A project can add or replace one in its `.workflows/` |
-| Settings: the model of each role, protected paths, rounds, how `land` ends | `config.json`, global then project (section 6) |
+| Settings: the model of each role, more protected paths, rounds, how `land` ends | `config.json`, global then project (section 6) |
 | The cards of the board | Pi Roam (section 8) |
 | The state of a run and its agents | The store of its host: the project's in Pi, the session's in Pi Roam |
 | What the run was asked | The run keeps its own copy of the text, the settings and the kit version |
@@ -177,7 +177,7 @@ One file name, two places. The project wins over the global one, key by key.
 ```json
 {
   "roles": { "judge": { "model": "anthropic/claude-opus-5-5", "thinking": "high" } },
-  "protected": [".github/**", "AGENTS.md", ".workflows/**"],
+  "protected": ["vitest.config.ts", "infra/**"],
   "rounds": 3,
   "land": { "end": "ready", "merge": "merge" }
 }
@@ -188,7 +188,8 @@ One file name, two places. The project wins over the global one, key by key.
 - A start can give `roles` of its own, as `--agents` of the command does. They win over `config.json` field by field, and their `"*"` wins over a name of the config.
 - The agents of a run use, in this order, the roles of the start, the roles of `config.json`, the model and thinking level of the chat that started the run, then the default of the host. The run keeps them, also after a restart, and its child runs use them too.
 - A project's own scripts and prompts stay beside it, in `.workflows/scripts` and `.workflows/prompts`.
-- A run that edits a protected path is stopped by the check of its diff, and `.workflows/` is protected.
+- A run that edits a protected path is stopped by the check of its diff, unless its task allows that path. A fixed list in `packages/kit/lib/selectors.js` is always protected, with `.workflows/`, `.github/` and `AGENTS.md` in it. `protected` adds paths to that list and removes none: a file, a folder, or a pattern with `*` and `**`.
+- `rounds` is the most rounds of review of `ship`, `campaign` and `thermoloop`, 3 by default. `--rounds` wins over it.
 
 ## 7. The workflows
 
@@ -262,7 +263,7 @@ Pi without Pi Roam has no board. There, a run takes a text or a file.
 ## 9. Rules
 
 - Agents start runs freely, answer asks and land when Val tells them to. His instruction is the permission.
-- Agents work as the owner on the machine. A check of the diff stops a run that edited a protected path (tests' configuration, CI, `AGENTS.md`, `.workflows/`). The risk that `bash` can edit other files is accepted for now.
+- Agents work as the owner on the machine. A check of the diff stops a run that edited a protected path (CI, `AGENTS.md`, `.workflows/`, and what `protected` adds). The risk that `bash` can edit other files is accepted for now.
 - A run that waits may not survive an upgrade of the engine or of its host. It then fails with a clear message, and a new run starts from its branch.
 
 ## 10. What goes
@@ -332,7 +333,7 @@ With a real model:
 
 With a fake model, over a real SSH connection to a second machine: a `ship`, and runs that waited three minutes for a link that was cut in a command and in an agent's turn, also with a restart of the server.
 
-Not proven: a run of many hours, the CLI over Tailscale, a machine that sleeps, which cuts the link without a word.
+Not proven: a run of many hours, a machine that sleeps, which cuts the link without a word.
 
 Known:
 

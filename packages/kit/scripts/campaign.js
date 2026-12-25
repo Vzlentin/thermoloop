@@ -5,7 +5,7 @@ export const meta = {
 	description: "Build a larger goal in parts on one new branch: questions first, then tests, the parts, a review and a judge.",
 	args: {
 		goal: { type: "text", description: "What must be true at the end", positional: true, required: true, label: "goal" },
-		rounds: { type: "number", description: "At most this many rounds of review", default: 3 },
+		rounds: { type: "number", description: "At most this many rounds of review, else `rounds` of config.json, else 3" },
 	},
 	worktree: true,
 	exit: { done: 0, rejected: 1, blocked: 1, stopped: 1, escalated: 1 },

@@ -24,6 +24,7 @@ The workflows and the harness are written again on one engine, which Pi and Pi R
 - `--background` is `--detach`, `log --follow` is `wait`, and `resume` without `--answer` only follows the run. The old forms still work.
 - `attach` opens the agent in this terminal, also with `--side`.
 - `land` takes a branch or the number of a pull request, and no run ID. A land that can end `ready` is new, and `refused` also stands for an error on the way.
+- A review stops at a change of `.workflows/` that the task does not allow, as it does for `AGENTS.md` and `.github/`. `protected` in `config.json` adds more paths.
 - The `workflow` tool has other parameters: `start`, `list`, `show`, `answer` and `stop`. A prompt that spells out a call needs an edit.
 - The output of `--json` has other fields.
 
