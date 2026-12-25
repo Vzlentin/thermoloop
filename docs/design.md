@@ -185,6 +185,7 @@ One file name, two places. The project wins over the global one, key by key.
 
 - Both hosts read the same files. Pi Roam reads the global file of the machine that the run works on, which can be another one than the machine of its server.
 - `roles` takes the place of `agents.json`, with the same content. A folder with an `agents.json` and no `config.json` gives its roles from that file. Beside a `config.json` it counts for nothing.
+- The roles merge by name and field, and the `"*"` of the project also wins over a role that only the global file names. With `judge` on a strong model in the global file and `"*"` on a cheap model in the project, the judge runs on the cheap model.
 - A start can give `roles` of its own, as `--agents` of the command does. They win over `config.json` field by field, and their `"*"` wins over a name of the config.
 - The agents of a run use, in this order, the roles of the start, the roles of `config.json`, the model and thinking level of the chat that started the run, then the default of the host. The run keeps them, also after a restart, and its child runs use them too.
 - A project's own scripts and prompts stay beside it, in `.workflows/scripts` and `.workflows/prompts`.
@@ -281,7 +282,7 @@ Pi without Pi Roam has no board. There, a run takes a text or a file.
 - They run `pi update --extensions`. Same packages, commands and scripts, and nothing to edit. `CHANGELOG.md` says what is gone or works in another way.
 - What has another name still works: `extensions/pi-workflows/cli/earlier.ts` turns a command line of 0.9 into one of this version. What has no counterpart says so, with what to use: `packages/workflows/gone.ts` has those names. Both files can go once nobody comes from 0.9.
 - They need Node 24 or later (agreed, 22 Dec).
-- The store has another place, so a run of 0.9 does not show. The old version stays on npm and still reads it: `npx @vzlentin/workflows@0.9 resume`. `list` and an unknown key say so on a machine that has such runs.
+- The store has another place, so a run of 0.9 does not show. The old version stays on npm and still reads it: `npx @vzlentin/workflows@0.9 resume`. On a machine that has such runs, an unknown key says so, and `list` says so only while the new store has no run.
 
 ## 12. The repository
 

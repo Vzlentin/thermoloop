@@ -77,8 +77,10 @@ export type Meta = {
 	readonly exit: Readonly<Record<string, number>> | undefined;
 };
 
+export type PlacementArg = "repo" | "base" | "branch";
+
 /** The arguments that place a run, which the script does not get. */
-export const PLACEMENT_ARGS: Readonly<Record<Placement, readonly string[]>> = {
+export const PLACEMENT_ARGS: Readonly<Record<Placement, readonly PlacementArg[]>> = {
 	here: [],
 	repo: ["repo"],
 	worktree: ["repo", "base", "branch"],

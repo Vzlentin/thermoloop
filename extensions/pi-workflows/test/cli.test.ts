@@ -273,10 +273,23 @@ describe("the arguments of a workflow", () => {
 		expect(text).toMatch(/--rounds N .*default 3/);
 		expect(text).toMatch(/--note TEXT\|FILE\.md .*stdin, optional/);
 		expect(text).not.toContain("--repo");
-		expect((await cli(["placed", "-h"])).out.join("\n")).toContain("--repo REPO");
 		expect(await cli(["help", "echo"])).toEqual(await cli(["echo", "--help"]));
 		expect((await cli(["show", "--help"])).out.join("\n")).toContain("workflows show KEY");
 		expect((await host.list()).length).toBe(before);
+	});
+
+	it.each([
+		["placed", false],
+		["judge", false],
+		["land", false],
+		["thermoloop", false],
+		["ship", true],
+		["campaign", true],
+	])("offers a repository on GitHub in the help of %s: %s", async (workflow, clones) => {
+		const text = (await cli([workflow, "--help"])).out.join("\n");
+
+		expect(text).toMatch(clones ? /--repo REPO .*owner\/name on GitHub/ : /--repo REPO .*local repository/);
+		expect(text.includes("GitHub (default")).toBe(clones);
 	});
 });
 
