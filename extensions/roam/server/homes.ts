@@ -2,6 +2,7 @@
 // one key one after the other: a start that is refused removes only a session that no other start uses.
 import { join } from "node:path";
 import {
+	int,
 	invalid,
 	method,
 	obj,
@@ -53,6 +54,8 @@ export const RunHomes = thermoloopPlugin.local("run-homes", {
 		land: method(obj({ key: str(), by: Source })),
 		/** Asks the session of the run `key` how the run is, so that the index has it. */
 		hear: method(obj({ key: str() })),
+		/** Gives the person the open question of the run `key`, which a chat holds. */
+		ask: method(obj({ key: str(), question: int() })),
 		/** Removes the run `key`, which ended, with its lands. A run that still has something to do stays whole. */
 		remove: method(obj({ key: str() })),
 	},
@@ -195,6 +198,16 @@ export function serveRunHomes(host: ServerHost): void {
 
 				if (session !== null) {
 					await again(() => callSession(session, (runs, root) => runs.show({ key }, root), ctx), ctx);
+				}
+
+				return null;
+			},
+			ask: async ({ key, question }, ctx) => {
+				const session = await store.sessionOf({ key }, ctx);
+				const asked = { key, question, how: "ask" } as const;
+
+				if (session === null || !(await callSession(session, (runs, root) => runs.letGo(asked, root), ctx))) {
+					throw invalid("args", "this question is not open, or the person has it already");
 				}
 
 				return null;

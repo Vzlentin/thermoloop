@@ -8,6 +8,7 @@ import {
 	method,
 	obj,
 	reportError,
+	SessionId,
 	type Static,
 	str,
 	Workspace,
@@ -19,13 +20,13 @@ import { MachineConnections } from "@earendil-works/pi-roam/v1/server/environmen
 import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { type Catalog, offersOf, readCatalog } from "../../../packages/workflows/catalog.ts";
 import { messageOf } from "../../../packages/workflows/text.ts";
-import { NewRun, Offer } from "../contract.ts";
+import { AskedOf, Card, CardUpdate, NewRun, Offer } from "../contract.ts";
 import { refusals } from "../messages.ts";
 import { thermoloopPlugin } from "../plugin.ts";
 import type { RootCtx, ServerHost } from "../principal.ts";
 import { keyOf, type Starting } from "./cards.ts";
 import { RunHomes } from "./homes.ts";
-import { modelFor, reachOf } from "./places.ts";
+import { modelFor, placeOf, reachOf } from "./places.ts";
 import { RunStore } from "./store.ts";
 import { inTurn, type Turns } from "./turns.ts";
 
@@ -43,6 +44,12 @@ export const BoardWork = thermoloopPlugin.local("board-work", {
 		/** Starts the run of a card. A start that is refused is on the card, with its reason. */
 		start: method(obj({ id: str(), workflow: str() })),
 		land: method(obj({ id: str() })),
+		/** The cards of the project of `session`. */
+		cardsFor: method(obj({ session: SessionId }), arr(Card)),
+		/** Changes a card of that project, for an agent of `session`. */
+		follow: method(obj({ session: SessionId, update: CardUpdate })),
+		/** Gives the person a question of a run that an agent of `session` started. */
+		ask: method(obj({ session: SessionId, asked: AskedOf })),
 		/** After a start of the server: ends each start that it cut off, and hears from the runs that ended meanwhile. */
 		settle: method(obj({})),
 	},
@@ -104,7 +111,28 @@ export function serveBoardWork(host: ServerHost): void {
 			return null;
 		};
 
+		const projectOf = (session: SessionId, ctx: RootCtx) =>
+			asServer(async (root) => (await placeOf(session, root)).place, ctx);
+
 		return {
+			cardsFor: async ({ session }, ctx) => {
+				const project = await projectOf(session, ctx);
+
+				return store.cardsIn({ project }, ctx);
+			},
+			follow: async ({ session, update: { note, ...update } }, ctx) => {
+				const project = await projectOf(session, ctx);
+				const said = note === undefined ? {} : { note: note === null ? null : { ...note, from: session } };
+
+				return store.follow({ ...update, ...said, project }, ctx);
+			},
+			ask: async ({ session, asked: { run, question } }, ctx) => {
+				if (!(await store.isOf({ key: run, chat: session }, ctx))) {
+					throw invalid("args", `no agent of this chat started a run ${run}`);
+				}
+
+				return homes.ask({ key: run, question }, ctx);
+			},
 			checkProject: ({ project }, ctx) =>
 				asServer(async (root) => {
 					const { kind } = (await root.get(Workspace, { workspace: project })).info.value;

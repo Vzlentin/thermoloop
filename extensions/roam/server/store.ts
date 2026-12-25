@@ -35,7 +35,7 @@ import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { type News, newsOf } from "../../../packages/workflows/news.ts";
 import { factsOf, goesOn, landOf } from "../../../packages/workflows/outcome.ts";
 import { LandFacts, RunView } from "../../../packages/workflows/verbs.ts";
-import { roamSchema, RunLine, schemasOf } from "../contract.ts";
+import { AskedOf, roamSchema, RunLine, schemasOf } from "../contract.ts";
 import { thermoloopPlugin } from "../plugin.ts";
 import type { ServerHost } from "../principal.ts";
 import { CARD_MEMBERS, followRun, forgetRuns, serveCards } from "./cards.ts";
@@ -52,6 +52,9 @@ const Home = obj({ place: WorkspaceId, machine: MachineId });
 
 /** `land` lands the branch of `run`. */
 const Landing = obj({ land: str(), run: str() });
+
+/** The chat whose agent started a run, and the last question of the run that is for the person. */
+const Chat = obj({ key: str(), chat: WorkspaceId, asked: opt(int()) });
 
 export const RunStore = thermoloopPlugin.local("run-store", {
 	version: 1,
@@ -74,6 +77,12 @@ export const RunStore = thermoloopPlugin.local("run-store", {
 		lines: queries(union([RunLine, nul()]), { newest: obj({}) }),
 		homes: queries(obj({ key: str(), place: WorkspaceId }), { all: obj({}) }),
 		landings: queries(Landing, { all: obj({}) }),
+		chats: queries(Chat, { all: obj({}) }),
+		/** Whether the chat that started the run still holds this question. */
+		isHeld: method(AskedOf, bool()),
+		toPerson: method(AskedOf),
+		/** Whether an agent of `chat` started the run. */
+		isOf: method(obj({ key: str(), chat: WorkspaceId }), bool()),
 		/** The key of the next land of `run`: the one of its last land until that has ended, so two starts give one land. */
 		nextLand: method(obj({ run: str() }), str()),
 		/** The lands of `run` that have a session. */
@@ -126,6 +135,14 @@ const LandRows = thermoloopPlugin.table("run-lands", {
 	indexes: { by_run: ["run"] },
 });
 
+/** The runs that the agent of a chat started. A chat that is gone holds nothing. */
+const ChatRows = thermoloopPlugin.table("run-chats", {
+	version: 1,
+	columns: { key: str(), chat: WorkspaceId, asked: opt(int()) },
+	key: ["key"],
+	indexes: { by_chat: ["chat"] },
+});
+
 /** The view in a row, when it has the shape of this version. */
 function readView(view: unknown): RunView | undefined {
 	// SAFETY: the schema checked it.
@@ -143,6 +160,7 @@ export function serveRunStore(host: ServerHost): void {
 		const rows = self.table(RunRows);
 		const homes = self.table(RunHomeRows);
 		const lands = self.table(LandRows);
+		const chats = self.table(ChatRows);
 		const runtime = self.registry(ServerRuntime);
 
 		/** The keys of the lands of `run`, the newest last. */
@@ -169,7 +187,16 @@ export function serveRunStore(host: ServerHost): void {
 			return undefined;
 		};
 
-		const { cards, members } = serveCards(self, openRunOf);
+		const isOpenIn = async (tx: Tx, key: string, project: WorkspaceId): Promise<boolean | undefined> => {
+			const place = (await tx.get(homes, { key }))?.place;
+
+			// A land shows on the card of its run.
+			if (place !== project || (await tx.get(lands, { land: key })) !== undefined) return undefined;
+
+			return goesOn({ state: stateOf((await tx.get(rows, { key }))?.view) });
+		};
+
+		const { cards, members } = serveCards(self, openRunOf, isOpenIn);
 
 		/** Whether a run lives in `session`. Its main agent works for no one, so it gets no news. */
 		const hasRuns = async (tx: Tx, session: SessionId): Promise<boolean> => {
@@ -260,6 +287,27 @@ export function serveRunStore(host: ServerHost): void {
 				{ reads: ["land", "run"], map: ({ land, run }) => ({ land, run }) },
 				{ all: (_args: Record<string, never>) => query(LandRows) },
 			),
+			chats: self.queries(
+				chats,
+				{
+					reads: ["key", "chat", "asked"],
+					map: ({ key, chat, asked }) => ({ key, chat, ...(asked === undefined ? {} : { asked }) }),
+				},
+				{ all: (_args: Record<string, never>) => query(ChatRows) },
+			),
+			isHeld: ({ run, question }, ctx) =>
+				self.tx(async (tx) => {
+					const row = await tx.get(chats, { key: run });
+
+					return row !== undefined && row.asked !== question;
+				}, ctx),
+			toPerson: ({ run, question }, ctx) =>
+				self.tx(async (tx) => {
+					if ((await tx.get(chats, { key: run })) !== undefined) tx.update(chats, { key: run }, { asked: question });
+
+					return null;
+				}, ctx),
+			isOf: ({ key, chat }, ctx) => self.tx(async (tx) => (await tx.get(chats, { key }))?.chat === chat, ctx),
 			nextLand: ({ run }, ctx) =>
 				self.tx(async (tx) => {
 					const last = (await landKeys(tx, run)).at(-1);
@@ -305,6 +353,9 @@ export function serveRunStore(host: ServerHost): void {
 			claim: ({ key, session, from, home }, ctx) =>
 				self.tx(async (tx) => {
 					if ((await tx.get(rows, { key })) === undefined) {
+						const isChat = home !== undefined && from !== home.place && !(await hasRuns(tx, sessionOf(from)));
+
+						if (isChat) tx.put(chats, { key, chat: from });
 						tx.put(rows, { key, session, from, startedAt: 0, view: null });
 
 						if (home !== undefined) tx.put(homes, { key, ...home });
@@ -410,10 +461,13 @@ export function serveRunStore(host: ServerHost): void {
 					}
 
 					await forgetRuns(tx, cards, keys);
+					// `by_chat`.
+					tx.deleteWhere(chats, (row) => eq(row.chat, session));
 
 					for (const key of keys) {
 						tx.delete(rows, { key });
 						tx.delete(homes, { key });
+						tx.delete(chats, { key });
 						tx.delete(lands, { land: key });
 						// `by_run`.
 						tx.deleteWhere(lands, (row) => eq(row.run, key));

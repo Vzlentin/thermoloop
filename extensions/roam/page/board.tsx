@@ -7,8 +7,9 @@ import { type DragEvent, useCallback, useState } from "react";
 import { type Card, COLUMNS, type Column } from "../contract.ts";
 import { messages } from "../messages.ts";
 import { type BoardProps, CardForm, CardView, DRAGGED, WORDS, type Write } from "./card.tsx";
+import { asksPerson, Needs } from "./needs.tsx";
 import { Empty, PageHead } from "./page-parts.tsx";
-import { type Projects, useProjects } from "./pages.ts";
+import { type Projects, useProjects, useRuns } from "./pages.ts";
 import { RunScreen } from "./runs-page.tsx";
 import { Choice, Failure, itemsOf } from "./start.tsx";
 import styles from "./board.module.css";
@@ -20,6 +21,7 @@ const FOUR_COLUMNS_PX = 880;
 export function BoardScreen({ held, route }: BoardProps) {
 	const { t } = useMessages(messages);
 	const projects = useProjects();
+	const allRuns = useRuns();
 	const [wide, setWide] = useState(false);
 
 	const measured = useCallback((board: HTMLElement | null) => {
@@ -45,6 +47,7 @@ export function BoardScreen({ held, route }: BoardProps) {
 		.filter(({ project }) => only === undefined || project === only)
 		.sort((a, b) => a.order - b.order);
 
+	const runs = allRuns?.filter(({ place }) => only === undefined || place === only);
 	const editing = held.data.cards.find(({ id }) => id === opened);
 	const inColumn = (each: Column) => cards.filter((card) => card.column === each);
 
@@ -81,6 +84,10 @@ export function BoardScreen({ held, route }: BoardProps) {
 					</div>
 				) : null}
 			</PageHead>
+			{/* Before the runs are here, nobody knows that nothing needs the person. */}
+			{runs === undefined || (held.data.cards.length === 0 && !runs.some(asksPerson)) ? null : (
+				<Needs cards={cards} runs={runs} />
+			)}
 			{held.data.cards.length === 0 ? (
 				<Empty title={t("noCards")} text={t("noCardsText")} act={newCard} />
 			) : wide ? (

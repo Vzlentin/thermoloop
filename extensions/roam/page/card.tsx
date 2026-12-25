@@ -20,6 +20,7 @@ import { type DragEvent, useState } from "react";
 import { goesOn } from "../../../packages/workflows/outcome.ts";
 import { type BoardKind, type Card, CARD_CHARS, COLUMNS, type RunRow } from "../contract.ts";
 import { messages } from "../messages.ts";
+import { holderOf, useChatHref, useNow } from "./needs.tsx";
 import { canLand, landingOf, landOf, nowOf, type Projects, type RunSpot, useRunHref, useRuns } from "./pages.ts";
 import { Count, State, Time, useWords } from "./run-view.tsx";
 import { Failure, ProjectChoice, StartButton } from "./start.tsx";
@@ -127,6 +128,7 @@ export function CardView({
 				<p className={styles.cardText}>{text.replaceAll(/\n\s*\n/g, "\n")}</p>
 			)}
 			<CardRun card={card} run={run} />
+			<NoteLine card={card} run={run} />
 			<Failure action={action} />
 			<div className={styles.cardFoot}>
 				<Text className={styles.project}>{project ?? ""}</Text>
@@ -172,24 +174,52 @@ function CardRun({ card, run }: { readonly card: Card; readonly run: RunRow | un
 	return (
 		<>
 			{card.starting ? <Text className={styles.project}>{t("starting")}</Text> : null}
-			{run === undefined || (card.column === "done" && land !== undefined) ? null : <RunLine run={run} />}
+			{run === undefined || (card.column === "done" && land !== undefined) ? null : <RunLine card={card} run={run} />}
 			{run === undefined || land === undefined ? null : <LandLine land={land} run={run} />}
 			{card.refused === undefined || card.column === "done" ? null : <ErrorLine text={card.refused} />}
 		</>
 	);
 }
 
+/** What a chat says on a card, which opens that chat. Before it says something, that it has the end of the run first. */
+function NoteLine({ card, run }: { readonly card: Card; readonly run: RunRow | undefined }) {
+	const { t } = useMessages(messages);
+	const href = useChatHref();
+	const now = useNow();
+	const { note } = card;
+
+	if (note !== undefined) {
+		return (
+			<a
+				className={styles.note}
+				data-asks={note.asks === true ? "" : undefined}
+				draggable={false}
+				href={href(note.from)}
+			>
+				{note.text}
+			</a>
+		);
+	}
+
+	return run?.chat !== undefined && run.held !== true && holderOf(card, run, now) === "chat" ? (
+		<a className={styles.note} draggable={false} href={href(run.chat)}>
+			{t("chatLooks")}
+		</a>
+	) : null;
+}
+
 /** The run of a card, live. A press opens its page. */
-function RunLine({ run }: { readonly run: RunRow }) {
+function RunLine({ card, run }: { readonly card: Card; readonly run: RunRow }) {
 	const { t } = useMessages(messages);
 	const words = useWords();
 	const href = useRunHref("board");
+	const now = useNow();
 	const isGood = run.state === "completed" && run.short === undefined;
 	const says = isGood ? undefined : run.state === "running" ? run.phase : run.says;
 
 	return (
 		<a className={styles.runLine} draggable={false} href={href({ key: run.key })}>
-			<State run={run} />
+			<State calm={!isGood && holderOf(card, run, now) === "chat"} run={run} />
 			<span className={styles.runTime}>
 				{/* The question needs the width. */}
 				{run.state === "waiting" ? null : (

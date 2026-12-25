@@ -7,7 +7,8 @@ import { BoardKind, RunsKind } from "../contract.ts";
 import { messages } from "../messages.ts";
 import { thermoloopPlugin } from "../plugin.ts";
 import { PathIcon } from "./icons.tsx";
-import { IN_CODING, nowOf, runAt, useBoardPage, useRuns, useRunsPage } from "./pages.ts";
+import { asksPerson } from "./needs.tsx";
+import { IN_CODING, runAt, useBoardPage, useRuns, useRunsPage } from "./pages.ts";
 import styles from "./rail.module.css";
 
 export const RAIL_BUTTONS: readonly CodingRailSection[] = [
@@ -34,7 +35,7 @@ function PageButtons() {
 	const page = useRunsPage();
 	const board = useBoardPage();
 	const links = useLinks();
-	const waiting = useRuns()?.filter((run) => nowOf(run).state === "waiting").length ?? 0;
+	const waiting = useRuns()?.filter(asksPerson).length ?? 0;
 
 	if (page === undefined || board === undefined) return null;
 

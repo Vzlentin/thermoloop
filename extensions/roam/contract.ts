@@ -84,6 +84,10 @@ const Line = {
 	waitsFor: opt(str()),
 	/** The question, the error or the report. */
 	says: opt(str()),
+	/** The id of the open question. */
+	question: opt(int()),
+	/** The question is still with the chat that started the run, and the person need not look. */
+	held: opt(bool()),
 	startedAt: int(),
 	endedAt: opt(int()),
 	session: SessionId,
@@ -105,6 +109,8 @@ export const RunRow = obj({
 	...Line,
 	/** The project of the run, or Pi. */
 	place: opt(WorkspaceId),
+	/** The chat whose agent started the run, which hears of it first. */
+	chat: opt(WorkspaceId),
 	/** The runs that land its branch, the newest last. They have no line of their own. */
 	lands: opt(arr(RunLine)),
 });
@@ -175,6 +181,21 @@ const CardText = {
 
 const CardId = { id: str() };
 
+const NoteText = {
+	text: str({ min: 1, max: 500 }),
+	/** The person has to do something. Without it, the chat has the card in hand. */
+	asks: opt(bool()),
+};
+
+/** What a chat says on a card. It holds until the run of the card has a new state. */
+export const Note = obj({
+	...NoteText,
+	/** The chat. */
+	from: WorkspaceId,
+});
+
+export type Note = Static<typeof Note>;
+
 /** A card of the board, whose text is what its run is asked. */
 export const Card = obj({
 	...CardId,
@@ -187,13 +208,15 @@ export const Card = obj({
 	starting: opt(bool()),
 	/** Why the last start started nothing. */
 	refused: opt(str()),
+	note: opt(Note),
 });
 
 export type Card = Static<typeof Card>;
 
 /** What changes a card alone, and reaches nothing else. */
 export const CARD_CHANGES = {
-	add: method(obj(CardText)),
+	/** Gives the id of the card. */
+	add: method(obj(CardText), str()),
 	edit: method(obj({ ...CardId, ...CardText })),
 	/** Puts the card in `column`, above the card `before`, or last. */
 	move: method(obj({ ...CardId, column: Column, before: opt(str()) })),
@@ -203,7 +226,25 @@ export const CARD_CHANGES = {
 /** The arguments of the agent tool that adds a card. */
 export const NewCard = obj(CardText);
 
-/** The board: one for all projects. An agent can only add a card. */
+/** What the agent of a chat changes on a card of its project. What it leaves out stays. */
+export const CardUpdate = obj({
+	...CardId,
+	/** The run that the card follows from now on. */
+	run: opt(str()),
+	column: opt(Column),
+	/** Null takes the note away. */
+	note: opt(union([obj(NoteText), nul()])),
+});
+
+export type CardUpdate = Static<typeof CardUpdate>;
+
+/** The open question of a run. */
+export const AskedOf = obj({ run: str(), question: int() });
+
+/**
+ * The board: one for all projects. An agent adds cards, and follows the work on those of its own project. The text of a
+ * card, its start and its landing are for people.
+ */
 export const BoardKind = thermoloopPlugin.thing("board", {
 	version: 1,
 	state: { cards: arr(Card) },
@@ -213,6 +254,11 @@ export const BoardKind = thermoloopPlugin.thing("board", {
 		start: method(obj({ ...CardId, workflow: str() })),
 		/** Lands the branch of the run of the card. */
 		land: method(obj(CardId)),
+		/** The cards of the project of the calling agent. */
+		list: method(obj({}), arr(Card)),
+		update: method(CardUpdate),
+		/** Gives the person a question that the chat of the calling agent holds. */
+		ask: method(AskedOf),
 	},
 	ticks: {
 		read: { label: messages.message("tickBoard"), for: "people", gives: ["cards", "workflows"], atLeast: admin },
@@ -223,6 +269,12 @@ export const BoardKind = thermoloopPlugin.thing("board", {
 			atLeast: admin,
 		},
 		addCard: { label: messages.message("tickBoardAdd"), for: "agents", gives: ["add"], atLeast: viewer },
+		drive: {
+			label: messages.message("tickBoardDrive"),
+			for: "agents",
+			gives: ["list", "update", "ask"],
+			atLeast: viewer,
+		},
 	},
 	seed: { name: "Board", input: {} },
 });
@@ -285,6 +337,8 @@ export const SessionRuns = thermoloopPlugin.remote("session-runs", {
 		clean: verbMethod("clean"),
 		/** The request of an open question. */
 		requestOf: method(obj({ key: str(), question: int() }), union([str<RequestId>(), nul()])),
+		/** Ends the hold of a chat on an open question: the person gets it, or it is declined. False when no chat holds it. */
+		letGo: method(obj({ key: str(), question: int(), how: oneOf("ask", "decline") }), bool()),
 	},
 });
 
@@ -294,7 +348,13 @@ export const RunIndex = thermoloopPlugin.remote("run-index", {
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
-	methods: { report: method(obj({ runs: arr(View) }), nul()) },
+	methods: {
+		report: method(obj({ runs: arr(View) }), nul()),
+		/** Whether the chat that started the run looks at this question before the person does. */
+		isHeld: method(AskedOf, bool()),
+		/** The question is now for the person. */
+		toPerson: method(AskedOf),
+	},
 });
 
 /** The line of a run in the chat whose agent started it. */
@@ -307,6 +367,9 @@ export const NewsEntry = thermoloopPlugin.entry<Headline>("news");
 
 /** How long a look at a machine waits for its answer. A new connection can take longer, and the next look then has it. */
 export const LOOK_MS = 15_000;
+
+/** How long the chat that started a run has its question, or its end, before it is for the person. */
+export const CHAT_FIRST_MINUTES = 30;
 
 const DAY_MS = 86_400_000;
 

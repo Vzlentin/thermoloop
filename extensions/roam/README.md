@@ -41,6 +41,11 @@ A plugin source that is a folder needs `npm install` in that folder first.
   does so without the card. Only an owner of the Pi sees the board.
 - **A new project.** Each list of projects to choose from ends with New project…. It opens the dialog of Pi Roam, and
   the new project is then the chosen one.
+- **What needs you, at the top of the board.** One line for each thing that you have to do, or "Nothing needs you". It has
+  the questions that are for you, also those of runs without a card, the notes that ask you something, and the cards in
+  To review that no chat has in hand. A press opens the run, or the chat that asks.
+- **A note on a card.** The chat that drives the work says there what it does, or what you have to do. A press opens that
+  chat. A new state of the run takes the note away.
 - **Start on a card.** On a card without a project it first asks for one, and then starts. It runs a workflow of
   the project or of the kit that has a description and takes a text by its place, with the text of the card: `ship`, or
   `task` in a folder that is in no Git repository, or another one that the person chooses. The run works in the folder of the project, on its machine. The card is in Doing while the run goes on, and in To
@@ -60,6 +65,10 @@ A plugin source that is a folder needs `npm install` in that folder first.
   gives the same run and the same session. A start that is refused leaves no session. A link to the session, as from the
   search, opens the page of the run.
 - **Agents as subagents.** Each agent of a run is a subagent of the session of the run.
+- **The chat first.** The question of a run that an agent started goes to its chat, and not to your Inbox. The run then
+  says "The chat has its question". You get it when the chat passes it on, or after 30 minutes. You can answer or decline
+  it on the page of the run before that. In the same way the chat has 30 minutes to look at a run that ended before the
+  board says that it needs you.
 - **Questions as requests.** A question of a run is on its page and in the Inbox, as Markdown. The first answer goes to
   the run. A question that got its answer elsewhere leaves the Inbox. Decline asks first, because it ends the run of a
   script that needs the answer. When a person declines it, or when it expires after 90 days, its step fails with "the
@@ -92,8 +101,16 @@ The tools are in the namespace `vzlentin__thermoloop__workflows`:
   answers on the page of the run.
 - `stop({ key })` stops a run with its agents and commands.
 
-One more tool is in the namespace `vzlentin__thermoloop__board`: `add({ title, text, project? })` adds a card to To do.
-An agent uses it only when the person asks for a card. No tool changes, moves, deletes, starts or lands a card.
+The tools of the board are in the namespace `vzlentin__thermoloop__board`:
+
+- `add({ title, text, project? })` adds a card to To do and gives its `id`. An agent uses it when the person asks for a
+  card, or for the parts of work that he gave it to drive.
+- `list({})` gives the cards of the project of the agent.
+- `update({ id, run?, column?, note? })` puts a run of that project on such a card, moves it, or sets its note
+  `{ text, asks? }`. It is refused while another run of the card goes on.
+- `ask({ run, question })` passes the question of a run on to the person. Only the chat that started the run can.
+
+No tool changes the text of a card, and none deletes, starts or lands one.
 
 An agent of any session can start a run when it has bash. The run works on the machine that this bash works on. Without
 bash the start is refused, so a run gives no agent a power that it does not have. The agents of the run use the model of

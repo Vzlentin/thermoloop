@@ -6,7 +6,6 @@ import { it } from "node:test";
 import {
 	BACKGROUND_CONTEXT as context,
 	Request,
-	RequestInbox,
 	type SessionId,
 	Workspace,
 	withTicks,
@@ -16,13 +15,8 @@ import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { RunQuestion, SessionRuns } from "../contract.ts";
 import { RunStore } from "../server/store.ts";
 import { kindsIn, makeProject, makeSession } from "./chats.ts";
-import { removeSession, sessionsBelow, sessionsIn } from "./doors.ts";
+import { inbox, removeSession, sessionsBelow, sessionsIn } from "./doors.ts";
 import { eventually, onRoam, type RoamHost } from "./roam-host.ts";
-
-/** The questions that the owner can answer now. */
-async function inbox({ asOwner }: RoamHost) {
-	return asOwner(async (ctx) => (await (await ctx.get(RequestInbox, {})).actionablePage({ limit: 10 }, ctx)).rows);
-}
 
 /** The only question that the owner can answer, once there is one. */
 async function onlyQuestion(host: RoamHost) {

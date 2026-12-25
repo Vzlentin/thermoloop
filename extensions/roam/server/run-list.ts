@@ -29,6 +29,7 @@ export function runLineOf(session: SessionId, view: RunView): RunLine {
 		...(phaseNumber === undefined ? {} : { phaseNumber }),
 		...(next === undefined ? {} : { next }),
 		...(waitsFor === undefined ? {} : { waitsFor }),
+		...(view.question === undefined ? {} : { question: view.question.id }),
 		...(says === "" ? {} : { says: says.slice(0, SAYS_CHARS) }),
 		...(endedAt === undefined ? {} : { endedAt }),
 		...(change === undefined ? {} : { branch: change.branch }),
@@ -37,13 +38,18 @@ export function runLineOf(session: SessionId, view: RunView): RunLine {
 	};
 }
 
-/** The list from `lines`, the newest first, the places of the runs, and `landings`: each land with the run it lands. */
+/**
+ * The list from `lines`, the newest first, the places of the runs, `landings`: each land with the run it lands, and
+ * `chats`: the chat that started a run, with the last question that is for the person.
+ */
 export function listOf(
 	lines: readonly RunLine[],
 	homes: readonly { readonly key: string; readonly place: WorkspaceId }[],
 	landings: readonly { readonly land: string; readonly run: string }[],
+	chats: readonly { readonly key: string; readonly chat: WorkspaceId; readonly asked?: number }[],
 ): RunRow[] {
 	const places = new Map(homes.map(({ key, place }) => [key, place]));
+	const chatOf = new Map(chats.map((each) => [each.key, each]));
 	const landsWhat = new Map(landings.map(({ land, run }) => [land, run]));
 	const landsOf = Map.groupBy(lines, ({ key }) => landsWhat.get(key));
 
@@ -51,11 +57,15 @@ export function listOf(
 		if (landsWhat.has(line.key)) return [];
 		const place = places.get(line.key);
 		const lands = landsOf.get(line.key)?.toReversed() ?? [];
+		const chat = chatOf.get(line.key);
+		const isHeld = chat !== undefined && line.question !== undefined && line.question !== chat.asked;
 
 		return [
 			{
 				...line,
 				...(place === undefined ? {} : { place }),
+				...(chat === undefined ? {} : { chat: chat.chat }),
+				...(isHeld ? { held: true } : {}),
 				...(lands.length === 0 ? {} : { lands }),
 				...(lands.some(({ landed }) => landed) ? { landed: true } : {}),
 			},

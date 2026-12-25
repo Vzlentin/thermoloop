@@ -5,6 +5,7 @@ import {
 	type AnyKind,
 	idOf,
 	type PiRoamPrincipal,
+	RequestInbox,
 	type SessionId,
 	ThingsList,
 	until,
@@ -50,6 +51,10 @@ export interface RunRow {
 	readonly landed?: boolean;
 	/** The URL of the pull request of a land. */
 	readonly pull?: string;
+	/** The chat whose agent started the run. */
+	readonly chat?: WorkspaceId;
+	/** The question is still with that chat. */
+	readonly held?: boolean;
 	/** The runs that land that branch, the newest last. */
 	readonly lands?: readonly RunRow[];
 }
@@ -100,6 +105,8 @@ export interface Card {
 	readonly starting?: boolean;
 	/** Why its last start started nothing. */
 	readonly refused?: string;
+	/** What a chat says on it. */
+	readonly note?: { readonly text: string; readonly asks?: boolean; readonly from: WorkspaceId };
 }
 
 export type CardText = Pick<Card, "title" | "text" | "project">;
@@ -114,6 +121,11 @@ export interface Board {
 	land(input: { id: string }, ctx: RootCtx): Promise<unknown>;
 	/** The workflows that a card of `project` can start, in the order of the choice. */
 	workflows(input: { project: WorkspaceId }, ctx: RootCtx): Promise<readonly { readonly name: string }[]>;
+}
+
+/** The questions that the owner can answer in his Inbox now. */
+export async function inbox({ asOwner }: RoamHost) {
+	return asOwner(async (ctx) => (await (await ctx.get(RequestInbox, {})).actionablePage({ limit: 10 }, ctx)).rows);
 }
 
 /** What a person does with a run on its page, beside the verbs. */

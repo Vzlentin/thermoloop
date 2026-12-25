@@ -16,6 +16,7 @@ import { useEffect } from "react";
 import { goesOn } from "../../../packages/workflows/outcome.ts";
 import { type RunRow, type RunsKind } from "../contract.ts";
 import { messages } from "../messages.ts";
+import { asksPerson } from "./needs.tsx";
 import { Empty, PageHead } from "./page-parts.tsx";
 import {
 	landOf,
@@ -114,8 +115,8 @@ export function RunPaneName({ value, onName }: SideTabNameProps<RunSpot>) {
 }
 
 const GROUPS = [
-	{ word: "groupWaiting", has: (run: RunRow) => nowOf(run).state === "waiting" },
-	{ word: "groupRunning", has: (run: RunRow) => nowOf(run).state === "running" },
+	{ word: "groupWaiting", has: asksPerson },
+	{ word: "groupRunning", has: (run: RunRow) => goesOn(nowOf(run)) && !asksPerson(run) },
 	{ word: "groupEnded", has: (run: RunRow) => !goesOn(nowOf(run)) },
 ] as const;
 

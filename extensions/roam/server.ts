@@ -11,6 +11,7 @@ import {
 	invalid,
 	type Reference,
 	Request,
+	type SessionId,
 	type Source,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
@@ -67,19 +68,21 @@ export default defineFacet((host, self) => {
 
 			return {
 				runs: () => {
-					const { lines, homes, landings } = thing.get(RunStore, {});
+					const { lines, homes, landings, chats } = thing.get(RunStore, {});
 
 					return thing.derive(
 						[
 							thing.liveQuery(lines.newest, {}, ALL),
 							thing.liveQuery(homes.all, {}, ALL),
 							thing.liveQuery(landings.all, {}, ALL),
+							thing.liveQuery(chats.all, {}, ALL),
 						],
-						([runs, places, lands]) =>
+						([runs, places, lands, from]) =>
 							listOf(
 								runs.rows.filter((line) => line !== null),
 								places.rows,
 								lands.rows,
+								from.rows,
 							),
 					);
 				},
@@ -115,6 +118,9 @@ export default defineFacet((host, self) => {
 				workflows: (input, ctx) => work.workflows(input, ctx),
 				start: (input, ctx) => work.start(input, ctx),
 				land: (input, ctx) => work.land(input, ctx),
+				list: async (_input, ctx) => work.cardsFor({ session: agentsOf(ctx) }, ctx),
+				update: async (update, ctx) => work.follow({ session: agentsOf(ctx), update }, ctx),
+				ask: async (asked, ctx) => work.ask({ session: agentsOf(ctx), asked }, ctx),
 			};
 		},
 	});
@@ -134,7 +140,11 @@ export default defineFacet((host, self) => {
 		({ session }, _principal, _admitted, serving) => {
 			const store = serving.get(RunStore, {});
 
-			return { report: ({ runs }, ctx) => store.report({ session, runs }, ctx) };
+			return {
+				report: ({ runs }, ctx) => store.report({ session, runs }, ctx),
+				isHeld: (asked, ctx) => store.isHeld(asked, ctx),
+				toPerson: (asked, ctx) => store.toPerson(asked, ctx),
+			};
 		},
 		{
 			admit: ({ session }, principal) =>
@@ -225,7 +235,13 @@ export default defineFacet((host, self) => {
 					forPeople();
 					const request = await readIn(input.key, (runs, root) => runs.requestOf(input, root), ctx);
 
-					if (request === null) throw invalid("args", "this question is not open");
+					if (request === null) {
+						const held = { ...input, how: "decline" } as const;
+
+						if (await inSession(input.key, (runs, root) => runs.letGo(held, root), ctx)) return null;
+						throw invalid("args", "this question is not open");
+					}
+
 					const { decline } = await ctx.get(Request, { request });
 
 					if (decline === undefined) throw forbidden("you cannot decline this question");
@@ -264,6 +280,13 @@ export default defineFacet((host, self) => {
 		},
 	);
 });
+
+/** The session whose agents call. */
+function agentsOf({ principal }: RootCtx): SessionId {
+	if (principal?.kind !== "worker") throw forbidden("thermoloop: this is for the agents of a chat");
+
+	return principal.session;
+}
 
 /**
  * The machine `shell`, where the bash of the agent that starts a run works. A run gives its commands to whoever starts
