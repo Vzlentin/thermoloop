@@ -75,7 +75,9 @@ const CardsV2 = evolveTable(CardsV1, (table) =>
 		.drop("given"),
 );
 
-const Cards = evolveTable(CardsV2, (table) => table.add("note", opt(json(Note, { version: 1 }))));
+const CardsV3 = evolveTable(CardsV2, (table) => table.add("note", opt(json(Note, { version: 1 }))));
+
+const Cards = evolveTable(CardsV3, (table) => table.add("goal", opt(str())));
 
 type CardRows = TableOf<typeof Cards>;
 
@@ -121,7 +123,7 @@ export function serveCards(
 		members: {
 			cards: self.queries(
 				cards,
-				{ reads: ["id", "title", "text", "project", "column", "order", "run", "start", "note"], map: cardOf },
+				{ reads: ["id", "title", "text", "project", "column", "order", "run", "start", "note", "goal"], map: cardOf },
 				{ all: (_args: Record<string, never>) => query(Cards) },
 			),
 			add: (input: CardText, ctx: Ctx) =>
@@ -134,9 +136,9 @@ export function serveCards(
 
 					return id;
 				}, ctx),
-			edit: ({ id, title, text, project }: CardText & { id: string }, ctx: Ctx) =>
+			edit: ({ id, title, text, project, goal }: CardText & { id: string }, ctx: Ctx) =>
 				self.tx(async (tx) => {
-					tx.update(cards, { id }, { title, text, project });
+					tx.update(cards, { id }, { title, text, project, goal });
 
 					return null;
 				}, ctx),
@@ -245,7 +247,7 @@ type Ctx = Parameters<StoreSelf["tx"]>[1];
 
 type Follow = Omit<CardUpdate, "note"> & { project: WorkspaceId; note?: Note | null };
 
-type CardText = Pick<Card, "title" | "text" | "project">;
+type CardText = Pick<Card, "title" | "text" | "project" | "goal">;
 
 async function allCards(tx: Tx, cards: CardRows) {
 	const rows = [];

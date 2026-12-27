@@ -16,7 +16,7 @@ import {
 	useNarrowViewport,
 	usePopup,
 } from "@earendil-works/pi-roam/v1/web";
-import { type DragEvent, useState } from "react";
+import { type DragEvent, useId, useState } from "react";
 import { goesOn } from "../../../packages/workflows/outcome.ts";
 import { type BoardKind, type Card, CARD_CHARS, COLUMNS, type RunRow } from "../contract.ts";
 import { messages } from "../messages.ts";
@@ -39,6 +39,7 @@ type Draft = {
 	readonly text: string;
 	/** Null when the card has none, and undefined until the person chooses. */
 	readonly project: WorkspaceId | null | undefined;
+	readonly goal: string;
 };
 
 type Action = ReturnType<typeof useAction>;
@@ -86,10 +87,11 @@ export function CardView({
 	const runs = useRuns();
 	const run = runs?.find(({ key }) => key === card.run);
 	const acts = actsOf(card, runs);
-	const { id, column, title, text } = card;
+	const { id, column, title, text, goal } = card;
 
 	const start = async (workflow: string, project: WorkspaceId, ctx: Context) => {
-		if (project !== card.project) await write?.edit({ id, title, text, project }, ctx);
+		if (project !== card.project)
+			await write?.edit({ id, title, text, project, ...(goal === undefined ? {} : { goal }) }, ctx);
 		await write?.start({ id, workflow }, ctx);
 	};
 
@@ -131,7 +133,7 @@ export function CardView({
 			<NoteLine card={card} run={run} />
 			<Failure action={action} />
 			<div className={styles.cardFoot}>
-				<Text className={styles.project}>{project ?? ""}</Text>
+				<Text className={styles.project}>{[project, goal].filter((name) => name !== undefined).join(" · ")}</Text>
 				{write === undefined ? null : (
 					<span className={styles.acts}>
 						{acts.start ? (
@@ -333,24 +335,31 @@ export function CardForm({
 	card,
 	project: first,
 	projects,
+	goals,
 	write,
 	close,
 }: {
 	readonly card: Card | undefined;
 	readonly project: WorkspaceId | undefined;
 	readonly projects: Projects;
+	/** The goals of the other cards, to choose from. */
+	readonly goals: readonly string[];
 	readonly write: Write;
 	close(): void;
 }) {
 	const { t } = useMessages(messages);
 	const action = useAction(write);
 	const runs = useRuns();
+	const list = useId();
 
 	const [draft, setDraft] = useState<Draft>({
 		title: card?.title ?? "",
 		text: card?.text ?? "",
 		project: card === undefined ? undefined : (card.project ?? null),
+		goal: card?.goal ?? "",
 	});
+
+	const goal = draft.goal.trim();
 
 	const title = draft.title.trim();
 	const project = draft.project === undefined ? (first ?? projects[0]?.project ?? null) : draft.project;
@@ -358,7 +367,12 @@ export function CardForm({
 	const canStart = card !== undefined && actsOf(card, runs).start;
 
 	const save = async (project: WorkspaceId | null, ctx: Context) => {
-		const next = { title, text: draft.text, ...(project === null ? {} : { project }) };
+		const next = {
+			title,
+			text: draft.text,
+			...(project === null ? {} : { project }),
+			...(goal === "" ? {} : { goal }),
+		};
 
 		await (card === undefined ? write.add(next, ctx) : write.edit({ id: card.id, ...next }, ctx));
 	};
@@ -396,6 +410,21 @@ export function CardForm({
 					value={project}
 					onChange={(next) => setDraft((now) => ({ ...now, project: next }))}
 				/>
+				<Field.Root>
+					<Field.Label>{t("cardGoal")}</Field.Label>
+					<Input
+						list={list}
+						maxLength={CARD_CHARS.goal}
+						value={draft.goal}
+						onChange={(event) => setDraft({ ...draft, goal: event.currentTarget.value })}
+					/>
+					<datalist id={list}>
+						{goals.map((each) => (
+							<option key={each} value={each} />
+						))}
+					</datalist>
+					<Field.Description>{t("cardGoalHint")}</Field.Description>
+				</Field.Root>
 				<Failure action={action} />
 				<div className={form.formEnd}>
 					<Button hierarchy="tertiary" onClick={close}>

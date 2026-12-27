@@ -44,6 +44,10 @@ A plugin source that is a folder needs `npm install` in that folder first.
 - **What needs you, at the top of the board.** One line for each thing that you have to do, or "Nothing needs you". It has
   the questions that are for you, also those of runs without a card, the notes that ask you something, and the cards in
   To review that no chat has in hand. A press opens the run, or the chat that asks.
+- **Goals.** A card can have a goal, the name of the aim that it shares with other cards. The button Goals then shows
+  each goal in place of the columns: how many of its cards are done, how long their runs worked, and each card with its
+  column and a time line of its run and its landings. A press on a card opens its run. All of it comes from the cards and
+  the runs. The cards of a goal can be in several projects, and those without one are in the columns alone.
 - **A note on a card.** The chat that drives the work says there what it does, or what you have to do. A press opens that
   chat. A new state of the run takes the note away.
 - **Start on a card.** On a card without a project it first asks for one, and then starts. It runs a workflow of
@@ -103,7 +107,7 @@ The tools are in the namespace `vzlentin__thermoloop__workflows`:
 
 The tools of the board are in the namespace `vzlentin__thermoloop__board`:
 
-- `add({ title, text, project? })` adds a card to To do and gives its `id`. An agent uses it when the person asks for a
+- `add({ title, text, project?, goal? })` adds a card to To do and gives its `id`. An agent uses it when the person asks for a
   card, or for the parts of work that he gave it to drive.
 - `list({})` gives the cards of the project of the agent.
 - `update({ id, run?, column?, note? })` puts a run of that project on such a card, moves it, or sets its note

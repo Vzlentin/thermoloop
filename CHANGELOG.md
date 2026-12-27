@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Cards of the board can share a goal. The board shows each goal with how far it is and a time line of its runs.
+
 ## 0.10.0
 
 The workflows and the harness are written again on one engine, which Pi and Pi Roam share. The packages keep their names, and all four have the same version.

@@ -126,7 +126,7 @@ export type Offer = Static<typeof Offer>;
 const workflows = method(obj({ project: WorkspaceId }), arr(Offer));
 
 /** The most characters of a card. */
-export const CARD_CHARS = { title: 200, text: 20_000 } as const;
+export const CARD_CHARS = { title: 200, text: 20_000, goal: 80 } as const;
 
 /** A run that a person starts without a card. */
 export const NewRun = obj({
@@ -177,6 +177,8 @@ const CardText = {
 	text: str({ max: CARD_CHARS.text }),
 	/** Left out until the person knows it. A start needs one. */
 	project: opt(WorkspaceId),
+	/** The name of the aim that it shares with other cards. The cards that have the name are the goal. */
+	goal: opt(str({ min: 1, max: CARD_CHARS.goal })),
 };
 
 const CardId = { id: str() };

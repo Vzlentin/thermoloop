@@ -98,6 +98,8 @@ export interface Card {
 	readonly title: string;
 	readonly text: string;
 	readonly project?: WorkspaceId;
+	/** The aim that it shares with other cards. */
+	readonly goal?: string;
 	readonly column: Column;
 	readonly order: number;
 	/** The key of its run. */
@@ -109,7 +111,7 @@ export interface Card {
 	readonly note?: { readonly text: string; readonly asks?: boolean; readonly from: WorkspaceId };
 }
 
-export type CardText = Pick<Card, "title" | "text" | "project">;
+export type CardText = Pick<Card, "title" | "text" | "project" | "goal">;
 
 export interface Board {
 	readonly cards: Watchable<readonly Card[]>;
