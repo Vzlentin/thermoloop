@@ -25,7 +25,7 @@ By default, the child uses the `subagentModel` (`<provider>/<model>`) and `subag
 
 Without `tools`, a child gets `read`, `write`, `edit`, `bash`, `subagent`, `codemode`, and the tools of the entries of the host. `bash` can modify files, so it is not a read-only capability.
 
-A child gets the `AGENTS.md` files and the skills, as a Pi session in its working directory does. It gets the project skills only when `/trust` saved the trust of the project. A trust for this Pi session only does not count. Its `codemode` scripts can call the tools of the MCP servers in Pi's `mcp.json`. It gets no Pi extensions, so put what it needs from them in the prompt.
+A child gets the `AGENTS.md` files and the skills, as a Pi session in its working directory does. It gets the project skills only when `/trust` saved the trust of the project, or when `/trust` saved no decision and `defaultProjectTrust` in Pi's global `settings.json` is `"always"`. A trust for this Pi session only does not count. Its `codemode` scripts can call the tools of the MCP servers in Pi's `mcp.json`. It gets no Pi extensions, so put what it needs from them in the prompt.
 
 `tools` is an allowlist. An unknown name is an error. Common choices:
 

@@ -101,7 +101,7 @@ export async function placeChild(
 
 /** The arguments that place the run apart from those that the script gets. */
 function split({ workflow, meta, args }: Unplaced) {
-	const names = PLACEMENT_ARGS[meta.placement];
+	const names: readonly string[] = PLACEMENT_ARGS[meta.placement];
 	const placement: { [name: string]: string } = {};
 
 	for (const name of names) {

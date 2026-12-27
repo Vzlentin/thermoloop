@@ -56,6 +56,8 @@ workflows --help
 }
 ```
 
+In `roles`, the `"*"` of the project also wins over a role that only the global file names. With a `judge` on a strong model in the global file and a `"*"` on a cheap model in the project, the judge runs on the cheap model. To keep the strong one, name `judge` in the project too.
+
 A project can have more in `.workflows/`:
 
 - `scripts/NAME.js`: a workflow of its own, or one that takes the place of a workflow of the kit.

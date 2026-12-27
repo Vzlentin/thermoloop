@@ -1,7 +1,14 @@
 // The command line of one workflow, from the `meta` of its script.
 import { compile } from "@earendil-works/pi-schema";
 import { ModelName, type Role, type Roles } from "../../../packages/workflows/host.ts";
-import { ARG_VALUES, type ArgSpec, type Meta, PLACEMENT_ARGS } from "../../../packages/workflows/meta.ts";
+import {
+	ARG_VALUES,
+	type ArgSpec,
+	type Meta,
+	type Placement,
+	PLACEMENT_ARGS,
+	type PlacementArg,
+} from "../../../packages/workflows/meta.ts";
 import type { Shell } from "./shell.ts";
 import { badUsage, type Command, type Help, JSON_ROW, parseFlags, type Row } from "./usage.ts";
 
@@ -21,11 +28,16 @@ const OWN = { agents: { type: "string" }, detach: { type: "boolean" }, json: { t
 
 const modelName = compile(ModelName);
 
-/** The flags that place a run, and those that every workflow has. */
-const PLACEMENT_ROWS: Readonly<Record<string, Row>> = {
-	repo: ["--repo REPO", "Work in this repository, a path or owner/name on GitHub (default the current one)"],
-	base: ["--base BRANCH", "Start the new branch from BRANCH (default main)"],
-	branch: ["--branch NAME", "Name the new branch (default from the commit)"],
+/** The help of each flag that places a run. Only a run with a new worktree clones a repository. */
+const PLACEMENT_ROWS: Readonly<Record<PlacementArg, (placement: Placement) => Row>> = {
+	repo: (placement) => [
+		"--repo REPO",
+		placement === "worktree"
+			? "Work in this repository, a path or owner/name on GitHub (default the current one)"
+			: "Work in this local repository, the path of its top level (default the current one)",
+	],
+	base: () => ["--base BRANCH", "Start the new branch from BRANCH (default main)"],
+	branch: () => ["--branch NAME", "Name the new branch (default from the commit)"],
 };
 
 const OWN_ROWS: readonly Row[] = [
@@ -54,7 +66,7 @@ export function helpOf(workflow: string, { description, args = {}, placement }: 
 		arguments: given.map((spec): Row => [placeholderOf(spec), aboutOf(spec)]),
 		options: [
 			...flags.map((spec): Row => [`--${spec[0]}${VALUES[spec[1].type]}`, aboutOf(spec)]),
-			...PLACEMENT_ARGS[placement].map((arg): Row => PLACEMENT_ROWS[arg] ?? [`--${arg} VALUE`, ""]),
+			...PLACEMENT_ARGS[placement].map((arg) => PLACEMENT_ROWS[arg](placement)),
 			...OWN_ROWS,
 		],
 	};
