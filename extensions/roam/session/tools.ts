@@ -106,7 +106,9 @@ const addTool = (thing: BoardThing) =>
 			"Adds a card to To do on the board, and gives its id. Use it when the person asks for a card, or gave you work to " +
 			"drive that has more than one part: one card for each part. A run can get `title` and `text` as its task, so " +
 			`\`text\` says what must be true when the work is done. \`project\` is the id of a project, the ${WORKSPACE_FROM}. ` +
-			"Leave it out when the person names none, but give your own project to a card that you drive.",
+			"Leave it out when the person names none, but give your own project to a card that you drive. " +
+			"`goal` is a short name for the aim that several cards share, in the same words on each one. The board shows the " +
+			"cards of a goal together, with how far it is and a time line of their runs.",
 		parameters: NewCard,
 		structuredOutputSchema: obj({ id: str() }),
 		execute: async (card, _api, context) =>

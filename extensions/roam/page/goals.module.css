@@ -1,0 +1,110 @@
+/* The rows measure the board, which can stand beside a chat. */
+.goals {
+	container-type: inline-size;
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-medium);
+}
+
+.goal {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-medium);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+}
+
+.head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.facts,
+.column,
+.ends {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.bar {
+	inline-size: 100%;
+	block-size: 0.4rem;
+	accent-color: var(--semantic-color-focus-ring);
+}
+
+.rows {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+/* The line goes below the title where there is no room beside it. */
+.row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+}
+
+.title {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--semantic-typography-ui-primary);
+}
+
+.title > a {
+	color: inherit;
+}
+
+.row[data-column="done"] .title {
+	color: var(--semantic-color-text-secondary);
+}
+
+.row[data-needs] .column {
+	padding-inline: var(--semantic-dimension-space-padding-x-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-secondary-warning);
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+}
+
+.line {
+	position: relative;
+	grid-column: 1 / -1;
+	block-size: 0.6rem;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-surface);
+}
+
+.span {
+	position: absolute;
+	inset-block: 0;
+	border-radius: inherit;
+	background: var(--semantic-color-focus-ring);
+}
+
+.ends {
+	display: flex;
+	justify-content: space-between;
+}
+
+@container (inline-size >= 40rem) {
+	.row {
+		grid-template-columns: minmax(0, 16rem) 6rem minmax(0, 1fr);
+	}
+
+	.line {
+		grid-column: auto;
+	}
+
+	.ends {
+		margin-inline-start: calc(22rem + 2 * var(--semantic-dimension-space-gap-small));
+	}
+}

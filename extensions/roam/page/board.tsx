@@ -7,6 +7,7 @@ import { type DragEvent, useCallback, useState } from "react";
 import { type Card, COLUMNS, type Column } from "../contract.ts";
 import { messages } from "../messages.ts";
 import { type BoardProps, CardForm, CardView, DRAGGED, WORDS, type Write } from "./card.tsx";
+import { Goals, goalsOf } from "./goals.tsx";
 import { asksPerson, Needs } from "./needs.tsx";
 import { Empty, PageHead } from "./page-parts.tsx";
 import { type Projects, useProjects, useRuns } from "./pages.ts";
@@ -38,6 +39,7 @@ export function BoardScreen({ held, route }: BoardProps) {
 	const sheet = useSheet();
 	const [opened, setOpened] = useState<string>();
 	const [column, setColumn] = useState<Column>("todo");
+	const [byGoal, setByGoal] = useState(false);
 	const [picked, setPicked] = useState<WorkspaceId | null>(null);
 	const { write } = held.can;
 	// The project of the filter can go.
@@ -55,6 +57,8 @@ export function BoardScreen({ held, route }: BoardProps) {
 		setOpened(card?.id);
 		sheet.open("card");
 	};
+
+	const goals = goalsOf(cards);
 
 	const newCard =
 		write === undefined ? null : (
@@ -83,6 +87,11 @@ export function BoardScreen({ held, route }: BoardProps) {
 						/>
 					</div>
 				) : null}
+				{goals.length > 0 ? (
+					<Button aria-pressed={byGoal} hierarchy="tertiary" onClick={() => setByGoal(!byGoal)}>
+						{t(byGoal ? "byColumn" : "byGoal")}
+					</Button>
+				) : null}
 			</PageHead>
 			{/* Before the runs are here, nobody knows that nothing needs the person. */}
 			{runs === undefined || (held.data.cards.length === 0 && !runs.some(asksPerson)) ? null : (
@@ -90,6 +99,8 @@ export function BoardScreen({ held, route }: BoardProps) {
 			)}
 			{held.data.cards.length === 0 ? (
 				<Empty title={t("noCards")} text={t("noCardsText")} act={newCard} />
+			) : byGoal && goals.length > 0 ? (
+				<Goals goals={goals} runs={runs ?? []} />
 			) : wide ? (
 				<div className={styles.columns}>{COLUMNS.map(lane)}</div>
 			) : (
@@ -107,7 +118,14 @@ export function BoardScreen({ held, route }: BoardProps) {
 			)}
 			{sheet.isOpen("card") && write !== undefined ? (
 				<SheetFrame title={t(editing === undefined ? "newCard" : "editCard")} onClose={sheet.close}>
-					<CardForm card={editing} project={only} projects={projects} write={write} close={sheet.close} />
+					<CardForm
+						card={editing}
+						project={only}
+						projects={projects}
+						goals={goalsOf(held.data.cards).map(({ name }) => name)}
+						write={write}
+						close={sheet.close}
+					/>
 				</SheetFrame>
 			) : null}
 		</div>

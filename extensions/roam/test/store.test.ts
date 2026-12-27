@@ -92,10 +92,10 @@ it("reads the cards that the first version wrote, and takes one without a projec
 			const cards = async () => (await store.cards.all.page({}, 10, context)).items;
 
 			assert.deepEqual(await cards(), [card]);
-			await store.edit({ id: card.id, title: card.title, text: card.text }, context);
+			await store.edit({ id: card.id, title: card.title, text: card.text, goal: "Units" }, context);
 			const { project: _gone, ...rest } = card;
 
-			assert.deepEqual(await cards(), [rest]);
+			assert.deepEqual(await cards(), [{ ...rest, goal: "Units" }]);
 		});
 	} finally {
 		await rm(folder, { recursive: true });

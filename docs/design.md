@@ -247,6 +247,7 @@ A remote that is not on GitHub lands by a direct push of `main`, with no CI wait
 A board in Pi Roam, for Val and not for the agents. It is one board for all projects, with a filter by project.
 
 - A card has a title, a text, a project and a column: To do, Doing, To review or Done. Only the title is needed. Val writes, edits, moves and deletes it.
+- A card can name a goal, the aim that it shares with other cards. A goal is only that name: it has no text, no state and no row of its own, so nothing about it can be out of date. The page computes how far it is and its time line from the cards and their runs (`extensions/roam/page/goals.tsx`). A card shows the time of its last run, because it keeps no other key.
 - Start needs a project. On a card without one it asks for it, and then starts. A new project comes from the dialog of Pi Roam, and the board has no form of its own for it.
 - Start runs a workflow in the folder of the project, on its machine. The choice comes from the `meta` of the scripts of the kit and of the project: those with a description whose positional argument is a `text`, `ship` first. The workflow gets `# title`, an empty line and the text of the card.
 - New run in Runs starts a workflow with a text and makes no card. It is the same start: one look at the project, one list of workflows, one check of the model (`extensions/roam/server/board.ts`), and one button (`extensions/roam/page/start.tsx`). The form gives each press the same id, and the key of the run comes from it, so two presses give one run. A refusal shows in the form.
