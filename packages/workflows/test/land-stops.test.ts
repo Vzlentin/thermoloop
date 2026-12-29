@@ -17,7 +17,7 @@ import {
 	REFUSE_MAIN,
 	poll,
 } from "./landing.ts";
-import { git, until } from "./support.ts";
+import { git, until, write } from "./support.ts";
 
 describe("land, its stops and a second start", () => {
 	landTest("stops on a conflict, and lands after the branch is rebased by hand", "github", async (t) => {
@@ -249,6 +249,17 @@ describe("land, the branch and its worktree", () => {
 		},
 		{ files: { ".gitignore": "deps/\n" } },
 	);
+
+	landTest("runs the checks of config.json, and then asks no agent for them", "bare", async (t) => {
+		const config = (checks: string[]) =>
+			write(join(t.clone, ".workflows/config.json"), JSON.stringify({ land: { checks } }));
+
+		t.host.turns(() => ({ fail: "no agent has to read the checks" }));
+		await config(["true", "test -f none"]);
+		expectStopped(await t.land("given-red"), /^The check `test -f none` failed on feature/);
+		await config(["test -f ok"]);
+		expectLanded(t, await t.land("given"));
+	});
 
 	landTest("stops while the worktree of the branch has changes, and lands after", "github", async (t) => {
 		writeFileSync(join(t.tree, "wip.txt"), "wip\n");

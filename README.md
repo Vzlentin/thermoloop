@@ -54,11 +54,13 @@ workflows --help
 {
 	"roles": { "*": { "model": "anthropic/claude-opus-5-5" }, "judge": { "thinking": "high" } },
 	"rounds": 3,
-	"land": { "end": "ready", "merge": "squash" }
+	"land": { "end": "ready", "merge": "squash", "checks": ["npm ci", "npm run check"] }
 }
 ```
 
 In `roles`, the `"*"` of the project also wins over a role that only the global file names. With a `judge` on a strong model in the global file and a `"*"` on a cheap model in the project, the judge runs on the cheap model. To keep the strong one, name `judge` in the project too.
+
+`land.checks` are the commands that `land` runs before it pushes. Without them, an agent reads the checks from `AGENTS.md`.
 
 A project can have more in `.workflows/`:
 

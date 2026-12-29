@@ -71,8 +71,21 @@ function agents(host: BareHost, finds: Record<string, Found[]>): string[] {
 	return looks;
 }
 
+/**
+ * The factory once it is `done`. Its own steps can stay the same for long while its ships work, so only the timeout of the
+ * test limits the wait.
+ */
+async function factoryWhen(host: BareHost, done: (detail: RunDetail) => boolean): Promise<RunDetail> {
+	for (;;) {
+		const detail = await host.show("f");
+
+		if (done(detail)) return detail;
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+}
+
 const ended = async (host: BareHost): Promise<RunView> =>
-	(await until(host, "f", ({ run }) => run.state !== "running")).run;
+	(await factoryWhen(host, ({ run }) => run.state !== "running")).run;
 
 const landedSince = (repo: string, start: string): string[] =>
 	git(repo, "log", "--format=%s", `${start}..main`)
@@ -94,7 +107,7 @@ describe("the factory of the kit", () => {
 
 		expect(question?.text).toBe("docs: Blue or green?");
 		await host.answer("f", question?.id ?? 0, "Green");
-		const { result } = (await until(host, "f", ({ run }) => run.state === "completed")).run;
+		const { result } = (await factoryWhen(host, ({ run }) => run.state === "completed")).run;
 
 		expect(result).toMatchObject({ status: "done" });
 		expect(landedSince(repo, start)).toEqual(["alpha", "gamma", "late"]);
@@ -118,7 +131,7 @@ describe("the factory of the kit", () => {
 
 		// Four changes need two landings at least.
 		for (const landing of [1, 2]) {
-			await until(host, "f", ({ log }) => log.length >= landing);
+			await factoryWhen(host, ({ log }) => log.length >= landing);
 			await host.restart();
 		}
 
@@ -144,7 +157,7 @@ describe("the factory of the kit", () => {
 		agents(host, { one: [add("alpha"), add("late")] });
 		await host.start({ key: "f", workflow: "factory", args: {}, cwd: repo });
 		const landOf = ({ steps }: RunDetail) => steps.find(({ label }) => label === "land")?.run;
-		const landing = landOf(await until(host, "f", (detail) => landOf(detail) !== undefined));
+		const landing = landOf(await factoryWhen(host, (detail) => landOf(detail) !== undefined));
 
 		await host.stop(landing ?? "");
 		const run = await ended(host);

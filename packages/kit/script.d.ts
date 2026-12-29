@@ -82,7 +82,7 @@ declare const config: Readonly<{
 	protected?: string[];
 	/** The rounds of review of a `thermoloop` whose start gives none. */
 	rounds?: number;
-	land?: { end?: "merge" | "ready"; merge?: "merge" | "squash" | "rebase" };
+	land?: { end?: "merge" | "ready"; merge?: "merge" | "squash" | "rebase"; checks?: string[] };
 }>;
 
 /**

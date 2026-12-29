@@ -14,6 +14,8 @@ const Config = obj({
 			/** Where `land` ends: after the merge, or with a change that is ready for someone else to merge. */
 			end: opt(oneOf(["merge", "ready"])),
 			merge: opt(oneOf(["merge", "squash", "rebase"])),
+			/** The commands that must pass before the push, in place of those that AGENTS.md names. */
+			checks: opt(arr(str({ minLength: 1 }))),
 		}),
 	),
 });

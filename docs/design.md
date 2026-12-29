@@ -179,7 +179,7 @@ One file name, two places. The project wins over the global one, key by key.
   "roles": { "judge": { "model": "anthropic/claude-opus-5-5", "thinking": "high" } },
   "protected": ["vitest.config.ts", "infra/**"],
   "rounds": 3,
-  "land": { "end": "ready", "merge": "merge" }
+  "land": { "end": "ready", "merge": "merge", "checks": ["npm ci", "npm run check"] }
 }
 ```
 
@@ -250,11 +250,11 @@ The status of a land is `landed`, `landed-red`, `ready`, or `refused` for one th
 
 A check that fails is a failed step of the run, with its error. A script that runs a check with `ok` would record it as done, because `ok` only asks.
 
-An agent reads `AGENTS.md` of the rebased checkout, and what it points to, and gives the commands that check the code and edit nothing. The script runs them. With no command, the land goes on. Every Git and GitHub step is a plain command of the script, and each one first reads what is true, so a second start goes on where the repository is. Each stop gives one sentence that says what to do next.
+`land.checks` in `config.json` gives the checks, with the install first when they need one. Give there only what is quick, when the CI of the pushed commit runs the rest: nothing merges before that CI passed. Without it, an agent reads `AGENTS.md` of the rebased checkout, and what it points to, and gives the commands that check the code and edit nothing. The script runs them. With no command, the land goes on. Every Git and GitHub step is a plain command of the script, and each one first reads what is true, so a second start goes on where the repository is. Each stop gives one sentence that says what to do next.
 
 A remote that is not on GitHub lands by a direct push of `main`, with no CI wait. A repository with no remote lands on its local `main`.
 
-`land` in `config.json` gives the end and the merge method. The end is **merge** by default, or **ready**: after step 4, for a colleague to merge, with the URL of the pull request in the report. The method, `merge` by default, `squash` or `rebase`, applies to the pull request route. The direct routes fast-forward. calibre is on "ready".
+`land` in `config.json` gives also the end and the merge method. The end is **merge** by default, or **ready**: after step 4, for a colleague to merge, with the URL of the pull request in the report. The method, `merge` by default, `squash` or `rebase`, applies to the pull request route. The direct routes fast-forward. calibre is on "ready".
 
 ## 8. The board
 
