@@ -1,6 +1,6 @@
 // Lands a finished branch on main in the seven steps of docs/design.md section 7: rebase onto main, the checks of the
 // repository and its `.workflows/pre-land` hooks, push, the CI of that exact commit, the merge of that commit, the CI of main, and the removal of the branch
-// and its worktree. An agent reads the checks from AGENTS.md. Every Git and GitHub step is a plain command, and each
+// and its worktree. `land.checks` in config.json gives the checks, else an agent reads them from AGENTS.md. Every Git and GitHub step is a plain command, and each
 // step first reads what is true, so a second start goes on where the repository is. On GitHub, main moves by a plain
 // push of the commit, or by a pull request when `ciOfBranch` says so. Another remote takes a direct push of main, and a
 // repository with no remote lands on its local main. `land` in config.json gives the end, `merge` or `ready`, and the
@@ -301,19 +301,13 @@ echo "in $files"`,
 	return { base, head, seen, checkout, temp };
 }
 
-// Step 2: an agent reads the checks of the repository, and each one runs in `checkout`, which they must leave clean. A
-// checkout that this land made has no dependencies yet, so they are installed first. Gives whether the repository has
-// checks.
+// Step 2: each check of the repository runs in `checkout`, which they must leave clean. A checkout that this land made has
+// no dependencies yet, so they are installed first. Gives whether the repository has checks.
 async function checks(name, { checkout, temp }) {
 	begin("checks");
-	const prompt = `Find the checks of the repository in ${checkout}. Read its AGENTS.md, and the files that it points to for the checks. Do not edit a file, and do not run the checks.
+	const { commands, install } = config.land?.checks === undefined ? await readChecks(checkout) : { commands: config.land.checks, install: "" };
 
-Answer \`commands\`: the shell commands that check the code and edit no file, such as the lint, the type check and the tests, in the order that AGENTS.md gives. Each one runs with \`sh -c\` at the top of that checkout. Leave out a command that writes files, such as a formatter that fixes, an install or a commit. With no AGENTS.md, or no checks in it, answer an empty list.
-
-Answer \`install\`: the one shell command that installs the dependencies in a fresh checkout and changes no file that Git tracks, as AGENTS.md or the lockfile gives it, such as \`npm ci\`. Answer an empty text when the checks need none.`;
-	const { commands, install } = await agent(prompt, { as: "land", schema: CHECKS });
-
-	if (commands.length === 0) log("AGENTS.md names no checks: none ran");
+	if (commands.length === 0) log("the repository names no checks: none ran");
 
 	const enter = `cd '${checkout.replaceAll("'", "'\\''")}' || exit`;
 
@@ -330,6 +324,17 @@ Answer \`install\`: the one shell command that installs the dependencies in a fr
 		stop(`The checks left changes in ${checkout}: remove them and make the checks edit nothing, then land again.`);
 
 	return commands.length > 0;
+}
+
+// The checks that AGENTS.md names, as an agent reads them, and the command that installs the dependencies.
+function readChecks(checkout) {
+	const prompt = `Find the checks of the repository in ${checkout}. Read its AGENTS.md, and the files that it points to for the checks. Do not edit a file, and do not run the checks.
+
+Answer \`commands\`: the shell commands that check the code and edit no file, such as the lint, the type check and the tests, in the order that AGENTS.md gives. Each one runs with \`sh -c\` at the top of that checkout. Leave out a command that writes files, such as a formatter that fixes, an install or a commit. With no AGENTS.md, or no checks in it, answer an empty list.
+
+Answer \`install\`: the one shell command that installs the dependencies in a fresh checkout and changes no file that Git tracks, as AGENTS.md or the lockfile gives it, such as \`npm ci\`. Answer an empty text when the checks need none.`;
+
+	return agent(prompt, { as: "land", schema: CHECKS });
 }
 
 // The end of step 2: the hooks of the project, `.workflows/pre-land.mjs` with `node`, then `.workflows/pre-land.sh` with
