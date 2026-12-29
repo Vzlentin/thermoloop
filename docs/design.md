@@ -189,7 +189,7 @@ One file name, two places. The project wins over the global one, key by key.
 - A start can give `roles` of its own, as `--agents` of the command does. They win over `config.json` field by field, and their `"*"` wins over a name of the config.
 - The agents of a run use, in this order, the roles of the start, the roles of `config.json`, the model and thinking level of the chat that started the run, then the default of the host. The run keeps them, also after a restart, and its child runs use them too.
 - A project's own scripts and prompts stay beside it, in `.workflows/scripts` and `.workflows/prompts`.
-- A run that edits a protected path is stopped by the check of its diff, unless its task allows that path. A fixed list in `packages/kit/lib/selectors.js` is always protected, with `.workflows/`, `.github/` and `AGENTS.md` in it. `protected` adds paths to that list and removes none: a file, a folder, or a pattern with `*` and `**`.
+- A run that edits a protected path is stopped by the check of its diff, unless its task allows that path. A fixed list in `packages/kit/lib/selectors.js` is always protected, with `.workflows/`, `.agents/`, `.github/` and `AGENTS.md` in it. `protected` adds paths to that list and removes none: a file, a folder, or a pattern with `*` and `**`.
 - `rounds` is the most rounds of review of `ship`, `campaign` and `thermoloop`, 3 by default. `--rounds` wins over it.
 
 ## 7. The workflows
@@ -282,7 +282,7 @@ Pi without Pi Roam has no board. There, a run takes a text or a file.
 ## 9. Rules
 
 - Agents start runs freely, answer asks and land when Val tells them to. His instruction is the permission.
-- Agents work as the owner on the machine. A check of the diff stops a run that edited a protected path (CI, `AGENTS.md`, `.workflows/`, and what `protected` adds). The risk that `bash` can edit other files is accepted for now.
+- Agents work as the owner on the machine. A check of the diff stops a run that edited a protected path (CI, `AGENTS.md`, `.agents/`, `.workflows/`, and what `protected` adds). The risk that `bash` can edit other files is accepted for now.
 - A run that waits may not survive an upgrade of the engine or of its host. It then fails with a clear message, and a new run starts from its branch.
 
 ## 10. What goes

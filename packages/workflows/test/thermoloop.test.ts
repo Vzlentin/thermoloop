@@ -122,7 +122,7 @@ describe("the thermoloop of the kit", () => {
 	});
 
 	onHost("protects .workflows and the fixed paths beside those that config.json adds", async (host) => {
-		const files = [".workflows/scripts/x.js", "AGENTS.md", "free.txt", "new.txt"];
+		const files = [".agents/skills/goals/SKILL.md", ".workflows/scripts/x.js", "AGENTS.md", "free.txt", "new.txt"];
 
 		await changed(host.cwd, { protected: ["new.txt"] }, files);
 		await host.start({ key: "added", workflow: "thermoloop", args: { item: "Add a file" }, cwd: host.cwd });
@@ -131,7 +131,12 @@ describe("the thermoloop of the kit", () => {
 		expect(run.result).toMatchObject({ status: "escalated" });
 		expect(run.result).toHaveProperty(
 			"report",
-			expect.arrayContaining(["  .workflows/scripts/x.js", "  AGENTS.md", "  new.txt"]),
+			expect.arrayContaining([
+				"  .agents/skills/goals/SKILL.md",
+				"  .workflows/scripts/x.js",
+				"  AGENTS.md",
+				"  new.txt",
+			]),
 		);
 		expect(run.result).not.toHaveProperty("report", expect.arrayContaining(["  free.txt"]));
 	});

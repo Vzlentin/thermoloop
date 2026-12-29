@@ -362,7 +362,7 @@ declare function deletedTests(
 
 /**
  * The changed selector paths of the germline tripwire that the work item `text` does not allow, each with the selector
- * pattern that it matches: the files under `tools/oxlint/`, `.github/`, `packages/kit/prompts/`, `tools/tear/` and
+ * pattern that it matches: the files under `tools/oxlint/`, `.github/`, `packages/kit/prompts/`, `tools/tear/`, `.agents/` and
  * `.workflows/`, the root files `vite.config.ts`, `AGENTS.md` and `tear.pins.json`, and the `*.tear.ts` and `*.system.ts` files of any folder.
  * A word of `text` allows a path when it is the path, the pattern, or for a folder pattern a folder at or under its
  * root. A path that matches more than one selector must be allowed for each of them, and its pattern is the first

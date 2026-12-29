@@ -12,6 +12,7 @@ const SELECTORS = [
 	{ pattern: ".github/**", root: ".github" },
 	{ pattern: "packages/kit/prompts/**", root: "packages/kit/prompts" },
 	{ pattern: "AGENTS.md", path: "AGENTS.md" },
+	{ pattern: ".agents/**", root: ".agents" },
 	{ pattern: "**/*.tear.ts", suffix: ".tear.ts" },
 	{ pattern: "**/*.system.ts", suffix: ".system.ts" },
 	{ pattern: "tear.pins.json", path: "tear.pins.json" },
