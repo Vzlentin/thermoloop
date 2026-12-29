@@ -59,12 +59,10 @@ export type Place = {
 /**
  * Who owns a child, which decides what aborts reach it: a running task in `conversation`, whose abort aborts the child,
  * or an anchor task of its own in `root`, the store's root conversation, so the child outlives every request. The
- * owner's conversation gives the spec what it leaves out. A task owner with a `group` finds the children of every task
- * of that group, such as the tasks of one workflow run across resumes; an abort still reaches only the children that
- * its own task opened.
+ * owner's conversation gives the spec what it leaves out.
  */
 export type Owner =
-	| { readonly kind: "task"; readonly taskId: TaskId; readonly conversation: ConversationId; readonly group?: string }
+	| { readonly kind: "task"; readonly taskId: TaskId; readonly conversation: ConversationId }
 	| { readonly kind: "detached"; readonly root: Conversation };
 
 /**
@@ -94,7 +92,6 @@ export type Spec = (
 	readonly cwd?: string;
 	/** The only tools the child gets, by name. */
 	readonly tools?: readonly string[];
-	readonly instructions?: string;
 	/**
 	 * The deepest depth of a new depth budget: for a child of a root, or of a conversation that the library did not
 	 * open. A child of a child keeps the limit of its parent. Default `DEFAULT_DEPTH_LIMIT`. A child at the limit is a
@@ -217,7 +214,7 @@ export type Child = {
 	close(context: Context): Promise<ConversationId[]>;
 };
 
-type OwnerState = { kind: "task"; taskId: number; group?: string } | { kind: "detached" };
+type OwnerState = { kind: "task"; taskId: number } | { kind: "detached" };
 
 /** The kind of the document of each conversation that the library opened, with its lineage, owner and state. */
 export const CHILD_DOC_KIND = "pi-subagent.child";
@@ -284,16 +281,12 @@ const Anchor = durable.defineTask<null, { phase: "done" }, null>({
 });
 
 const ownerState = (owner: Owner): OwnerState =>
-	owner.kind === "detached"
-		? { kind: "detached" }
-		: owner.group === undefined
-			? { kind: "task", taskId: owner.taskId }
-			: { kind: "task", taskId: owner.taskId, group: owner.group };
+	owner.kind === "detached" ? { kind: "detached" } : { kind: "task", taskId: owner.taskId };
 
 const sameOwner = (a: Readonly<OwnerState>, b: OwnerState) => {
 	if (a.kind === "detached" || b.kind === "detached") return a.kind === b.kind;
 
-	return a.group !== undefined || b.group !== undefined ? a.group === b.group : a.taskId === b.taskId;
+	return a.taskId === b.taskId;
 };
 
 const lineageOf = (doc: Readonly<ChildDocState>): Lineage => {
@@ -684,7 +677,6 @@ async function open(
 			thinkingLevel,
 			...(cwd === undefined ? {} : { cwd }),
 			...(tools === undefined ? {} : { tools }),
-			...(spec.instructions === undefined ? {} : { instructions: spec.instructions }),
 		});
 		// The child keeps the extensions of the owner's agent, and selects the answer extension too.
 		const agent = await tx.doc(durable.AgentDoc, child.id);
