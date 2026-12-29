@@ -1,20 +1,18 @@
 // The `meta` of a script, `export const meta = { ... }`: its arguments and where it runs. Only the literal is
 // evaluated, in the sandbox, and never the script.
 import {
-	arr,
 	bool,
 	compile,
 	int,
-	lit,
 	map,
 	num,
 	obj,
 	oneOf,
 	opt,
-	recursive,
 	type Static,
 	str,
 	union,
+	unknown,
 } from "@earendil-works/pi-schema";
 import { Runtime } from "psychoscript";
 
@@ -39,28 +37,14 @@ export const ARG_VALUES = {
 	text: { check: compile(str()).check, expected: "a string" },
 } as const;
 
-const Line = str({ pattern: "^.+$" });
-
-type OutlineStep =
-	| { kind: "agent"; role: string; label: string }
-	| { kind: "run"; workflow: string; label: string }
-	| { kind: "loop"; label: string; steps: OutlineStep[] };
-
-const OutlineStep = recursive<OutlineStep>("OutlineStep", (self) =>
-	union([
-		obj({ kind: lit("agent"), role: Line, label: Line }),
-		obj({ kind: lit("run"), workflow: Line, label: Line }),
-		obj({ kind: lit("loop"), label: Line, steps: arr(self, { minItems: 1 }) }),
-	]),
-);
-
 const Literal = obj({
 	description: opt(str()),
 	args: opt(map(ArgSpec)),
 	worktree: opt(bool()),
 	repo: opt(bool()),
 	exit: opt(map(int({ minimum: 0, maximum: 255 }))),
-	outline: opt(arr(OutlineStep)),
+	/** Has no effect. Scripts of people can have one. */
+	outline: opt(unknown()),
 });
 
 const literal = compile(Literal);

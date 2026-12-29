@@ -82,6 +82,18 @@ describe("the workflows that a start with an unknown name lists", () => {
 	});
 });
 
+describe("a script of the project", () => {
+	it("starts with an outline in its meta", async () => {
+		const outline = `[{ kind: "agent", role: "implementer", label: "drive" }]`;
+
+		await write(join(folder, ".workflows/scripts/drive.js"), `export const meta = { outline: ${outline} };\nreturn 1`);
+		const bundle = await loadBundle(KIT, at(), folder);
+		const run = { key: "run", workflow: "drive", args: {}, cwd: folder, startedAt: 0 };
+
+		expect(await createRun(at(), bundle, run)).toMatchObject({ workflow: "drive", root: "run" });
+	});
+});
+
 const meta = (literal: string) => readMeta(`// A comment.\nexport const meta = ${literal}\nreturn args`, "mine");
 
 describe("readMeta", () => {

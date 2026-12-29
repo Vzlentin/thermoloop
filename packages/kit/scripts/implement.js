@@ -17,7 +17,6 @@ export const meta = {
 		findings: { type: "text" },
 	},
 	exit: { implemented: 0, blocked: 1 },
-	outline: [{ kind: "agent", role: "implementer", label: "implement" }],
 }
 
 // `+12 -3 in 2 files` for the change from `from` to `to`, or `no new changes`.

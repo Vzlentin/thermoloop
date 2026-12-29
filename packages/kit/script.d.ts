@@ -10,8 +10,8 @@
 // To keep a script as a named workflow of a project, write it to `.workflows/scripts/<name>.js` of the repository.
 
 /**
- * The command line and the outline of a script, as `export const meta = { ... }`: optional, at the top of the script,
- * after its leading comments. A script uses it with the JSDoc tag `@type {Meta}`.
+ * The command line of a script, as `export const meta = { ... }`: optional, at the top of the script, after its leading
+ * comments. A script uses it with the JSDoc tag `@type {Meta}`.
  */
 type Meta = {
 	/**
@@ -47,18 +47,9 @@ type Meta = {
 	repo?: boolean;
 	/** The exit code of each `result.status`, from 0 to 255. */
 	exit?: Record<string, number>;
-	/** The steps that a user sees of the script, in order, for the map of the script before a run. */
-	outline?: OutlineStep[];
+	/** Has no effect. */
+	outline?: unknown;
 };
-
-/**
- * One step of `meta.outline`: a turn of the role `role`, a child run of the workflow `workflow`, or steps that repeat.
- * `role`, `workflow` and `label` are non-empty strings with no line break, and a step has no other field.
- */
-type OutlineStep =
-	| { kind: "agent"; role: string; label: string }
-	| { kind: "run"; workflow: string; label: string }
-	| { kind: "loop"; label: string; steps: [OutlineStep, ...OutlineStep[]] };
 
 /** The argument values of `meta.args`, and `start`, the start commit, with a worktree of its own. */
 declare const args: Readonly<Record<string, Json>>;
