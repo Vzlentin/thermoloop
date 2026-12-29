@@ -294,8 +294,8 @@ Pi without Pi Roam has no board. There, a run takes a text or a file.
 
 ## 11. For existing users
 
-- They run `pi update --extensions`. Same packages, commands and scripts, and nothing to edit. `CHANGELOG.md` says what is gone or works in another way.
-- What has another name still works: `extensions/pi-workflows/cli/earlier.ts` turns a command line of 0.9 into one of this version. What has no counterpart says so, with what to use: `packages/workflows/gone.ts` has those names. Both files can go once nobody comes from 0.9.
+- They run `pi update --extensions`. The packages keep their names, and most old command lines still work. Some commands and script functions are gone, and some users must edit a prompt, a script or a hook. `CHANGELOG.md` says what is gone, what works in another way and what to edit.
+- What has another name still works: `extensions/pi-workflows/cli/earlier.ts` turns a command line of 0.9 into one of this version. What has no counterpart says so, with what to use: the names are in that file and in `packages/workflows/gone.ts`. Both files can go once nobody comes from 0.9.
 - They need Node 24 or later (agreed, 22 Dec).
 - The store has another place, so a run of 0.9 does not show. The old version stays on npm and still reads it: `npx @vzlentin/workflows@0.9 resume`. On a machine that has such runs, an unknown key says so, and `list` says so only while the new store has no run.
 
@@ -369,6 +369,6 @@ Known:
 
 ## 15. Open
 
-- The packages are not on npm. Each one needs this repository as its trusted publisher there. The workflow `publish` then puts a version on the tag `next`, and a person moves `latest`.
+- This version is not on npm yet, and `latest` is still the old one. An install without a version gets the old one. Each package needs this repository as its trusted publisher there. The workflow `publish` then puts a version on the tag `next`, and a person moves `latest`.
 - `land` from the packages ran on a real private repository on GitHub: the direct route, a red CI, the number of a pull request, and the end `ready`. A main with rules or protection, and a merge by `gh pr merge`, ran only against the fake `gh` of the tests.
 - A run of 0.9 that waits has no way into the new store, only `npx`.
