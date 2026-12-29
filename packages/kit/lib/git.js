@@ -65,13 +65,21 @@ async function changedPaths(from) {
 }
 
 /**
+ * Runs Git with `args`, and again when it fails, up to five times. For a command that reads or changes the worktrees, which
+ * fails while another Git adds or removes one. It must be safe to repeat after a failure.
+ */
+function gitAgain(...args) {
+	return sh(["sh", "-c", 'for i in 1 2 3 4; do git "$@" 2>/dev/null && exit; sleep 0.1; done; exec git "$@"', "git", ...args]);
+}
+
+/**
  * The worktrees of the repository of `dir`, default the directory of `sh`, from `git worktree list --porcelain`, the
  * main checkout first: `{ path, branch, bare, prunable }`, where `branch` is the full ref, or undefined when the
  * worktree is detached or bare.
  */
 async function worktrees(dir) {
 	const entries = [];
-	const listed = await sh(["git", ...(dir === undefined ? [] : ["-C", dir]), "worktree", "list", "--porcelain"]);
+	const listed = await gitAgain(...(dir === undefined ? [] : ["-C", dir]), "worktree", "list", "--porcelain");
 
 	for (const line of listed.split("\n")) {
 		if (line.startsWith("worktree "))

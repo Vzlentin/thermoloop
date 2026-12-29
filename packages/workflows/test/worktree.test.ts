@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -328,4 +328,39 @@ describe("a run on a repository to clone", () => {
 		await host.start(request());
 		await expectWork();
 	});
+});
+
+describe("a Git that fails while another one changes the worktrees", () => {
+	const folder = mkdtempSync(join(tmpdir(), "busy-git-"));
+	const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+
+	// Each command on worktrees fails the first time, with what the real Git says then.
+	writeFileSync(
+		join(folder, "git"),
+		`#!/bin/sh
+case "$*" in *worktree*)
+	seen="${folder}/$(echo "$PWD $*" | cksum | cut -d " " -f 1)"
+	if [ ! -e "$seen" ]; then touch "$seen"; echo "fatal: failed to read .git/worktrees/other/commondir: Success" >&2; exit 128; fi
+esac
+exec "${real}" "$@"
+`,
+		{ mode: 0o755 },
+	);
+	afterAll(() => rm(folder, { recursive: true, force: true }));
+
+	onHost(
+		"does not stop a run, in its worktree or in its script",
+		async (host) => {
+			await repository(host.cwd);
+
+			const script = `export const meta = { worktree: true };
+return (await worktrees()).length;`;
+
+			await host.start({ key: "busy", workflow: "busy", script, args: {}, cwd: host.cwd });
+			const { run } = await until(host, "busy", ({ run: { state } }) => state !== "running");
+
+			expect(run).toMatchObject({ state: "completed", result: 2 });
+		},
+		{ PATH: `${folder}:${process.env.PATH ?? ""}` },
+	);
 });

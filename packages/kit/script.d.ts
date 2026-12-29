@@ -246,6 +246,12 @@ declare function writePatch(path: string, from: string): Promise<string>;
 declare function changedPaths(from: string): Promise<string[]>;
 
 /**
+ * Runs Git with `args`, and again when it fails, up to five times. For a command that reads or changes the worktrees, which
+ * fails while another Git adds or removes one. It must be safe to repeat after a failure.
+ */
+declare function gitAgain(...args: string[]): Promise<string>;
+
+/**
  * The worktrees of the repository of `dir`, default the directory of `sh`, from `git worktree list --porcelain`, the
  * main checkout first. `branch` is the full ref (`refs/heads/<name>`), or undefined when the worktree is detached or
  * bare. `prunable` says that the directory of the worktree is gone.

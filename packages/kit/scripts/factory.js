@@ -91,9 +91,12 @@ async function landed(branches) {
 		[
 			"sh",
 			"-c",
-			`git worktree remove --force "$1" 2>/dev/null
-git worktree prune
-git worktree add -q -B "$2" "$1" main || exit
+			`for try in 1 2 3 4 5; do
+	git worktree remove --force "$1" 2>/dev/null
+	git worktree prune
+	git worktree add -q -B "$2" "$1" main && break
+	sleep 0.1
+done
 (cd "$1" && shift 2 && for branch; do git cherry-pick "main..$branch" >&2 || exit; done) || echo conflict
 git worktree remove --force "$1"`,
 			"queue",
@@ -126,11 +129,14 @@ git worktree remove --force "$1"`,
 	return { refused: false, said: end.status === "ready" ? report : "landed" };
 }
 
-// Removes the branch `name` and its worktree `path`. What stays is only in the way of nobody, so an error stops nothing.
-function drop(name, path) {
-	return sh(["sh", "-c", 'if [ -n "$2" ]; then git worktree remove --force "$2"; fi; git branch -q -D "$1"', "drop", name, path ?? ""], {
-		settle: true,
-	});
+// Removes the branch `name` and its worktree `path`. One that stays is in the way of nobody, so an error stops nothing.
+async function drop(name, path) {
+	try {
+		if (path !== undefined) await gitAgain("worktree", "remove", "--force", path);
+		await gitAgain("branch", "-q", "-D", name);
+	} catch (error) {
+		log(`kept ${name}: ${oneLine(error.message)}`);
+	}
 }
 
 // A run has one open question at a time. The other lanes go on while it waits.

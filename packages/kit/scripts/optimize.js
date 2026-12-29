@@ -35,7 +35,7 @@ if (wrong === undefined && args.branch === undefined) throw new Error("give what
 
 // One agent on `task` in a worktree of its own, on the new branch `name` at `ref`. Gives its answer, and the worktree.
 async function work(task, name, ref) {
-	await sh(["git", "branch", "-f", name, ref]);
+	await gitAgain("branch", "-f", name, ref);
 	const { report } = await run("task", { task, checkout: name, start: await sh(["git", "rev-parse", ref]) });
 
 	return { said: report.join("\n"), tree: (await worktrees()).find((one) => one.branch === `refs/heads/${name}`).path };
@@ -57,7 +57,7 @@ git diff --cached --quiet || git commit -q -m "docs: improve the skills"`,
 		"commit",
 		tree,
 	]);
-	await sh(["git", "worktree", "remove", "--force", tree]);
+	await gitAgain("worktree", "remove", "--force", tree);
 
 	return branch;
 }
@@ -68,8 +68,8 @@ async function answer(ref, task, id) {
 	// With the files that the agent added.
 	await sh(["git", "-C", tree, "add", "-A", "-N"]);
 	const diff = await sh(["git", "-C", tree, "diff", "HEAD"]);
-	await sh(["git", "worktree", "remove", "--force", tree]);
-	await sh(["git", "branch", "-q", "-D", name]);
+	await gitAgain("worktree", "remove", "--force", tree);
+	await gitAgain("branch", "-q", "-D", name);
 
 	return `${said}${diff === "" ? "" : `\n\nIts change:\n${diff}`}`;
 }
