@@ -36,8 +36,8 @@ const startPolls = Math.min(polls, Math.ceil(120000 / interval));
 
 const CHECKS = {
 	type: "object",
-	required: ["commands"],
-	properties: { commands: { type: "array", items: { type: "string" } } },
+	required: ["commands", "install"],
+	properties: { commands: { type: "array", items: { type: "string" } }, install: { type: "string" } },
 };
 
 let step = "start";
@@ -144,7 +144,7 @@ async function land() {
 		let tested;
 
 		try {
-			tested = await checks(name, at.checkout);
+			tested = await checks(name, at);
 			await preLand(main, name, at.head);
 		} finally {
 			if (at.temp) await git("worktree", "remove", "--force", at.checkout);
@@ -301,23 +301,30 @@ echo "in $files"`,
 	return { base, head, seen, checkout, temp };
 }
 
-// Step 2: an agent reads the checks of the repository, and each one runs in `checkout`, which they must leave clean.
-// Gives whether the repository has checks.
-async function checks(name, checkout) {
+// Step 2: an agent reads the checks of the repository, and each one runs in `checkout`, which they must leave clean. A
+// checkout that this land made has no dependencies yet, so they are installed first. Gives whether the repository has
+// checks.
+async function checks(name, { checkout, temp }) {
 	begin("checks");
 	const prompt = `Find the checks of the repository in ${checkout}. Read its AGENTS.md, and the files that it points to for the checks. Do not edit a file, and do not run the checks.
 
-Answer \`commands\`: the shell commands that check the code and edit no file, such as the lint, the type check and the tests, in the order that AGENTS.md gives. Each one runs with \`sh -c\` at the top of that checkout. Leave out a command that writes files, such as a formatter that fixes, an install or a commit. With no AGENTS.md, or no checks in it, answer an empty list.`;
-	const { commands } = await agent(prompt, { as: "land", schema: CHECKS });
+Answer \`commands\`: the shell commands that check the code and edit no file, such as the lint, the type check and the tests, in the order that AGENTS.md gives. Each one runs with \`sh -c\` at the top of that checkout. Leave out a command that writes files, such as a formatter that fixes, an install or a commit. With no AGENTS.md, or no checks in it, answer an empty list.
+
+Answer \`install\`: the one shell command that installs the dependencies in a fresh checkout and changes no file that Git tracks, as AGENTS.md or the lockfile gives it, such as \`npm ci\`. Answer an empty text when the checks need none.`;
+	const { commands, install } = await agent(prompt, { as: "land", schema: CHECKS });
 
 	if (commands.length === 0) log("AGENTS.md names no checks: none ran");
 
 	const enter = `cd '${checkout.replaceAll("'", "'\\''")}' || exit`;
 
-	// The first line is a comment, which names the step for a person. `ok` would record a check that failed as done.
+	// The first line is a comment, which names the step for a person. `ok` would record a command that failed as done.
+	const passes = async (command) => typeof (await sh(`# ${oneLine(command)}\n${enter}\n${command}`, { settle: true })) === "string";
+
+	if (temp && commands.length > 0 && install.trim() !== "" && !(await passes(install)))
+		stop(`\`${install}\` did not install the dependencies of ${name}: fix the cause, then land again.`);
+
 	for (const command of commands)
-		if (typeof (await sh(`# ${oneLine(command)}\n${enter}\n${command}`, { settle: true })) !== "string")
-			stop(`The check \`${command}\` failed on ${name}: fix the branch, then land again.`);
+		if (!(await passes(command))) stop(`The check \`${command}\` failed on ${name}: fix the branch, then land again.`);
 
 	if ((await git("-C", checkout, "status", "--porcelain")) !== "")
 		stop(`The checks left changes in ${checkout}: remove them and make the checks edit nothing, then land again.`);

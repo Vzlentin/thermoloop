@@ -231,6 +231,25 @@ describe("land, the branch and its worktree", () => {
 		expect(git(t.clone, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
 	});
 
+	landTest(
+		"installs the dependencies in a temporary worktree only, and stops when that fails",
+		"bare",
+		async (t) => {
+			t.checks = ["test -f deps/lib"];
+			t.install = "mkdir -p deps && touch deps/lib";
+			expectStopped(await t.land("own-tree"), /^The check `test -f deps\/lib` failed on feature/);
+
+			git(t.clone, "worktree", "remove", t.tree);
+			t.install = "exit 1";
+			expectStopped(await t.land("no-install"), /^`exit 1` did not install the dependencies of feature/);
+			expect(git(t.clone, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+
+			t.install = "mkdir -p deps && touch deps/lib";
+			expectLanded(t, await t.land("installed"));
+		},
+		{ files: { ".gitignore": "deps/\n" } },
+	);
+
 	landTest("stops while the worktree of the branch has changes, and lands after", "github", async (t) => {
 		writeFileSync(join(t.tree, "wip.txt"), "wip\n");
 		expectStopped(await t.land("dirty-tree"), new RegExp(`^The worktree ${t.tree} of feature has changes`));

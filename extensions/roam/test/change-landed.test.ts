@@ -15,7 +15,7 @@ it("still says what was landed after the land of the kit deleted the branch and 
 		const repository = await repositoryOf(host, { ship: EDITS });
 
 		// The land asks an agent for the checks of the repository.
-		host.turns(() => ({ result: { commands: [] } }));
+		host.turns(() => ({ result: { commands: [], install: "" } }));
 		const worktree = await edited(host, repository, "lands");
 
 		const [land] = await landsOf(host, "lands");
@@ -61,7 +61,7 @@ for (const [how, merge] of [
 		onRoam(async (host) => {
 			const repository = await repositoryOf(host, { ship: EDITS });
 
-			host.turns(() => ({ result: { commands: [] } }));
+			host.turns(() => ({ result: { commands: [], install: "" } }));
 			const worktree = await edited(host, repository, "rebased");
 
 			execFileSync("git", ["rebase", "-q", "main"], { cwd: worktree });
@@ -99,7 +99,7 @@ it("says that a run is landed when its land stopped after the merge, lands again
 		const { cwd, git } = repository;
 		const origin = join(cwd, "..", "origin.git");
 
-		host.turns(() => ({ result: { commands: [] } }));
+		host.turns(() => ({ result: { commands: [], install: "" } }));
 		await edited(host, repository, "twice");
 		git("clone", "-q", "--bare", cwd, origin);
 		git("remote", "add", "origin", origin);

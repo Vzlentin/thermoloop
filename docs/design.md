@@ -234,7 +234,7 @@ The `report` of a result is for a person who sees it below the title and the sta
 **land**, step by step:
 
 1. Fetch, then rebase onto the latest `main`, in the worktree of the branch, or in a temporary detached worktree when the branch has none. Stop when that worktree has changes, or when a rebase of the branch is in progress. On a conflict, abort the rebase and stop.
-2. Run the repository's checks on the rebased code. Stop at the first red one, and when they leave the checkout dirty. Then run the hooks of the project, `.workflows/pre-land.mjs` and `.workflows/pre-land.sh`, in the main checkout, with the branch and its head. One that fails stops the land.
+2. Run the repository's checks on the rebased code. Stop at the first red one, and when they leave the checkout dirty. In a worktree that the land made, install the dependencies first, with the command that `AGENTS.md` or the lockfile gives. Then run the hooks of the project, `.workflows/pre-land.mjs` and `.workflows/pre-land.sh`, in the main checkout, with the branch and its head. One that fails stops the land.
 3. Push the branch, with a lease on the head that the fetch saw. The push replaces that head only when this repository had it on this branch before: the head is in the history of the branch, or in its reflog, as after a rebase by hand. Else step 1 stops: somebody else pushed it. On GitHub, use a pull request into `main` when one of these is true, else push `main` directly:
    - (a) the end is `ready`;
    - (b) `gh api repos/{owner}/{repo}/rules/branches/main` has a rule of type `pull_request`, or `gh api repos/{owner}/{repo}/branches/main` says `protected: true`;

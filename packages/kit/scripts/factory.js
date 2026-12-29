@@ -94,8 +94,8 @@ async function landed(branches) {
 			`git worktree remove --force "$1" 2>/dev/null
 git worktree prune
 git worktree add -q -B "$2" "$1" main || exit
-cd "$1" && shift 2 || exit
-for branch; do git cherry-pick "main..$branch" >&2 || { echo conflict; exit 0; }; done`,
+(cd "$1" && shift 2 && for branch; do git cherry-pick "main..$branch" >&2 || exit; done) || echo conflict
+git worktree remove --force "$1"`,
 			"queue",
 			path,
 			branch,
@@ -104,7 +104,7 @@ for branch; do git cherry-pick "main..$branch" >&2 || { echo conflict; exit 0; }
 	);
 
 	if (picked !== "") {
-		await drop(branch, path);
+		await drop(branch);
 
 		return { refused: true, said: "built, not landed: it is in conflict with main, or with a change that lands with it" };
 	}
@@ -114,7 +114,7 @@ for branch; do git cherry-pick "main..$branch" >&2 || { echo conflict; exit 0; }
 
 	// A stop after the merge is one of the cleanup.
 	if (end.status === "refused" && end.onMain !== true) {
-		await drop(branch, path);
+		await drop(branch);
 
 		return { refused: true, said: `built, not landed: ${report}` };
 	}

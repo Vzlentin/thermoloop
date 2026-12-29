@@ -23,6 +23,7 @@ async function laned(host: BareHost, ...names: string[]): Promise<{ repo: string
 
 async function addLanes(repo: string, ...names: string[]): Promise<string> {
 	for (const name of names) await write(join(repo, `.workflows/lanes/${name}.md`), `LANE ${name}\n`);
+	await write(join(repo, ".gitignore"), "deps/\n");
 	git(repo, "add", "-A");
 	git(repo, "commit", "-q", "-m", "chore: add the lanes");
 
@@ -58,7 +59,11 @@ function agents(host: BareHost, finds: Record<string, Found[]>): string[] {
 		if (prompt.startsWith("You are deciding whether to merge"))
 			return { result: { answers: Array(7).fill("PASS"), findings: [], divergence: "none" } };
 
-		if (prompt.startsWith("Find the checks")) return { result: { commands: ["! test -f bad"] } };
+		// The check needs a dependency, which a fresh checkout does not have.
+		if (prompt.startsWith("Find the checks"))
+			return {
+				result: { commands: ["test -f deps/lib && ! test -f bad"], install: "mkdir -p deps && touch deps/lib" },
+			};
 
 		return { result: "SHIP" };
 	});
@@ -101,7 +106,7 @@ describe("the factory of the kit", () => {
 
 		expect(again.find((prompt) => prompt.startsWith("LANE docs"))).toContain("The answer: Green");
 		expect(again.find((prompt) => prompt.startsWith("LANE perf"))).toMatch(
-			/add alpha: landed\nadd bad: built, not landed: The check `! test -f bad` failed/,
+			/add alpha: landed\nadd bad: built, not landed: The check `test -f deps\/lib && ! test -f bad` failed/,
 		);
 	});
 

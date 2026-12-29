@@ -52,6 +52,8 @@ export interface Land {
 	readonly other: string;
 	/** The commands that the agent gives as the checks of the repository. */
 	checks: string[];
+	/** The command that it gives to install the dependencies. */
+	install: string;
 	/** Runs before the agent answers. */
 	beforeChecks: () => void;
 	/** The state of the fake `gh`, after `change`. */
@@ -175,6 +177,7 @@ export async function prepare(host: BareHost, root: string, remote: Remote, setu
 		head,
 		other,
 		checks: ["test -f ok"],
+		install: "",
 		beforeChecks: () => {},
 		gh,
 		async land(key, cwd = clone, branch = "feature") {
@@ -216,7 +219,7 @@ export async function prepare(host: BareHost, root: string, remote: Remote, setu
 	host.turns(() => {
 		t.beforeChecks();
 
-		return { result: { commands: [...t.checks] } };
+		return { result: { commands: [...t.checks], install: t.install } };
 	});
 
 	return t;
