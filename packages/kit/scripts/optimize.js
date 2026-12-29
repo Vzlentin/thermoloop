@@ -11,17 +11,6 @@ export const meta = {
 	},
 	repo: true,
 	exit: { better: 0, same: 1, worse: 1 },
-	outline: [
-		{ kind: "run", workflow: "task", label: "edit the skills" },
-		{
-			kind: "loop",
-			label: "each case, side by side",
-			steps: [
-				{ kind: "run", workflow: "task", label: "before and after the edit" },
-				{ kind: "agent", role: "judge", label: "compare, blind" },
-			],
-		},
-	],
 };
 
 const { wrong, times } = args;

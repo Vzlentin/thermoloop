@@ -15,17 +15,6 @@ export const meta = {
 	},
 	repo: true,
 	exit: { done: 0, red: 1 },
-	outline: [
-		{
-			kind: "loop",
-			label: "each lane, side by side",
-			steps: [
-				{ kind: "agent", role: "finder", label: "look" },
-				{ kind: "run", workflow: "ship", label: "build" },
-				{ kind: "run", workflow: "land", label: "land, one batch at a time" },
-			],
-		},
-	],
 };
 
 const { lane: only, looks, days, width } = args;
