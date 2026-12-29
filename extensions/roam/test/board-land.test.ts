@@ -26,7 +26,7 @@ it("moves a card to Done when its branch is on main, with the land of the kit on
 
 		await rm(join(host.cwd, ".workflows", "scripts", "land.js"));
 		repository.git("commit", "-q", "-a", "-m", "chore: use the land of the kit");
-		host.turns(() => ({ result: { commands: [] } }));
+		host.turns(() => ({ result: { commands: [], install: "" } }));
 		const card = await reviewed(host, repository);
 
 		await rm(join(host.configDir, "config.json"));

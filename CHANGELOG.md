@@ -4,6 +4,7 @@
 
 - Cards of the board can share a goal. The board shows each goal with how far it is and a time line of its runs.
 - `factory` lets a repository work on itself: each file of `.workflows/lanes/` says what to look for, and the work that passes its review and its judge lands on `main` without a question.
+- A review stops at a change of `.agents/` that the task does not allow, so a run cannot edit the skills and goals that judge it.
 - `optimize` edits the skills from what went wrong, and a blind judge says on real cases if the edit helps.
 
 ## 0.10.0

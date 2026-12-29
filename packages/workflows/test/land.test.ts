@@ -220,7 +220,7 @@ done
 		t.host.turns(async () => {
 			checking.resolve((await t.host.show("phases-end")).run);
 
-			return { result: { commands: t.checks } };
+			return { result: { commands: t.checks, install: "" } };
 		});
 		const run = await t.land("phases-end");
 

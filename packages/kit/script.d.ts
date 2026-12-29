@@ -246,6 +246,12 @@ declare function writePatch(path: string, from: string): Promise<string>;
 declare function changedPaths(from: string): Promise<string[]>;
 
 /**
+ * Runs Git with `args`, and again when it fails, up to five times. For a command that reads or changes the worktrees, which
+ * fails while another Git adds or removes one. It must be safe to repeat after a failure.
+ */
+declare function gitAgain(...args: string[]): Promise<string>;
+
+/**
  * The worktrees of the repository of `dir`, default the directory of `sh`, from `git worktree list --porcelain`, the
  * main checkout first. `branch` is the full ref (`refs/heads/<name>`), or undefined when the worktree is detached or
  * bare. `prunable` says that the directory of the worktree is gone.
@@ -362,7 +368,7 @@ declare function deletedTests(
 
 /**
  * The changed selector paths of the germline tripwire that the work item `text` does not allow, each with the selector
- * pattern that it matches: the files under `tools/oxlint/`, `.github/`, `packages/kit/prompts/`, `tools/tear/` and
+ * pattern that it matches: the files under `tools/oxlint/`, `.github/`, `packages/kit/prompts/`, `tools/tear/`, `.agents/` and
  * `.workflows/`, the root files `vite.config.ts`, `AGENTS.md` and `tear.pins.json`, and the `*.tear.ts` and `*.system.ts` files of any folder.
  * A word of `text` allows a path when it is the path, the pattern, or for a folder pattern a folder at or under its
  * root. A path that matches more than one selector must be allowed for each of them, and its pattern is the first

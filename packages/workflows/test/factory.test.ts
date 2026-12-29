@@ -23,6 +23,7 @@ async function laned(host: BareHost, ...names: string[]): Promise<{ repo: string
 
 async function addLanes(repo: string, ...names: string[]): Promise<string> {
 	for (const name of names) await write(join(repo, `.workflows/lanes/${name}.md`), `LANE ${name}\n`);
+	await write(join(repo, ".gitignore"), "deps/\n");
 	git(repo, "add", "-A");
 	git(repo, "commit", "-q", "-m", "chore: add the lanes");
 
@@ -58,7 +59,11 @@ function agents(host: BareHost, finds: Record<string, Found[]>): string[] {
 		if (prompt.startsWith("You are deciding whether to merge"))
 			return { result: { answers: Array(7).fill("PASS"), findings: [], divergence: "none" } };
 
-		if (prompt.startsWith("Find the checks")) return { result: { commands: ["! test -f bad"] } };
+		// The check needs a dependency, which a fresh checkout does not have.
+		if (prompt.startsWith("Find the checks"))
+			return {
+				result: { commands: ["test -f deps/lib && ! test -f bad"], install: "mkdir -p deps && touch deps/lib" },
+			};
 
 		return { result: "SHIP" };
 	});
@@ -101,7 +106,7 @@ describe("the factory of the kit", () => {
 
 		expect(again.find((prompt) => prompt.startsWith("LANE docs"))).toContain("The answer: Green");
 		expect(again.find((prompt) => prompt.startsWith("LANE perf"))).toMatch(
-			/add alpha: landed\nadd bad: built, not landed: The check `! test -f bad` failed/,
+			/add alpha: landed\nadd bad: built, not landed: The check `test -f deps\/lib && ! test -f bad` failed/,
 		);
 	});
 
@@ -148,6 +153,19 @@ describe("the factory of the kit", () => {
 		expect(landedSince(repo, start)).toEqual(["late"]);
 		expect(reportOf(run).join("\n")).toMatch(/broken: stopped: .*the model is away/);
 		expect(reportOf(run).join("\n")).toMatch(/one: add alpha: built, not landed: .*was aborted/);
+	});
+
+	onHost("runs one lane alone, and names one that is not there", async (host) => {
+		const { repo } = await laned(host, "one", "two");
+		const looks = agents(host, {});
+
+		await host.start({ key: "f", workflow: "factory", args: { lane: "two" }, cwd: repo });
+		await ended(host);
+		expect(looks.map((prompt) => prompt.split("\n")[0])).toEqual(["LANE two"]);
+		await host.start({ key: "none", workflow: "factory", args: { lane: "three" }, cwd: repo });
+		const { run } = await until(host, "none", (detail) => detail.run.state !== "running");
+
+		expect(run.error).toMatch(/there is no lane three/);
 	});
 
 	onHost("looks again after some days, with the lane as it is then", async (host) => {

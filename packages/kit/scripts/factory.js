@@ -7,6 +7,7 @@
 export const meta = {
 	description: "Let the repository work on itself: each lane finds work, builds and reviews it, and lands it on main without asking. Start it only when the user says so.",
 	args: {
+		lane: { type: "string", description: "Only this lane, by the name of its file, else all of them" },
 		looks: { type: "number", description: "How many times each lane looks for work", default: 3 },
 		days: { type: "number", description: "Days between two looks of a lane, else it looks again at once" },
 		width: { type: "number", description: "At most this many changes in one look of a lane", default: 2 },
@@ -27,7 +28,7 @@ export const meta = {
 	],
 };
 
-const { looks, days, width } = args;
+const { lane: only, looks, days, width } = args;
 // A colleague who merges gets one change in each pull request.
 const size = config.land?.end === "ready" ? 1 : args.batch;
 const repo = await sh(["git", "rev-parse", "--show-toplevel"]);
@@ -90,11 +91,14 @@ async function landed(branches) {
 		[
 			"sh",
 			"-c",
-			`git worktree remove --force "$1" 2>/dev/null
-git worktree prune
-git worktree add -q -B "$2" "$1" main || exit
-cd "$1" && shift 2 || exit
-for branch; do git cherry-pick "main..$branch" >&2 || { echo conflict; exit 0; }; done`,
+			`for try in 1 2 3 4 5; do
+	git worktree remove --force "$1" 2>/dev/null
+	git worktree prune
+	git worktree add -q -B "$2" "$1" main && break
+	sleep 0.1
+done
+(cd "$1" && shift 2 && for branch; do git cherry-pick "main..$branch" >&2 || exit; done) || echo conflict
+git worktree remove --force "$1"`,
 			"queue",
 			path,
 			branch,
@@ -103,7 +107,7 @@ for branch; do git cherry-pick "main..$branch" >&2 || { echo conflict; exit 0; }
 	);
 
 	if (picked !== "") {
-		await drop(branch, path);
+		await drop(branch);
 
 		return { refused: true, said: "built, not landed: it is in conflict with main, or with a change that lands with it" };
 	}
@@ -113,7 +117,7 @@ for branch; do git cherry-pick "main..$branch" >&2 || { echo conflict; exit 0; }
 
 	// A stop after the merge is one of the cleanup.
 	if (end.status === "refused" && end.onMain !== true) {
-		await drop(branch, path);
+		await drop(branch);
 
 		return { refused: true, said: `built, not landed: ${report}` };
 	}
@@ -125,11 +129,14 @@ for branch; do git cherry-pick "main..$branch" >&2 || { echo conflict; exit 0; }
 	return { refused: false, said: end.status === "ready" ? report : "landed" };
 }
 
-// Removes the branch `name` and its worktree `path`. What stays is only in the way of nobody, so an error stops nothing.
-function drop(name, path) {
-	return sh(["sh", "-c", 'if [ -n "$2" ]; then git worktree remove --force "$2"; fi; git branch -q -D "$1"', "drop", name, path ?? ""], {
-		settle: true,
-	});
+// Removes the branch `name` and its worktree `path`. One that stays is in the way of nobody, so an error stops nothing.
+async function drop(name, path) {
+	try {
+		if (path !== undefined) await gitAgain("worktree", "remove", "--force", path);
+		await gitAgain("branch", "-q", "-D", name);
+	} catch (error) {
+		log(`kept ${name}: ${oneLine(error.message)}`);
+	}
 }
 
 // A run has one open question at a time. The other lanes go on while it waits.
@@ -192,9 +199,11 @@ async function look(file, name, past) {
 title("factory");
 phase("work", []);
 
-const files = (await sh('for f in .workflows/lanes/*.md; do [ -f "$f" ] && echo "$f"; done; true')).split("\n").filter(Boolean);
+const all = (await sh('for f in .workflows/lanes/*.md; do [ -f "$f" ] && echo "$f"; done; true')).split("\n").filter(Boolean);
 
-if (files.length === 0) throw new Error("there is no lane: write what to look for in .workflows/lanes/<name>.md");
+const files = all.filter((file) => only === undefined || file === `.workflows/lanes/${only}.md`);
+
+if (files.length === 0) throw new Error(`there is no lane${only === undefined ? "" : ` ${only}`}: write what to look for in .workflows/lanes/<name>.md`);
 
 const report = (await parallel(files.map((file) => () => lane(file)))).flat();
 

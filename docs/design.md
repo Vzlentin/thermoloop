@@ -189,7 +189,7 @@ One file name, two places. The project wins over the global one, key by key.
 - A start can give `roles` of its own, as `--agents` of the command does. They win over `config.json` field by field, and their `"*"` wins over a name of the config.
 - The agents of a run use, in this order, the roles of the start, the roles of `config.json`, the model and thinking level of the chat that started the run, then the default of the host. The run keeps them, also after a restart, and its child runs use them too.
 - A project's own scripts and prompts stay beside it, in `.workflows/scripts` and `.workflows/prompts`.
-- A run that edits a protected path is stopped by the check of its diff, unless its task allows that path. A fixed list in `packages/kit/lib/selectors.js` is always protected, with `.workflows/`, `.github/` and `AGENTS.md` in it. `protected` adds paths to that list and removes none: a file, a folder, or a pattern with `*` and `**`.
+- A run that edits a protected path is stopped by the check of its diff, unless its task allows that path. A fixed list in `packages/kit/lib/selectors.js` is always protected, with `.workflows/`, `.agents/`, `.github/` and `AGENTS.md` in it. `protected` adds paths to that list and removes none: a file, a folder, or a pattern with `*` and `**`.
 - `rounds` is the most rounds of review of `ship`, `campaign` and `thermoloop`, 3 by default. `--rounds` wins over it.
 
 ## 7. The workflows
@@ -234,7 +234,7 @@ The `report` of a result is for a person who sees it below the title and the sta
 **land**, step by step:
 
 1. Fetch, then rebase onto the latest `main`, in the worktree of the branch, or in a temporary detached worktree when the branch has none. Stop when that worktree has changes, or when a rebase of the branch is in progress. On a conflict, abort the rebase and stop.
-2. Run the repository's checks on the rebased code. Stop at the first red one, and when they leave the checkout dirty. Then run the hooks of the project, `.workflows/pre-land.mjs` and `.workflows/pre-land.sh`, in the main checkout, with the branch and its head. One that fails stops the land.
+2. Run the repository's checks on the rebased code. Stop at the first red one, and when they leave the checkout dirty. In a worktree that the land made, install the dependencies first, with the command that `AGENTS.md` or the lockfile gives. Then run the hooks of the project, `.workflows/pre-land.mjs` and `.workflows/pre-land.sh`, in the main checkout, with the branch and its head. One that fails stops the land.
 3. Push the branch, with a lease on the head that the fetch saw. The push replaces that head only when this repository had it on this branch before: the head is in the history of the branch, or in its reflog, as after a rebase by hand. Else step 1 stops: somebody else pushed it. On GitHub, use a pull request into `main` when one of these is true, else push `main` directly:
    - (a) the end is `ready`;
    - (b) `gh api repos/{owner}/{repo}/rules/branches/main` has a rule of type `pull_request`, or `gh api repos/{owner}/{repo}/branches/main` says `protected: true`;
@@ -282,7 +282,7 @@ Pi without Pi Roam has no board. There, a run takes a text or a file.
 ## 9. Rules
 
 - Agents start runs freely, answer asks and land when Val tells them to. His instruction is the permission.
-- Agents work as the owner on the machine. A check of the diff stops a run that edited a protected path (CI, `AGENTS.md`, `.workflows/`, and what `protected` adds). The risk that `bash` can edit other files is accepted for now.
+- Agents work as the owner on the machine. A check of the diff stops a run that edited a protected path (CI, `AGENTS.md`, `.agents/`, `.workflows/`, and what `protected` adds). The risk that `bash` can edit other files is accepted for now.
 - A run that waits may not survive an upgrade of the engine or of its host. It then fails with a clear message, and a new run starts from its branch.
 
 ## 10. What goes

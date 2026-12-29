@@ -36,7 +36,7 @@ workflows campaign goal.md             # a larger goal, in parts
 workflows thermoloop 74                # review and fix pull request 74
 workflows judge                        # judge the current branch
 workflows land feat/typo               # bring a branch into main, with its checks, push and CI
-workflows factory --looks 1            # one round of what .workflows/lanes/*.md look for, landed on main
+workflows factory --lane docs --looks 1   # one round of what .workflows/lanes/docs.md looks for, landed on main
 workflows optimize findings.md         # edit the skills from what went wrong, and test the edit
 workflows list
 workflows show KEY
