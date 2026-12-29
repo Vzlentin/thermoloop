@@ -212,10 +212,24 @@ flowchart LR
 - **task** is outside this line: one agent works in the folder itself and answers in words, with no branch and no review. It is the only one that needs no Git repository.
 - **thermoloop** and **judge** also run alone, on a branch or a pull request.
 - **land** is separate, runs when Val says so, and does not ask for a judge.
+- **factory** lets a repository work on itself, over all of these. Each file of `.workflows/lanes/` is a lane, which says what to look for. A lane finds work, `ship` builds it, and one queue lands it. Its start is Val's word to land. It is one script, because a script is what runs in the same way in Pi and in Pi Roam.
+- **optimize** edits the skills and `AGENTS.md` from what went wrong, and says if the edit helps. It lands nothing.
 
 A finished `ship` or `campaign` leaves one commit on its branch, with the tree that was reviewed and judged. Its message says what the whole change does: the implementer writes it, and for a campaign the subject is that of the plan.
 
 The `report` of a result is for a person who sees it below the title and the state of the run, on a phone: the verdict in words, what is wrong with the most important first, then what differs from what was asked. It has no word that only a prompt explains. A script reads the other fields of a result, never the report.
+
+**factory**, the parts that a reader would not expect:
+
+- The queue is an array of the script. It lands what waits as one branch, up to 3 changes, with the `land` below. When that is refused, each half lands alone, so a bad change holds back only itself, with its reason. It keeps its branch.
+- A land from elsewhere is safe beside the queue, because `land` starts again when `main` moved.
+- A `main` that turns red ends all lanes, because each landing builds on it.
+- When the end of `land` is `ready`, each change gets a pull request of its own.
+- The finder reads the skills `project-goals` and `design-principles` of the project. It asks Val only what they leave open. The other lanes go on while a question waits.
+- A lane looks again with what came of its work and what Val answered. With `--days`, it sleeps between two looks, and reads its file again. Neither Pi nor Pi Roam has a clock that starts a run.
+- The lanes use `ship` and not `campaign`, because only a root run can ask.
+
+**optimize** compares the texts before and after an edit on the real cases of the project, `.workflows/evals/<name>.md`: a task, then `## Judge` with what a good answer has, which only the judge reads. The cases come from `main`, so an edit cannot change them. The judge does not know which answer has the edit, and the edit is `better` only when it wins most pairs.
 
 **land**, step by step:
 

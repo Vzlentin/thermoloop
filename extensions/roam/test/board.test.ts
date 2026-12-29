@@ -199,7 +199,7 @@ it("offers the workflows of the kit and of the project that take a text, ship fi
 
 		const names = (await onBoard(host, (board, ctx) => board.workflows({ project }, ctx))).map(({ name }) => name);
 
-		assert.deepEqual(names, ["ship", "task", "campaign", "polish"]);
+		assert.deepEqual(names, ["ship", "task", "campaign", "optimize", "polish"]);
 	}));
 
 it("runs one agent in a folder without Git, and offers nothing there that needs a repository", () =>
