@@ -7,6 +7,7 @@
 export const meta = {
 	description: "Let the repository work on itself: each lane finds work, builds and reviews it, and lands it on main without asking. Start it only when the user says so.",
 	args: {
+		lane: { type: "string", description: "Only this lane, by the name of its file, else all of them" },
 		looks: { type: "number", description: "How many times each lane looks for work", default: 3 },
 		days: { type: "number", description: "Days between two looks of a lane, else it looks again at once" },
 		width: { type: "number", description: "At most this many changes in one look of a lane", default: 2 },
@@ -27,7 +28,7 @@ export const meta = {
 	],
 };
 
-const { looks, days, width } = args;
+const { lane: only, looks, days, width } = args;
 // A colleague who merges gets one change in each pull request.
 const size = config.land?.end === "ready" ? 1 : args.batch;
 const repo = await sh(["git", "rev-parse", "--show-toplevel"]);
@@ -192,9 +193,11 @@ async function look(file, name, past) {
 title("factory");
 phase("work", []);
 
-const files = (await sh('for f in .workflows/lanes/*.md; do [ -f "$f" ] && echo "$f"; done; true')).split("\n").filter(Boolean);
+const all = (await sh('for f in .workflows/lanes/*.md; do [ -f "$f" ] && echo "$f"; done; true')).split("\n").filter(Boolean);
 
-if (files.length === 0) throw new Error("there is no lane: write what to look for in .workflows/lanes/<name>.md");
+const files = all.filter((file) => only === undefined || file === `.workflows/lanes/${only}.md`);
+
+if (files.length === 0) throw new Error(`there is no lane${only === undefined ? "" : ` ${only}`}: write what to look for in .workflows/lanes/<name>.md`);
 
 const report = (await parallel(files.map((file) => () => lane(file)))).flat();
 

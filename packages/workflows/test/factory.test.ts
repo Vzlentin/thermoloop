@@ -150,6 +150,19 @@ describe("the factory of the kit", () => {
 		expect(reportOf(run).join("\n")).toMatch(/one: add alpha: built, not landed: .*was aborted/);
 	});
 
+	onHost("runs one lane alone, and names one that is not there", async (host) => {
+		const { repo } = await laned(host, "one", "two");
+		const looks = agents(host, {});
+
+		await host.start({ key: "f", workflow: "factory", args: { lane: "two" }, cwd: repo });
+		await ended(host);
+		expect(looks.map((prompt) => prompt.split("\n")[0])).toEqual(["LANE two"]);
+		await host.start({ key: "none", workflow: "factory", args: { lane: "three" }, cwd: repo });
+		const { run } = await until(host, "none", (detail) => detail.run.state !== "running");
+
+		expect(run.error).toMatch(/there is no lane three/);
+	});
+
 	onHost("looks again after some days, with the lane as it is then", async (host) => {
 		const { repo } = await laned(host, "one");
 		const looks = agents(host, {});
