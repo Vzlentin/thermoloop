@@ -197,7 +197,7 @@ const FIRST = ["ship", "task"];
 
 /**
  * The scripts with a description that take one text by its place. A folder that is in no Git repository has only those
- * that need no worktree.
+ * that need none.
  */
 async function textOffersOf({ scripts, isRepository }: Catalog) {
 	const offers = (await offersOf(scripts)).flatMap((offer) => {
@@ -205,7 +205,7 @@ async function textOffersOf({ scripts, isRepository }: Catalog) {
 		const { name, description, meta } = offer;
 		const [argument, spec] = Object.entries(meta.args ?? {}).find(([, { positional }]) => positional) ?? [];
 
-		return argument === undefined || spec?.type !== "text" || (meta.placement === "worktree" && !isRepository)
+		return argument === undefined || spec?.type !== "text" || (meta.placement !== "here" && !isRepository)
 			? []
 			: [{ name, description, argument }];
 	});

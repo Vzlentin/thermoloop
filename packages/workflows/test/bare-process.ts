@@ -76,6 +76,15 @@ function promptOf({ messages }: TranscriptContext): string {
 		: content.map((block) => ("text" in block ? String(block.text) : "")).join("");
 }
 
+/** What the bash call printed that the agent made in this turn, or undefined before one. */
+function outputOf({ messages }: TranscriptContext): string | undefined {
+	const last = messages.at(-1);
+
+	if (last?.role !== "toolResult") return undefined;
+
+	return last.content.map((block) => ("text" in block ? String(block.text) : "")).join("");
+}
+
 const agent = durable.defineTool<typeof AgentCall, { conversation: string }, { conversation: durable.ConversationId }>({
 	name: "agent",
 	description: "Runs one turn of an agent.",
@@ -195,7 +204,11 @@ function expectTurn(): void {
 			const { promise, resolve } = Promise.withResolvers<BareAnswer>();
 
 			turns.set(turn, resolve);
-			send({ kind: "turn", id: turn, turn: { prompt: promptOf(transcript), model: `${PROVIDER}/${id}` } });
+			send({
+				kind: "turn",
+				id: turn,
+				turn: { prompt: promptOf(transcript), model: `${PROVIDER}/${id}`, output: outputOf(transcript) },
+			});
 			const answer = await promise;
 
 			if ("fail" in answer) {

@@ -25,7 +25,10 @@ export const SWITCHES = {
 	ahead: "ahead",
 } as const;
 
-/** What the test process answers to a turn. `bash` is a call of the bash tool. */
+/** A turn of an agent. After an answer with `bash`, the turn comes again with what the command printed as `output`. */
+export type BareTurn = FakeTurn & { readonly output: string | undefined };
+
+/** What the test process answers to a turn. `bash` is a call of the bash tool, in the folder of the agent. */
 export type BareAnswer = FakeAnswer | { readonly bash: string };
 
 type Input<V extends AnyVerbName> = Static<(typeof ALL_VERBS)[V]["input"]>;
@@ -42,5 +45,5 @@ export type FromHost =
 	| { readonly kind: "ready" }
 	| { readonly kind: "done"; readonly id: number; readonly value: unknown }
 	| { readonly kind: "failed"; readonly id: number; readonly error: string }
-	| { readonly kind: "turn"; readonly id: number; readonly turn: FakeTurn }
+	| { readonly kind: "turn"; readonly id: number; readonly turn: BareTurn }
 	| { readonly kind: "shown" | "hidden"; readonly question: Question };

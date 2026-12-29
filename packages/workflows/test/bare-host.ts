@@ -6,14 +6,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Question } from "../host.ts";
 import type { AnyVerbName, Verbs } from "../verbs.ts";
-import type { FakeTurn, HostUnderTest } from "./conformance.ts";
-import { type BareAnswer, type FromHost, MODELS, PROVIDER, SWITCHES, type ToHost } from "./protocol.ts";
+import type { HostUnderTest } from "./conformance.ts";
+import { type BareAnswer, type BareTurn, type FromHost, MODELS, PROVIDER, SWITCHES, type ToHost } from "./protocol.ts";
 
 const PROCESS = fileURLToPath(new URL("bare-process.ts", import.meta.url));
 
 /** pi-durable alone, in a process of its own, so `restart` is a real kill. */
 export interface BareHost extends Omit<HostUnderTest, "turns" | "person"> {
-	turns(answer: (turn: FakeTurn) => BareAnswer | Promise<BareAnswer>): void;
+	turns(answer: (turn: BareTurn) => BareAnswer | Promise<BareAnswer>): void;
 	person: HostUnderTest["person"] & {
 		clean(input: Parameters<Verbs["clean"]>[0]): ReturnType<Verbs["clean"]>;
 	};
@@ -49,7 +49,7 @@ export async function openBareHost(env: Readonly<Record<string, string>> = {}): 
 	const pending = new Map<number, Pending>();
 	const questions: Question[] = [];
 	const hidden: Question[] = [];
-	let answer: (turn: FakeTurn) => BareAnswer | Promise<BareAnswer> = () => ({ fail: "the test expects no turn" });
+	let answer: (turn: BareTurn) => BareAnswer | Promise<BareAnswer> = () => ({ fail: "the test expects no turn" });
 	let calls = 0;
 
 	await mkdir(cwd);
