@@ -6,6 +6,7 @@
 - `factory` lets a repository work on itself: each file of `.workflows/lanes/` says what to look for, and the work that passes its review and its judge lands on `main` without a question.
 - A review stops at a change of `.agents/` that the task does not allow, so a run cannot edit the skills and goals that judge it.
 - `land.checks` in `config.json` gives the commands that `land` runs before it pushes, in place of those that `AGENTS.md` names.
+- Each round of `thermoloop` is a full review with the same prompt, which also asks for a simpler structure and for bugs and slowdowns against the start commit. A review can take longer, and the loop ends when nothing blocks the merge. `ship` and `campaign` use it too.
 - `optimize` edits the skills from what went wrong, and a blind judge says on real cases if the edit helps.
 
 ## 0.10.0

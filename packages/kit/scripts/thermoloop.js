@@ -5,11 +5,11 @@
 // loop that ends without SHIP keeps the findings of its last review. Each fix round commits with the Conventional Commit subject and the body
 // that the implementer writes for the work item, and the result has the last one as `message`. A change on another branch runs again as a child run in the worktree
 // that has that branch, else in a worktree of its own on it; a dirty worktree of that branch fails the run. A caller
-// gives `start`, the commit that its change starts from, with `item`, and may give `plan` and `reply`, the plan and
-// the report of the implement before, `memory`, the `ref` of a run memory to go on with, and `patches`, the folder of
-// the round patches. Without `memory`, the run opens its own memory. `ship.js` runs it after
-// `rpi.js`, and `campaign.js` after the implement of the findings of a rejected campaign judge, with `start`, `item`,
-// `rounds`, `memory` and `reply`. The loop starts with a review and fixes only what its own reviews find.
+// gives `start`, the commit that its change starts from, with `item`, and may give `plan`, the plan of the implement
+// before, `memory`, the `ref` of a run memory to go on with, and `patches`, the folder of the round patches. Without
+// `memory`, the run opens its own memory. The loop starts with a review and fixes only what its own reviews find.
+// Each round is a new reviewer with the same prompt on the full change. It gets the notes of the memory, and not the
+// findings of the round before, so a review does not only check the last fixes.
 // Before each review, the germline tripwire escalates a change to a selector path that the work item does not allow,
 // then the deleted-test check gives the reviewer an F0 finding for each test that the change deletes while its target
 // file still exists.
@@ -43,32 +43,14 @@ const { start, intent: item } = change
 const VERDICTS = { enum: ["SHIP", "FIX", "ESCALATE"] }
 
 const VERDICT =
-	"When you are done, answer with respond: SHIP if your review has no finding, FIX if it has one or more, ESCALATE " +
-	"if a finding needs a decision of a person that the work item and the plan do not give, or a change outside the " +
-	"work item. A cosmetic note alone is not a finding: do not answer FIX for it."
+	"When you are done, answer with respond: SHIP if nothing in your review blocks the merge, FIX if something does, " +
+	"ESCALATE if a finding needs a decision of a person that the work item and the plan do not give, or a change " +
+	"outside the work item. A restructuring of the code that the change touches is inside the work item."
 
-// The rule of the F0 findings of the deleted-test check, in the scope of a round that has one or more.
+// The rule of the F0 findings of the deleted-test check.
 const CHECK_F0 =
-	"The findings start with F0 findings: tests that the change deletes while their target file still exists. Check " +
-	"each F0: confirm that the tested behavior is gone by design, or report a finding to restore the test."
-
-// Round 1 sets the findings ledger. From round 2, structural taste is closed: a finding is an open item of the ledger,
-// a bug, or a missing requirement, and a contested rebuttal goes to a person, so the rounds end.
-const scope = (round, checked) =>
-	(round === 1
-		? "Check the change in this order: (1) completeness against the work item and the intent, (2) correctness: " +
-			"bugs, and test proof that can fail when the behavior breaks, not a tautological test, (3) structural " +
-			"simplification that strictly removes complexity without changing behavior. Number the findings F1..Fn."
-		: `Review the full change from the start commit, round-${round}.patch, against the findings of the earlier ` +
-			"review (F1..Fn) and the reply. Structural taste is closed after round 1: do not report a new structural or " +
-			"style finding. Answer FIX only for (a) an Fi of the findings that is not resolved, (b) a concrete bug or " +
-			"regression anywhere in the change, with its file:line evidence or a failing repro or test, or (c) a " +
-			"requirement of the work item that is not built. If fixing a round-1 structural finding caused a regression " +
-			"or required new workarounds, report a finding to revert that structural change (or ESCALATE) rather than " +
-			"patching on top of it. An Fi that is not resolved keeps its number, and a new finding takes the next " +
-			"number. When the reply rebuts a finding with file:line or test evidence and you still disagree, answer " +
-			"ESCALATE at once, not FIX: no fix round settles a contested rebuttal.") +
-	(checked ? ` ${CHECK_F0}` : "")
+	"The change deletes these tests while their target file still exists. Check each F0: confirm that the tested " +
+	"behavior is gone by design, or report a finding to restore the test."
 
 // One F0 finding of the deleted-test check.
 const f0Of = ({ file, name, targets }) => {
@@ -99,11 +81,9 @@ const NOTES =
 
 const notes = await memory(args.memory)
 
-// The plan of the change, the same in every round, the findings of the last FIX review, the ledger of the next review,
-// and the implementer's reply of the last round.
+// The plan of the change, the same in every round, and the findings of the last FIX review.
 const plan = args.plan ?? ""
 let findings = ""
-let reply = args.reply ?? ""
 
 // The commit message of the last fix, for the whole change.
 let message
@@ -147,10 +127,9 @@ for (let round = 1; ; round++) {
 	}
 
 	const f0 = (await deletedTests(start, paths)).map(f0Of).join("\n")
-	const ledger = [f0, findings].filter((part) => part !== "").join("\n\n")
 	const change = await writePatch(`${patches}/round-${round}.patch`, start)
 	const reviewer = notes.session("reviewer")
-	const review = await prompts.review({ item, plan, change, findings: ledger, reply, scope: scope(round, f0 !== "") })
+	const review = await prompts.review({ item, plan, change, tests: f0 === "" ? "" : `${CHECK_F0}\n\n${f0}` })
 	const verdict = await reviewer.ask(`${review}\n\n${VERDICT}`, { schema: VERDICTS })
 	log(verdict)
 
@@ -158,7 +137,7 @@ for (let round = 1; ; round++) {
 		const fixes = round === 2 ? "1 round" : `${round - 1} rounds`
 
 		return end("approved", round, {}, [
-			round === 1 ? "The review found nothing to fix." : `The review found nothing more to fix, after ${fixes} of fixes.`,
+			`The review found nothing that blocks a merge${round === 1 ? "" : `, after ${fixes} of fixes`}.`,
 		])
 	}
 
@@ -182,16 +161,15 @@ for (let round = 1; ; round++) {
 
 	phase(`review, round ${next}`)
 	const fixed = await run("implement", { plan, findings, round: next, start: head, item, memory: notes.ref })
-	reply = fixed.reply
 	message = fixed.message ?? message
 
 	if (fixed.status !== "implemented") {
 		const report = [
 			"Not ready to merge: the agent changed nothing for what the review found.",
 			...plain(findings),
-			`The agent says: ${reply}`,
+			`The agent says: ${fixed.reply}`,
 		]
 
-		return end(fixed.status, next, { reply, handoff: handoff() }, report)
+		return end(fixed.status, next, { reply: fixed.reply, handoff: handoff() }, report)
 	}
 }

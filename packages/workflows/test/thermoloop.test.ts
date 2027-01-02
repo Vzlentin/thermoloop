@@ -61,7 +61,9 @@ describe("the thermoloop of the kit", () => {
 		const { run, steps } = await until(host, "loop", ({ run: { state } }) => state !== "running");
 
 		expect(run).toMatchObject({ state: "completed", exit: 0, result: { status: "approved", rounds: 2 } });
-		expect(run.result).toMatchObject({ report: ["The review found nothing more to fix, after 1 round of fixes."] });
+		expect(run.result).toMatchObject({
+			report: ["The review found nothing that blocks a merge, after 1 round of fixes."],
+		});
 		// The first round has the review and its findings, and the second one the fix and its review.
 		expect(
 			steps.filter(({ kind }) => kind === "agent" || kind === "run").map(({ kind, phase }) => [kind, phase]),
@@ -72,7 +74,12 @@ describe("the thermoloop of the kit", () => {
 			["agent", "review, round 2"],
 		]);
 		expect(reviews).toHaveLength(2);
-		expect(reviews[1]).toContain("fixed F1");
+		// Each round asks the same, and a later one only has the notes of the rounds before it.
+		const [first, second = ""] = reviews;
+		const notes = "## memory\n#0 reviewer r1: read it\n\n";
+
+		expect(second.startsWith(notes)).toBe(true);
+		expect(second.slice(notes.length).replace("round-2.patch", "round-1.patch")).toBe(first);
 		expect(git(host.cwd, "log", "-1", "--format=%s")).toBe("fix: mend the file");
 		expect(git(host.cwd, "status", "--porcelain")).toBe("");
 	});

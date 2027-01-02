@@ -211,6 +211,7 @@ flowchart LR
 - **ship** is a campaign of one part.
 - **task** is outside this line: one agent works in the folder itself and answers in words, with no branch and no review. It is the only one that needs no Git repository.
 - **thermoloop** and **judge** also run alone, on a branch or a pull request.
+- Each round of **thermoloop** is a new reviewer with the same prompt on the whole change, structure included. It does not see the findings of the round before. The loop ends when nothing in the review blocks the merge, so a finding that can follow does not keep it open.
 - **land** is separate, runs when Val says so, and does not ask for a judge.
 - **factory** lets a repository work on itself, over all of these. Each file of `.workflows/lanes/` is a lane, which says what to look for. A lane finds work, `ship` builds it, and one queue lands it. Its start is Val's word to land. It is one script, because a script is what runs in the same way in Pi and in Pi Roam.
 - **optimize** edits the skills and `AGENTS.md` from what went wrong, and says if the edit helps. It lands nothing.
